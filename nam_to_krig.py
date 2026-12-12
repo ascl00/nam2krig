@@ -1,143 +1,8 @@
 #!/usr/bin/env python3
 """Convert a NAM model into a Kemper `.krig`, fully offline.
 
-The only external programs this tool runs are the NAM core `render` and `ffmpeg`. Everything
-about the Kemper side that cannot be measured from the NAM alone is compiled once, offline,
-into `char/table.json` (shipped with this repository). No profiling session and no Kemper
-hardware are needed to convert; `tests/test_nam_to_krig.py` pins the standalone behaviour.
-
-Stages
-------
-  S0  validate the NAM, the DI, the container and the table; refuse a source outside the
-      calibrated class (unless `--force`); resolve the cabinet row (`--cab auto|off|on|flat`);
-  S1  render the NAM at its native rate with the NAM core, resample to `--rate` with
-      `ffmpeg -af aresample=resampler=soxr:precision=28`; run the **rail check**
-      (`src/nam2krig/nam_source_check.py`, two renders at a −20 dB reference and −6 dB).  A railed
-      source — output that does not respond to input level — is a **warning**: it is printed
-      and recorded, and the conversion continues (`--strict-rail` makes it a refusal instead);
-  S2  measure the NAM two ways: the **band power** `10log10(P_nam)` (the record target) and
-      the H1 `H_nam` (the characteristic-coverage guard), both on the same 2-15 s window,
-      bin 0 flat,
-      hold >15.5 kHz;
-  S3  compose the record `R = p_nam - p_flat + level_offset (+ HF shelf)` (band power; no
-      per-model correction);
-  S4  build all four banks `computed` through the audited builder (`src/nam2krig/build_rig.py`,
-      schema four-bank-build/3), cabinet **off** (`1536:2 = 0`), neutral header, amp and input
-      units;
-  S5  re-read every bank and parameter, structurally validate with `tonekemper.formats`,
-      write the build report and provenance.
-
-`--ds` selects the compiled `DistortionSense` cell (default 16383; the ladder is
-16383/14336/12288/10240/8192). Each cell carries its **own** flat-build band power, measured at
-that cell, so the record is always reconstructed at the operating point it will be played at.
-The cell does not change the level rule.
-
-Cabinet (`--cab auto|off|on|flat`, `--cab-preset PATH`)
-------------------------------------------------------
-**`auto` is the default (2026-12-12): the legacy krig shape.** A **cab-in** source becomes a
-cab-on rig — a real, swappable cabinet asset in `0x31`/`0x41` and the amp record derived
-subtractively — and a cab-out (DI) source stays Direct-Amp. The class is the **measured** rule
-(the rendered 5-10 k / 1-3 k against the gain trend; the constants below), and
-`gear_type: amp` is a hard cab-off (the measured rule calls a clean DI amp "cab_in": the owner's
-`Clean 19 DI` reads −8.3 dB, and a DI built cab-on needs a +48 dB record). Both signals must agree
-on cab-in. An explicit `--cab-preset` with `auto` forces cab-on with that asset. The default asset
-is `DEFAULT_CAB_ASSET` — the **legacy 524 B `Mesa Boogie 4x12`**, which beats the modern
-`MesaOversizedSM57VR2` on all six tested sources (18-log 3.43 -> 2.48 on `Mesa 1`) — and it is
-named in the report and in the rig metadata.
-
-`off` is the calibrated DI path above: cabinet stage off, one computed record in `0x21`, flats
-elsewhere — the direct-amp realisation. It is the right build for a
-DI model and the fallback for a source whose class is uncertain.
-
-`on` puts a **real cabinet asset** in `0x31`/`0x41` and derives only the amp bank. The cab-on
-path is a *different realisation* of the record (the cabinet path applies a 256-bin magnitude
-curve, not the cab-off branch), so the row carries its **own** flat measurement, taken with the
-cabinet stage on and the chosen asset already in place:
-
-    R_amp = p_nam - p_flat(cab)        (fixed 0 dB level offset, no shelf)
-
-`p_flat(cab)` is compiled offline once per (asset, `--ds`); the compiled table ships with this
-repository, so a conversion measures nothing but the NAM and the DI. The preset's sha256 keys the row:
-an uncompiled or changed preset is refused, never silently measured. The cab banks are the
-**asset** (an IR-like input, carried verbatim with provenance `asset`); `0x21`, `0x11` are
-`computed`. In this mode `0x41` is the cabinet's companion record, **not** `:= 0x11`.
-
-**The per-NAM Gain law works in this path.** The asset's contribution `C = p_flat(cab) −
-p_flat(cab off)` is Gain-independent (measured to 0.5 dB over 0.34–8.6 kHz at four Gains) and
-`--ds`-independent (0.009 dB rms), so the per-Gain flat row
-composes: `p_flat(cab, G) = p_flat(G) + C`. The law's offset is taken on the cab-off curve
-(the delivered response is `p_nam − p_flat(G)`: `C` cancels), and the *written* record carries
-`−C`, which the cabinet bank multiplies back. Costs, measured on `Mesa 1`: 18-log **3.43** vs
-**2.16** cab-off (all of it below ~200 Hz, where the 256-bin pair has 86 Hz bins and the cab-off
-path has a 128-tap FIR), 1/24 **0.58 vs 0.77**, 200–800 **3.93 vs 4.18**, 300 Hz–1 kHz
-**1.00 vs 1.48**, and the ear's time-varying distance **6.26 vs 6.36**. On a six-source sample
-the distance is a wash (3 better, 3 worse) and 18-log is 0.2–0.5 dB worse (1.9 on a bass amp).
-
-`flat` is the same path with a flat cabinet record (compiled from the flat-unity preset): the
-cabinet stage on, the amp record derived, a neutral cabinet. It exists as the conservative middle
-ground and for the `CabHighCut` work.
-
-Input gate (`--gate N`)
-----------------------
-`input/NoiseGate` (`1152:3`) is the device's input expander. The neutral cell ships 0; the **shipped
-default is 10100**, the owner's own rig's value (the device UI reads 0.0 for it). Measured:
-the gate is **inert on every adopted metric** —
-FR ≤0.03 dB, p99.9 crest 2.803 at 0/4096/8192/10100, ear distance 6.42 → 6.47 dB — and it only
-attenuates inputs below ≈ −98 dBFS (4096), −92 (8192) or −85 (10100), which is the analogue noise
-range (the hardware captures' gap floors are −96/−85 dBFS). It exists because the noise at high `DS`
-is an analogue problem; the value is the knob. `--gate 0` restores
-the neutral-cell build.
-
-Drive (`--drive flat|<id>`)
----------------------------
-`0x11` is the **pre-shaper drive filter**: a frequency-dependent gain applied *before* the amp
-shaper, a stage of its own. `flat` (the default) writes a computed neutral bank and needs no
-table row. Any other id selects a compiled 256-bin shape; because the bank is pre-shaper, the
-row carries its **own** `p_flat(D)`/reference record, measured per (`--ds`, cab path), so the
-record target is always taken in the path it will be played at:
-
-    R = p_nam - p_flat(D)              (fixed 0 dB level offset, no shelf)
-
-`p_flat(D)` is source-independent, so one compiled row serves every NAM. An unknown id, or an id
-without a row for the selected `--ds`/cab, is refused. The shipped row
-is `cool` (global −6 dB pre-shaper pad + −6 dB at 1 kHz) and it is **opt-in**: it moves the
-shaper onset −6 dB and is source-dependent in crest.
-
-Gain (`--gain h3`)
-------------------
-Opt-in. The compiled law is `Gain = A⁻¹(H3_target − offset)`, where `H3_target` is the source's
-own third harmonic at the reference stimulus (1 kHz band = 1102.5 Hz, −64 dBFS, measured through
-the NAM core) and `offset = R(3·f0) − R(f0)` is what the record this run writes does
-to H3 relative to the fundamental. `A(Gain)` is the device's own curve, compiled offline into
-the table.
-The record is **re-derived at the chosen `Gain`** (`R(G) = p_nam - p_flat(G)`, `p_flat` interpolated
-from the compiled rows), so the law costs the FR nothing (measured: ≤0.14 dB at every law cell,
-against up to +2.5 dB with the fixed record). The law is **high/mid only**: it refuses outside the
-compiled range (no extrapolation), outside the shipped segment **`[4000, 16000]`**, and inside the
-**ambiguous band** of `A(Gain)`: a 4.7 dB drop at `Gain` 7000→7100 makes the axis non-monotone there,
-so a target in the band has *two* Gains and is refused rather than resolved by a convention. Clean
-sources are refused outright — their H3 target at the reference level is 63-76 dB below the krig's
-floor, i.e. reaching it would need a 63-76 dB notch at 3·f0 — and, because the krig is railed at the
-playing level, a source whose own H3 at −30 dBFS is below −6.5 dBc is **refused by the class gate**:
-the listening votes rejected the clean class as "way too much gain" even where the law matched the
-small signal. **That gate is the high cell's, not the device's**:
-`--cell clean` uses a cell carrying the owner's clean rig's ordinary parameters (`Gain` 0 / `DS` 8192 /
-`Comp` 0 / `Def` 8192 / `Vol` 7160), which reaches the clean class,
-and bypasses the gate. `--cell auto` picks the cell from the source's playing-level H3.
-Cab-off, `--drive flat` and `--ds 16383` only.
-
-This is calibrated for **one operating point on one DI** (the high-gain `Mesa 1` cell), amp
-stage only. The record is derived (band power) with a **fixed 0 dB level offset** (no scan), and it
-only transfers inside the calibrated **characteristic envelope** (a measured H1 distance, not a gear
-label), which the guard enforces.
-
-Usage::
-
-    python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig
-    python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp_cab.krig \\
-        --cab on --cab-preset "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
-    python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp_cool.krig \\
-        --drive cool          # opt-in pre-shaper drive row (default: --drive flat)
+Requires the NAM core render binary and ffmpeg. See README.md for setup
+and docs/CONVERTER.md for the conversion pipeline, options and limitations.
 """
 from __future__ import annotations
 
@@ -385,7 +250,7 @@ def gain_from_h3(law: dict, h3_target: float, offset: float,
     source cleaner than the whole grid has no Gain that is "too clean", so the floor is the
     closest available answer. Measured 2026-12-12 on a clean bass NAM: the clean cell's floor sits
     **0.18 dB** from the source's playing-level H3 where the old fallback (the fixed base
-    `Gain` 12000) is **71 dB** too hot (`docs/CONVERTER_SPEC.md` §"the quiet/clean source").
+    `Gain` 12000) is **71 dB** too hot (`docs/CONVERTER.md`, “Gain and cell selection”).
     """
     rows = law["rows"]
     target = h3_target - offset
@@ -1358,7 +1223,7 @@ def _run(argv=None) -> int:
                          "legacy krig shape), a cab-out (DI) source stays Direct-Amp. `off` = "
                          "Direct-Amp (the old default, the cab magnitude baked into the record); "
                          "`on` = cab-on with --cab-preset; `flat` = cab-on with a flat cabinet "
-                         "record. The measured class is the corpus rule, not gear_type")
+                         "record. An amp label keeps auto in Direct Amp mode unless a preset is specified.")
     ap.add_argument("--drive", default=DRIVE_FLAT,
                     help=f"pre-shaper drive bank (`0x11`) row: `{DRIVE_FLAT}` (default) or a "
                          f"compiled shape from the table (a missing row is a refusal)")
@@ -1379,14 +1244,10 @@ def _run(argv=None) -> int:
                          "policy, see the docstring). The gate is a downward expander: it is "
                          "inert on a clean digital signal but lifts crest in the engine")
     ap.add_argument("--hot-clean", action="store_true", default=True,
-                    help="**on by default.** `--cell auto` only: a clean-cell source whose far-build score is "
-                         "at or above the cut is rebuilt on the hot knee row (`Gain` 12000, `DS` 12288, "
-                         "`Comp` 16383) instead of the clean cell. Measured on 366 clean-cell sources: the "
-                         "gated build lifts the <=6 dB rate from 30 %% to 52 %% (89 far builds repaired, 7 "
-                         "near builds broken). **Ear-validated 2026-12-10: 10/10 gated sources prefer it** "
-                         "(clean builds rated 4, hot 8-9; 0/10 usable -> 10/10). `--no-hot-clean` disables it")
+                    help="with --cell auto, retry clean builds at or above the score threshold "
+                         "using --ds 12288 (enabled by default)")
     ap.add_argument("--no-hot-clean", dest="hot_clean", action="store_false",
-                    help="disable the clean-cell hot-row switch (the pre-2026-12-10 behaviour)")
+                    help="keep the selected clean cell regardless of score")
     ap.add_argument("--hot-clean-cut", type=float, default=0.7,
                     help="far-build score at which --hot-clean switches the cell (default 0.70)")
     ap.add_argument("--cell", choices=("high", "clean", "auto"), default="auto",
@@ -1398,7 +1259,7 @@ def _run(argv=None) -> int:
                     help="amp Gain: `auto` (default — the per-NAM law from the source's own H3 "
                          "when it applies, else the fixed base Gain), `h3` (force the law; refuses "
                          "where it cannot resolve), or `flat` (the fixed base Gain, the archival "
-                         "reproducible build). The law is cab-off + --drive flat + --ds 16383 only")
+                         "reproducible build). The law requires --drive flat and --ds 16383")
     args = ap.parse_args(argv)
 
     out = args.out
@@ -1441,7 +1302,7 @@ def _run(argv=None) -> int:
                 hint = ("\n  a stimulus is required (the record is measured on it). Fetch the "
                         "reference with\n    python3 fetch_reference_di.py\n"
                         "  or pass --di with any DI you have. It is not bundled: see "
-                        "docs/CONVERTER_SPEC.md §8.")
+                        "README.md (Get the reference recording).")
             raise Refusal(f"{label} not found: {p}{hint}")
     if args.record_json is None:
         # the probe and the NAM core are only needed by a real render pass

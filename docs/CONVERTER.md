@@ -1,0 +1,276 @@
+# NAM to Kemper converter reference
+
+For installation and a first conversion, see the [README](../README.md).
+This guide explains how to interpret a build and when to override the defaults.
+
+## How conversion works
+
+The converter matches two properties of a NAM model: the distribution of output
+power across frequencies and the amount of distortion at selected input levels.
+A **cell** is a set of amp parameters with a measured response. A **record** is
+the frequency correction written into a profile bank for that cell.
+
+1. Validate the model, input recording, rig template and calibration data.
+2. Play the dry recording (DI) through the NAM at its native 44.1 or 48 kHz.
+   Resample to 44.1 kHz with ffmpeg and soxr. Separate probe and tone renders
+   measure small-signal gain, level sensitivity and harmonic distortion.
+3. Choose a cabinet path, cell and Gain. Compute the record relative to
+   the measured response for that combination.
+4. Check calibration limits and fit the record into the available range.
+5. Write the rig, read back the banks, check the structure and add metadata.
+
+A mixed track or isolated wet stem cannot substitute for the NAM. The converter
+needs to vary the input level and compare outputs on the same dry performance.
+It has no input mode for dry/wet pairs.
+
+### Characterisation table
+
+[The table](../char/table.json) contains measurements made offline. Each row
+describes the device’s output with a flat record, including the effects of
+the selected controls. Additional rows describe cabinet presets, drive
+filters and how output changes with Gain. Conversion reads these measurements
+without running the device or searching for settings.
+
+`--table` selects another compiled table. Its sample rate must match `--rate`.
+The table compiler and the tools used to render rigs for evaluation are
+outside this repository.
+
+### Computing the record
+
+For each frequency bin, the target correction in dB is
+
+```text
+R[k] = 10 log10(P_nam[k] / P_flat[k])
+```
+
+Here `P_nam` is the model’s output power on the DI and `P_flat` is the
+flat-record output power from the selected row. The shipped rows use zero
+level offset and zero shelf. Output power includes energy from distortion
+that a linear transfer estimate can miss. The converter uses the linear
+estimate (H1) separately to check similarity to the calibration model.
+
+The estimator uses seconds 2–15 of available audio. The 256 bins are spaced
+44,100 / 512 ≈ 86.13 Hz apart. Bin zero stays at 0 dB. Above 15.5 kHz the
+estimator holds the last measured value.
+
+Changing `--di` changes the numerator while the table’s reference stays fixed.
+In a comparison of three performances across three models, the record changed
+by 0.5–1.1 dB for driven sources and 1.6–2.8 dB for a clean source.
+Use the reference DI when comparing settings.
+
+## Choosing settings
+
+### Gain and cell selection
+
+H3 is the level of the third harmonic relative to the fundamental, expressed
+in dBc. The converter probes the model with a 1,102.5 Hz tone at two levels.
+
+- At −30 dBFS, `--cell auto` tries the high cell first for H3 ≥ −6.5 dBc
+  and the clean cell first for lower values.
+- At −64 dBFS, the high cell uses H3 to solve for Gain. The clean cell uses
+  the playing-level measurement instead.
+
+`--gain auto` uses the table’s relationship between Gain and H3. The record
+itself changes the harmonic balance by `R[3f] − R[f]`. The solver accounts
+for that difference, interpolates the flat response at the chosen Gain and
+recomputes the record until the settings agree.
+
+With automatic selection, an unresolved first choice leads to a trial of the
+other cell. A high-cell boundary clamp or a clean-cell maximum clamp counts
+as unresolved. A clean target below the available range keeps the minimum
+Gain. Look for `clamped_at: min` and `shortfall_dbc` in the Gain details.
+On one quiet bass model, the fixed setting overshot the H3 target by 71 dB.
+Keeping the minimum reduced the measured listening distance from 16.6 to 4.9 dB.
+
+| Option | Effect |
+|---|---|
+| `--gain auto` | Use the H3 solver where available. With automatic cell selection, fall back to fixed high-cell Gain if neither cell resolves. |
+| `--gain h3` | Require the solver. An unavailable or unresolved solution causes a refusal. |
+| `--gain flat` | Use the base Gain. This bypasses per-model Gain selection. |
+| `--cell high` | Select the calibrated high-gain settings explicitly. |
+| `--cell clean` | Require the clean cell and its Gain solver. Skip the high-cell calibration envelope. |
+| `--h3-offset-db` | Shift the target for experiments. Negative values request less drive. |
+
+The solver supports both cabinet paths with `--drive flat` and `--ds 16383`.
+A different drive filter, another DistortionSense value or a supplied record
+makes automatic Gain use the fixed setting.
+
+### Cabinet selection
+
+| Mode | Result |
+|---|---|
+| `--cab auto` | Detect whether the model includes a cabinet. Use the default swappable preset for cabinet models and Direct Amp otherwise. |
+| `--cab off` | Put the full response in the amp record and disable the cabinet module. |
+| `--cab on --cab-preset PATH` | Enable the specified compiled cabinet preset. |
+| `--cab flat` | Enable the cabinet module with the compiled flat preset. |
+
+Automatic detection compares power at 5–10 kHz with power at 1–3 kHz,
+adjusted for the model’s gain. A residual at or below −6 dB indicates a
+cabinet. A `gear_type` of `amp` overrides that result and keeps the cabinet
+off. Supplying `--cab-preset` with automatic detection forces the preset
+for a normal NAM conversion.
+
+A swappable cabinet is an approximation. The converter subtracts the chosen
+preset’s contribution when deriving the amp record. It cannot recover the
+original cabinet IR from a combined capture. If the result sounds too bright
+or dark, compare it with `--cab off` on the same model.
+
+The [preset inventory](../fixtures/README.md) lists compatible files.
+The converter checks the preset SHA-256 and cabinet blocks. A missing local
+preset or changed file causes a refusal. Where a matching DistortionSense
+row is absent, the converter can combine a reference row with the table’s
+measured cabinet path offset. If neither is available, it refuses the build.
+
+### Dynamics, drive and EQ
+
+- **DistortionSense** (`--ds`) selects 16383 by default. The other measured
+  settings are 14336, 12288, 10240 and 8192. Each has its own flat response.
+  Use this to explore note tails and crest together. Changing it also
+  changes which Gain settings are available.
+- **Drive** (`--drive`) shapes the signal before distortion. The default is
+  `flat`. The `cool` filter applies a 6 dB pad and a further 6 dB cut centred
+  on 1 kHz. Because the following stage is nonlinear, each filter needs a
+  measured row for the selected settings.
+- **Noise gate** (`--gate`) writes the raw input gate value, default 10100.
+  Use 0 for the neutral setting. This control is independent of the automatic
+  cell switch described below.
+- **Static EQ** (`--record-eq-json PATH`) accepts a curve such as
+  `{"hz": [100, 1000, 5000], "db": [0, -2, 0]}`. The converter interpolates
+  between points, holds the endpoints outside the range and removes the mean
+  correction to keep the record’s average level stable.
+
+### Automatic correction for under-driven clean builds
+
+The report’s `far_score` estimates the risk of a large difference from the
+source. It combines record shift and mean, level sensitivity, predicted H3
+error, crest and transfer distance. Missing measurements can leave it
+unavailable. A high score alone never causes a refusal.
+
+With `--cell auto` and `--hot-clean` (enabled by default), a clean H3 build
+at DS 16383 scoring at least 0.70 is retried at DS 12288, Gain 12000 and
+Compressor 16383. If that build is refused, the converter keeps the clean
+build. Use `--no-hot-clean` to hear the original choice or `--hot-clean-cut`
+to adjust the threshold.
+
+The score was fitted to identify distances above 8 dB. At 0.70 it flagged
+182 of 217 distant builds and 19 of 483 closer ones in the scored sample.
+All 182 true positives were clean-cell builds. A low score gives little
+assurance about harmonic differences on the high cell.
+
+## Rig and report
+
+By default the converter generates the container from
+[rig defaults](../char/rig_defaults.json). Use `--container PATH` to compare
+against an existing rig template. The builder writes four profile banks.
+
+| Bank | Contents |
+|---|---|
+| `0x11` | Computed pre-distortion drive filter |
+| `0x21` | Computed amp record |
+| `0x31` and `0x41` | Computed banks in Direct Amp mode, or the preset’s original cabinet blocks when enabled |
+
+The converter fills rig, amp and cabinet names, author, model date and
+comment from the model and cabinet selection. `--no-metadata` keeps the
+template strings. These strings affect file hashes.
+
+For `--out out/amp.krig`, read `out/amp.krig.json` for measurements, settings,
+bank checks and the `decisions` trace. `--verbose` prints that trace.
+`--json PATH` relocates the report. The text provenance file stays alongside
+the rig. `--work PATH` overrides `out/amp_work` and lets repeated builds
+share cached renders and measurements.
+
+For testing, `--record-json PATH` takes a 256-entry record and skips source
+rendering and measurement. The NAM and DI are still validated. Automatic
+cabinet selection stays off and automatic Gain uses the fixed setting.
+
+## Warnings and refusals
+
+| Signal | Meaning | Response |
+|---|---|---|
+| Rail | Reducing the input by 6 dB reduced the output by less than 1 dB. | Check playing dynamics. Use `--strict-rail` to refuse. |
+| Envelope | A high-cell measurement is outside calibration limits. | Listen for differences in tone and decay. Use `--strict-envelope` to refuse. |
+| Gain fallback or clamp | The requested distortion is outside the available solution. | Check the selected cell and compare drive by ear. |
+| Record fit | The requested curve exceeds the bank ceiling. | Check peak level and distortion. Use `--strict-record` to disable fitting. |
+
+The high-cell envelope compares the source with the Mesa 1 calibration.
+Limits are 6 dB RMS for transfer distance, ±4 dB for record mean shift
+and 8 dB RMS for record distance. It also checks small-signal gain (±8 dB),
+crest (±1) and 2–8 kHz decay (±35 dB/s). A missing qualifying note also
+triggers a warning. In listening tests, 15 of 20 warned examples scored
+at least 7 out of 9, so the default allows conversion.
+
+Above roughly +42 dB, automatic fitting lowers the record just enough to
+fit and increases amp Volume to compensate within its available range.
+This can change drive and peak level. Moving the curve cannot reduce its
+span. A curve wider than the bank can encode may still fail verification.
+
+The converter checks the amp record and any selected drive filter against
+the requested curves to within 0.05 dB RMS. It also checks preset blocks
+and rejects structural errors or warnings. A failed verification removes
+the output rig. Unrepresentable amp records are logged in
+`out/open/refused.json`. A refused conversion exits with status 2.
+
+## Accuracy and limits
+
+### Listening and measurement
+
+In two blind listening runs, one listener rated 35 of 48 conversions usable
+(8 or 9 on a nine-point scale), including 16 rated indistinguishable.
+The high-gain-heavy sample had 16 usable results out of 23, and the
+DI-heavy sample had 19 out of 25. These are sample results from development.
+Hardware checks covered a smaller selection.
+
+Static frequency-response errors correlated poorly with listening ratings.
+A more informative test compares level-matched NAM and rig renders of the
+same performance. It averages absolute log-spectrum differences across
+frames from 90 Hz to 8 kHz (2,048-sample Hann window, 512-sample hop).
+On the 48 ratings, Spearman correlation was −0.64. Provisional bands are
+≤6 dB usable, 6–7.5 dB worth reviewing and >7.5 dB likely unsuitable.
+This test requires a rig render and is separate from `far_score`.
+
+Across 758 offline comparisons with the automatic clean-cell switch,
+496 were within 6 dB and 638 within 7.5 dB. Of 201 switched builds,
+90 moved within 6 dB and 19 moved above 8 dB. In a separate listening
+comparison the listener preferred the hotter setting in all ten selected
+pairs. Compare both versions if the result sounds overdriven.
+
+### What to listen for
+
+- **Distortion character.** Matching H3 leaves other harmonics unconstrained.
+  A compressed capture can sound harder even with a close spectral match.
+- **Attack and decay.** Peak-to-average ratio and loudness cannot be set
+  independently. Measured 2–8 kHz decay was 36–46 dB/s faster than the
+  source in the development sample.
+- **Frequency extremes.** The first bin covers the low bass as a group.
+  Effective control also weakens above about 13.4 kHz. A mismatched cabinet
+  can dominate the error in the top octave.
+
+## Reproducing the calibration build
+
+With the reference DI and the private Mesa 1 test model, run this from the
+repository root to isolate the fixed high cell and Direct Amp response.
+
+```sh
+python3 nam_to_krig.py --nam "fixtures/Mesa 1.nam" --out out/mesa-fixed.krig \
+  --cell high --gain flat --cab off --no-metadata
+```
+
+For a repeatability check, rerun with a different output filename and compare
+the rig bytes. Keep the renderer, input files, table and template identical.
+For a comparison with automatic selection, omit the four overrides and supply
+the default cabinet preset.
+
+The following acceptance measurements are from offline renders of the
+fixed calibration build. The converter’s read-back check verifies encoding
+and cannot establish these audio results on its own.
+
+| Measurement | Acceptance criterion | Measured |
+|---|---:|---:|
+| 18 logarithmic bands, 60 Hz–8 kHz | ≤2.40 dB | 2.162 dB |
+| 1/12 octave, 100 Hz–8 kHz | ≤2.90 dB | 2.719 dB |
+| 1/24 octave, 3.5–8 kHz | ≤0.90 dB | 0.771 dB |
+| 200–800 Hz | ≤4.30 dB | 4.176 dB |
+| Whole-file crest factor | 5.964 ± 0.06 | 5.964 |
+| High-frequency balance | −9.04 ± 0.20 dB | −9.04 dB |
+| Peak | ≤−12 dBFS | −13.21 dBFS |
+| Clipping | 0% | 0% |
