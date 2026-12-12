@@ -1,0 +1,3 @@
+[submodule "vendor/NeuralAmpModelerPlugin"]
+	path = vendor/NeuralAmpModelerPlugin
+	url = https://github.com/sdatkinson/NeuralAmpModelerPlugin.git

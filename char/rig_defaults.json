@@ -1,0 +1,6336 @@
+{
+ "schema": "nam2krig-rig-defaults/1",
+ "description": "Container skeleton and default values so nam_to_krig.py can assemble a complete rig without a fixture seed. Output must stay byte-identical to the seeded pipeline (oracle sha256 aad58162... for the default Mesa 1 build).",
+ "provenance": {
+  "corpus": "publicly distributed rig files (rig packs, 2012-2024), parsed with this repository's krig_events reader; agreement = fraction of corpus rigs carrying the recorded value at the same unit/index",
+  "categories": {
+   "universal": "identical in >=95% of corpus rigs",
+   "modal_default": "equals the most common corpus value (agreement stated)",
+   "corpus_minority": "present in a minority of corpus rigs (count stated)",
+   "observed_in_corpus": "tag string seen across the public corpus",
+   "pending_hardware_confirmation": "no meaningful corpus occurrence; carried from owner-held reference data; awaiting owner device-side confirmation (see TODO.md)",
+   "runtime": "written at build time from NAM identity / build metadata"
+  },
+  "corpus_size_parsed": 506,
+  "kthd_universal": "1 distinct header(s) across corpus; recorded head identical in all",
+  "ordering_note": "event order follows the reference container; 5 distinct function-sequence signatures in corpus (dominant: 425/506)"
+ },
+ "constants": {
+  "kthd_hex": "4b546864000000060000000101e0",
+  "manufacturer": "002033",
+  "track_framing": "varlen delta (all zero), F0, varlen payload length, payload; KTrk carries a 32-bit big-endian body length",
+  "f02_encoding": "MFR 00 00 02 <slot=00> <unit_hi> <unit_lo> (<val_hi> <val_lo>)* F7; values are 14-bit, stored as 7-bit pairs",
+  "f03_encoding": "MFR 00 00 03 <slot:16BE> <content> 00 F7 (NUL-terminated)",
+  "f04_encoding": "MFR 00 00 04 00 00 <bank> 00 00 <encode14(len(block))> <block> F7",
+  "extended_note": "func 0x06 bodies are stored verbatim (payload_hex); lengths in reference: {28: 1, 63: 2, 68: 1, 78: 4}; most corpus rigs carry one extra trailing extended event the reference lacks",
+  "bank_order_in_file": [
+   49,
+   65,
+   17,
+   33
+  ]
+ },
+ "events": [
+  {
+   "kind": "string",
+   "slot": 1,
+   "policy": "runtime",
+   "source": "rig name (NAM model name)"
+  },
+  {
+   "kind": "string",
+   "slot": 2,
+   "policy": "runtime",
+   "source": "author (NAM author)"
+  },
+  {
+   "kind": "string",
+   "slot": 3,
+   "policy": "runtime",
+   "source": "date (build timestamp)"
+  },
+  {
+   "kind": "string",
+   "slot": 4,
+   "policy": "runtime",
+   "source": "comment (build provenance)"
+  },
+  {
+   "kind": "string",
+   "slot": 0,
+   "policy": "literal",
+   "value_hex": "32",
+   "category": "universal",
+   "corpus_occurrences": 506
+  },
+  {
+   "kind": "string",
+   "slot": 14,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 18
+  },
+  {
+   "kind": "param",
+   "unit": 583,
+   "values": [
+    0,
+    8192,
+    0,
+    8192
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 0.96
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.939
+    }
+   ]
+  },
+  {
+   "kind": "extended",
+   "payload_hex": "002033020006000000010200000000000a0000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
+   "category": "pending_hardware_confirmation",
+   "corpus_exact_matches": 0,
+   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+  },
+  {
+   "kind": "extended",
+   "payload_hex": "002033020006000000010210000000003700000000360000000000f7",
+   "category": "pending_hardware_confirmation",
+   "corpus_exact_matches": 0,
+   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+  },
+  {
+   "kind": "string",
+   "slot": 5,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 369
+  },
+  {
+   "kind": "string",
+   "slot": 6,
+   "policy": "literal",
+   "value_hex": "306865646765",
+   "category": "pending_hardware_confirmation",
+   "corpus_occurrences": 0
+  },
+  {
+   "kind": "param",
+   "unit": 512,
+   "values": [
+    7680
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.824
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 514,
+   "values": [
+    0
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 0.957
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 513,
+   "values": [
+    8192
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.937
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 515,
+   "values": [
+    8192,
+    64
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 15104,
+   "values": [
+    59,
+    58,
+    59,
+    59,
+    60,
+    59,
+    60,
+    59,
+    59,
+    59,
+    59,
+    59
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 4,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 6,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 7,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 8,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 9,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 10,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 15116,
+   "values": [
+    59,
+    58,
+    59,
+    59,
+    60,
+    59,
+    60,
+    59,
+    59,
+    59,
+    59,
+    59
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 1,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 2,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 4,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 5,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 6,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 7,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 8,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 9,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 10,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 11,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    }
+   ]
+  },
+  {
+   "kind": "extended",
+   "payload_hex": "002033020006000000010a000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
+   "category": "pending_hardware_confirmation",
+   "corpus_exact_matches": 489,
+   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+  },
+  {
+   "kind": "extended",
+   "payload_hex": "002033020006000000010c000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
+   "category": "pending_hardware_confirmation",
+   "corpus_exact_matches": 484,
+   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+  },
+  {
+   "kind": "string",
+   "slot": 32,
+   "policy": "runtime",
+   "source": "cabinet preset name"
+  },
+  {
+   "kind": "string",
+   "slot": 33,
+   "policy": "literal",
+   "value_hex": "432e204b656d706572",
+   "category": "pending_hardware_confirmation",
+   "corpus_occurrences": 1
+  },
+  {
+   "kind": "string",
+   "slot": 34,
+   "policy": "literal",
+   "value_hex": "436162696e65744372656174696f6e4461746554",
+   "category": "observed_in_corpus",
+   "corpus_occurrences": 45,
+   "note": "tag string observed across the public corpus (rig-tooling convention)"
+  },
+  {
+   "kind": "string",
+   "slot": 35,
+   "policy": "literal",
+   "value_hex": "436162696e65744372656174696f6e54696d6554",
+   "category": "observed_in_corpus",
+   "corpus_occurrences": 45,
+   "note": "tag string observed across the public corpus (rig-tooling convention)"
+  },
+  {
+   "kind": "string",
+   "slot": 36,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 118
+  },
+  {
+   "kind": "string",
+   "slot": 37,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 6
+  },
+  {
+   "kind": "string",
+   "slot": 38,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 34
+  },
+  {
+   "kind": "string",
+   "slot": 39,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 403
+  },
+  {
+   "kind": "string",
+   "slot": 40,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 301
+  },
+  {
+   "kind": "string",
+   "slot": 41,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 68
+  },
+  {
+   "kind": "string",
+   "slot": 42,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 16
+  },
+  {
+   "kind": "string",
+   "slot": 43,
+   "policy": "literal",
+   "value_hex": "30",
+   "category": "corpus_minority",
+   "corpus_occurrences": 370
+  },
+  {
+   "kind": "string",
+   "slot": 44,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 82
+  },
+  {
+   "kind": "string",
+   "slot": 45,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 110
+  },
+  {
+   "kind": "string",
+   "slot": 46,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "universal",
+   "corpus_occurrences": 486
+  },
+  {
+   "kind": "blob",
+   "bank": 49,
+   "envelope": "legacy (discriminator 0x03)",
+   "content": "structural_placeholder",
+   "note": "record words and checksum are always produced at build time; the placeholder only needs to parse"
+  },
+  {
+   "kind": "blob",
+   "bank": 65,
+   "envelope": "legacy (discriminator 0x03)",
+   "content": "structural_placeholder",
+   "note": "record words and checksum are always produced at build time; the placeholder only needs to parse"
+  },
+  {
+   "kind": "string",
+   "slot": 16,
+   "policy": "runtime",
+   "source": "amp section name"
+  },
+  {
+   "kind": "string",
+   "slot": 17,
+   "policy": "runtime",
+   "source": "amp section author"
+  },
+  {
+   "kind": "string",
+   "slot": 18,
+   "policy": "literal",
+   "value_hex": "416d704372656174696f6e44617465546167",
+   "category": "observed_in_corpus",
+   "corpus_occurrences": 44,
+   "note": "tag string observed across the public corpus (rig-tooling convention)"
+  },
+  {
+   "kind": "string",
+   "slot": 19,
+   "policy": "literal",
+   "value_hex": "416d704372656174696f6e54696d65546167",
+   "category": "observed_in_corpus",
+   "corpus_occurrences": 44,
+   "note": "tag string observed across the public corpus (rig-tooling convention)"
+  },
+  {
+   "kind": "string",
+   "slot": 20,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 123
+  },
+  {
+   "kind": "string",
+   "slot": 21,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 5
+  },
+  {
+   "kind": "string",
+   "slot": 22,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 408
+  },
+  {
+   "kind": "string",
+   "slot": 23,
+   "policy": "literal",
+   "value_hex": "416d704372656174696f6e417274697374546167",
+   "category": "observed_in_corpus",
+   "corpus_occurrences": 48,
+   "note": "tag string observed across the public corpus (rig-tooling convention)"
+  },
+  {
+   "kind": "string",
+   "slot": 24,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 20
+  },
+  {
+   "kind": "string",
+   "slot": 25,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 292
+  },
+  {
+   "kind": "string",
+   "slot": 26,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 212
+  },
+  {
+   "kind": "string",
+   "slot": 27,
+   "policy": "literal",
+   "value_hex": "",
+   "category": "corpus_minority",
+   "corpus_occurrences": 333
+  },
+  {
+   "kind": "blob",
+   "bank": 17,
+   "envelope": "legacy (discriminator 0x03)",
+   "content": "structural_placeholder",
+   "note": "record words and checksum are always produced at build time; the placeholder only needs to parse"
+  },
+  {
+   "kind": "blob",
+   "bank": 33,
+   "envelope": "legacy (discriminator 0x03)",
+   "content": "structural_placeholder",
+   "note": "record words and checksum are always produced at build time; the placeholder only needs to parse"
+  },
+  {
+   "kind": "param",
+   "unit": 576,
+   "values": [
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 577,
+   "values": [
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 578,
+   "values": [
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 580,
+   "values": [
+    1,
+    0
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 0.962
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 1152,
+   "values": [
+    1,
+    1,
+    1,
+    0,
+    8192,
+    8192
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "universal",
+     "corpus_agreement": 0.984,
+     "note": "overwritten at build time from the character cell"
+    },
+    {
+     "index": 4,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 0.998,
+     "note": "overwritten at build time from the character cell"
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 1280,
+   "values": [
+    1,
+    1,
+    1,
+    8192,
+    8192,
+    16383,
+    8243,
+    0,
+    0,
+    8192,
+    0,
+    5376,
+    0,
+    8192,
+    8250,
+    0,
+    0
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.745
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.413,
+     "note": "overwritten at build time from the character cell"
+    },
+    {
+     "index": 4,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.022,
+     "note": "overwritten at build time from the character cell"
+    },
+    {
+     "index": 5,
+     "category": "modal_default",
+     "corpus_agreement": 0.856
+    },
+    {
+     "index": 6,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.0,
+     "note": "overwritten at build time from the character cell"
+    },
+    {
+     "index": 7,
+     "category": "modal_default",
+     "corpus_agreement": 0.794
+    },
+    {
+     "index": 8,
+     "category": "modal_default",
+     "corpus_agreement": 0.785
+    },
+    {
+     "index": 9,
+     "category": "modal_default",
+     "corpus_agreement": 0.875
+    },
+    {
+     "index": 10,
+     "category": "modal_default",
+     "corpus_agreement": 0.761,
+     "note": "overwritten at build time from the character cell"
+    },
+    {
+     "index": 11,
+     "category": "modal_default",
+     "corpus_agreement": 0.903
+    },
+    {
+     "index": 12,
+     "category": "modal_default",
+     "corpus_agreement": 0.949
+    },
+    {
+     "index": 13,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.018,
+     "note": "overwritten at build time from the character cell"
+    },
+    {
+     "index": 14,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.0,
+     "note": "overwritten at build time from the character cell"
+    },
+    {
+     "index": 15,
+     "category": "universal",
+     "corpus_agreement": 0.96
+    },
+    {
+     "index": 16,
+     "category": "modal_default",
+     "corpus_agreement": 0.846
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 1408,
+   "values": [
+    2,
+    1,
+    1,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    0
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.314
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 4,
+     "category": "modal_default",
+     "corpus_agreement": 0.611
+    },
+    {
+     "index": 5,
+     "category": "modal_default",
+     "corpus_agreement": 0.64
+    },
+    {
+     "index": 6,
+     "category": "modal_default",
+     "corpus_agreement": 0.626
+    },
+    {
+     "index": 7,
+     "category": "modal_default",
+     "corpus_agreement": 0.646
+    },
+    {
+     "index": 8,
+     "category": "modal_default",
+     "corpus_agreement": 0.844
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 1536,
+   "values": [
+    1,
+    1,
+    1,
+    8192,
+    8192,
+    8192,
+    8192,
+    0,
+    127
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.816
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 0.972
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.593
+    },
+    {
+     "index": 4,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 6,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 7,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 8,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.196
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 6400,
+   "values": [
+    0,
+    0,
+    1,
+    0,
+    16383,
+    8192,
+    8192,
+    12288,
+    5882,
+    13566,
+    10584,
+    0,
+    2,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    0,
+    16383,
+    8192,
+    8192,
+    1,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    4399,
+    8192,
+    11037,
+    8192,
+    7470,
+    8192,
+    8192,
+    9500,
+    8192,
+    4506,
+    8192,
+    8192,
+    8192,
+    64,
+    64,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    4096,
+    1,
+    4096,
+    3072,
+    12288,
+    8192,
+    4096,
+    4,
+    3,
+    2,
+    1,
+    1,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    76,
+    83,
+    68,
+    73,
+    8192,
+    8192,
+    0,
+    8192,
+    1,
+    0,
+    16383,
+    0,
+    4096,
+    0,
+    0,
+    8192,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.502
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.63
+    },
+    {
+     "index": 4,
+     "category": "modal_default",
+     "corpus_agreement": 0.804
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 6,
+     "category": "modal_default",
+     "corpus_agreement": 0.743
+    },
+    {
+     "index": 7,
+     "category": "universal",
+     "corpus_agreement": 0.96
+    },
+    {
+     "index": 8,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.073
+    },
+    {
+     "index": 9,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.069
+    },
+    {
+     "index": 10,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.073
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 12,
+     "category": "modal_default",
+     "corpus_agreement": 0.913
+    },
+    {
+     "index": 13,
+     "category": "modal_default",
+     "corpus_agreement": 0.925
+    },
+    {
+     "index": 14,
+     "category": "modal_default",
+     "corpus_agreement": 0.925
+    },
+    {
+     "index": 15,
+     "category": "modal_default",
+     "corpus_agreement": 0.925
+    },
+    {
+     "index": 16,
+     "category": "modal_default",
+     "corpus_agreement": 0.557
+    },
+    {
+     "index": 17,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 18,
+     "category": "modal_default",
+     "corpus_agreement": 0.571
+    },
+    {
+     "index": 19,
+     "category": "modal_default",
+     "corpus_agreement": 0.848
+    },
+    {
+     "index": 20,
+     "category": "modal_default",
+     "corpus_agreement": 0.85
+    },
+    {
+     "index": 21,
+     "category": "modal_default",
+     "corpus_agreement": 0.846
+    },
+    {
+     "index": 22,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.089
+    },
+    {
+     "index": 23,
+     "category": "universal",
+     "corpus_agreement": 0.951
+    },
+    {
+     "index": 24,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 25,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 26,
+     "category": "modal_default",
+     "corpus_agreement": 0.834
+    },
+    {
+     "index": 27,
+     "category": "modal_default",
+     "corpus_agreement": 0.84
+    },
+    {
+     "index": 28,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 29,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 30,
+     "category": "universal",
+     "corpus_agreement": 0.964
+    },
+    {
+     "index": 31,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 32,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 33,
+     "category": "modal_default",
+     "corpus_agreement": 0.747
+    },
+    {
+     "index": 34,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 35,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 36,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 37,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 38,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 39,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 40,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 41,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 42,
+     "category": "universal",
+     "corpus_agreement": 0.968
+    },
+    {
+     "index": 43,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    },
+    {
+     "index": 44,
+     "category": "universal",
+     "corpus_agreement": 0.966
+    },
+    {
+     "index": 45,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 46,
+     "category": "universal",
+     "corpus_agreement": 0.96
+    },
+    {
+     "index": 47,
+     "category": "universal",
+     "corpus_agreement": 0.951
+    },
+    {
+     "index": 48,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 49,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 50,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 51,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 52,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.075
+    },
+    {
+     "index": 53,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 54,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 55,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    },
+    {
+     "index": 56,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 57,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 58,
+     "category": "modal_default",
+     "corpus_agreement": 0.885
+    },
+    {
+     "index": 59,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 60,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 61,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 62,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 63,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 64,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 65,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 66,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 67,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 68,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 69,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 70,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 71,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 72,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 73,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 74,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 75,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 76,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 77,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 78,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 79,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 80,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 81,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 82,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 83,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 84,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 85,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 86,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 87,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 88,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 89,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 90,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 91,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 92,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 93,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 94,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 95,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 96,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 97,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 98,
+     "category": "modal_default",
+     "corpus_agreement": 0.591
+    },
+    {
+     "index": 99,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 100,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 101,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 102,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 103,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 104,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 105,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 106,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 107,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 108,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 109,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 6528,
+   "values": [
+    0,
+    0,
+    1,
+    0,
+    16383,
+    8192,
+    8192,
+    12288,
+    5882,
+    13566,
+    10584,
+    0,
+    2,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    0,
+    16383,
+    8192,
+    8192,
+    1,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    4399,
+    8192,
+    11037,
+    8192,
+    7470,
+    8192,
+    8192,
+    9500,
+    8192,
+    4506,
+    8192,
+    8192,
+    8192,
+    64,
+    64,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    4096,
+    1,
+    4096,
+    3072,
+    12288,
+    8192,
+    4096,
+    4,
+    3,
+    2,
+    1,
+    1,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    76,
+    83,
+    68,
+    73,
+    8192,
+    8192,
+    0,
+    8192,
+    1,
+    0,
+    16383,
+    0,
+    4096,
+    0,
+    0,
+    8192,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.739
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.905
+    },
+    {
+     "index": 4,
+     "category": "modal_default",
+     "corpus_agreement": 0.923
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 6,
+     "category": "modal_default",
+     "corpus_agreement": 0.798
+    },
+    {
+     "index": 7,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 8,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.071
+    },
+    {
+     "index": 9,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.071
+    },
+    {
+     "index": 10,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.071
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 12,
+     "category": "modal_default",
+     "corpus_agreement": 0.897
+    },
+    {
+     "index": 13,
+     "category": "modal_default",
+     "corpus_agreement": 0.925
+    },
+    {
+     "index": 14,
+     "category": "modal_default",
+     "corpus_agreement": 0.921
+    },
+    {
+     "index": 15,
+     "category": "modal_default",
+     "corpus_agreement": 0.927
+    },
+    {
+     "index": 16,
+     "category": "modal_default",
+     "corpus_agreement": 0.737
+    },
+    {
+     "index": 17,
+     "category": "modal_default",
+     "corpus_agreement": 0.917
+    },
+    {
+     "index": 18,
+     "category": "modal_default",
+     "corpus_agreement": 0.929
+    },
+    {
+     "index": 19,
+     "category": "modal_default",
+     "corpus_agreement": 0.937
+    },
+    {
+     "index": 20,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    },
+    {
+     "index": 21,
+     "category": "universal",
+     "corpus_agreement": 0.951
+    },
+    {
+     "index": 22,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.103
+    },
+    {
+     "index": 23,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 24,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 25,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 26,
+     "category": "modal_default",
+     "corpus_agreement": 0.905
+    },
+    {
+     "index": 27,
+     "category": "universal",
+     "corpus_agreement": 0.955
+    },
+    {
+     "index": 28,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 29,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 30,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 31,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 32,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 33,
+     "category": "modal_default",
+     "corpus_agreement": 0.919
+    },
+    {
+     "index": 34,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 35,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 36,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 37,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 38,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 39,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 40,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 41,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 42,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 43,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 44,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 45,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 46,
+     "category": "universal",
+     "corpus_agreement": 0.972
+    },
+    {
+     "index": 47,
+     "category": "universal",
+     "corpus_agreement": 0.966
+    },
+    {
+     "index": 48,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 49,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 50,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 51,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 52,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.073
+    },
+    {
+     "index": 53,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 54,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 55,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 56,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 57,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 58,
+     "category": "modal_default",
+     "corpus_agreement": 0.949
+    },
+    {
+     "index": 59,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 60,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 61,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 62,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 63,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 64,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 65,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 66,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 67,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 68,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 69,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 70,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 71,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 72,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 73,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 74,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 75,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 76,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 77,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 78,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 79,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 80,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 81,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 82,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 83,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 84,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 85,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 86,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 87,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 88,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 89,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 90,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 91,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 92,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 93,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 94,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 95,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 96,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 97,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 98,
+     "category": "modal_default",
+     "corpus_agreement": 0.783
+    },
+    {
+     "index": 99,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 100,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 101,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 102,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 103,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 104,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 105,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 106,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 107,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 108,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 109,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 6656,
+   "values": [
+    0,
+    0,
+    1,
+    0,
+    16383,
+    8192,
+    8192,
+    12288,
+    5882,
+    13566,
+    10584,
+    0,
+    2,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    0,
+    16383,
+    8192,
+    8192,
+    1,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    4399,
+    8192,
+    11037,
+    8192,
+    7470,
+    8192,
+    8192,
+    9500,
+    8192,
+    4506,
+    8192,
+    8192,
+    8192,
+    64,
+    64,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    4096,
+    1,
+    4096,
+    3072,
+    12288,
+    8192,
+    4096,
+    4,
+    3,
+    2,
+    1,
+    1,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    76,
+    83,
+    68,
+    73,
+    8192,
+    8192,
+    0,
+    8192,
+    1,
+    0,
+    16383,
+    0,
+    4096,
+    0,
+    0,
+    8192,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.834
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.937
+    },
+    {
+     "index": 4,
+     "category": "universal",
+     "corpus_agreement": 0.962
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 6,
+     "category": "modal_default",
+     "corpus_agreement": 0.915
+    },
+    {
+     "index": 7,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 8,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.154
+    },
+    {
+     "index": 9,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.154
+    },
+    {
+     "index": 10,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.154
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 12,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    },
+    {
+     "index": 13,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 14,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    },
+    {
+     "index": 15,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 16,
+     "category": "modal_default",
+     "corpus_agreement": 0.864
+    },
+    {
+     "index": 17,
+     "category": "universal",
+     "corpus_agreement": 0.957
+    },
+    {
+     "index": 18,
+     "category": "modal_default",
+     "corpus_agreement": 0.927
+    },
+    {
+     "index": 19,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    },
+    {
+     "index": 20,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 21,
+     "category": "universal",
+     "corpus_agreement": 0.968
+    },
+    {
+     "index": 22,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.166
+    },
+    {
+     "index": 23,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 24,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 25,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 26,
+     "category": "universal",
+     "corpus_agreement": 0.962
+    },
+    {
+     "index": 27,
+     "category": "universal",
+     "corpus_agreement": 0.964
+    },
+    {
+     "index": 28,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 29,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 30,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 31,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 32,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 33,
+     "category": "universal",
+     "corpus_agreement": 0.968
+    },
+    {
+     "index": 34,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 35,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 36,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 37,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 38,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 39,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 40,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 41,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 42,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 43,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 44,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 45,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 46,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 47,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 48,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 49,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 50,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 51,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 52,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.154
+    },
+    {
+     "index": 53,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 54,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 55,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 56,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 57,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 58,
+     "category": "universal",
+     "corpus_agreement": 0.96
+    },
+    {
+     "index": 59,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 60,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 61,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 62,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 63,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 64,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 65,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 66,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 67,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 68,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 69,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 70,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    },
+    {
+     "index": 71,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 72,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 73,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 74,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 75,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 76,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 77,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 78,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 79,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 80,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 81,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 82,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 83,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 84,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 85,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 86,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 87,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 88,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 89,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 90,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 91,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 92,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 93,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 94,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 95,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 96,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 97,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 98,
+     "category": "modal_default",
+     "corpus_agreement": 0.879
+    },
+    {
+     "index": 99,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 100,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 101,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 102,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 103,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 104,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 105,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 106,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 107,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 108,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 109,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 6784,
+   "values": [
+    0,
+    0,
+    1,
+    0,
+    16383,
+    8192,
+    8192,
+    12288,
+    5882,
+    13566,
+    10584,
+    0,
+    2,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    0,
+    16383,
+    8192,
+    8192,
+    1,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    4399,
+    8192,
+    11037,
+    8192,
+    7470,
+    8192,
+    8192,
+    9500,
+    8192,
+    4506,
+    8192,
+    8192,
+    8192,
+    64,
+    64,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    4096,
+    1,
+    4096,
+    3072,
+    12288,
+    8192,
+    4096,
+    4,
+    3,
+    2,
+    1,
+    1,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    76,
+    83,
+    68,
+    73,
+    8192,
+    8192,
+    0,
+    8192,
+    1,
+    0,
+    16383,
+    0,
+    4096,
+    0,
+    0,
+    8192,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.846
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.935
+    },
+    {
+     "index": 4,
+     "category": "universal",
+     "corpus_agreement": 0.966
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 6,
+     "category": "modal_default",
+     "corpus_agreement": 0.917
+    },
+    {
+     "index": 7,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 8,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.126
+    },
+    {
+     "index": 9,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.126
+    },
+    {
+     "index": 10,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.126
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 12,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 13,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 14,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 15,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 16,
+     "category": "modal_default",
+     "corpus_agreement": 0.84
+    },
+    {
+     "index": 17,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 18,
+     "category": "universal",
+     "corpus_agreement": 0.951
+    },
+    {
+     "index": 19,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 20,
+     "category": "universal",
+     "corpus_agreement": 0.957
+    },
+    {
+     "index": 21,
+     "category": "universal",
+     "corpus_agreement": 0.957
+    },
+    {
+     "index": 22,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.136
+    },
+    {
+     "index": 23,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    },
+    {
+     "index": 24,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 25,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 26,
+     "category": "modal_default",
+     "corpus_agreement": 0.949
+    },
+    {
+     "index": 27,
+     "category": "universal",
+     "corpus_agreement": 0.957
+    },
+    {
+     "index": 28,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 29,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 30,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 31,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 32,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 33,
+     "category": "modal_default",
+     "corpus_agreement": 0.941
+    },
+    {
+     "index": 34,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 35,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 36,
+     "category": "universal",
+     "corpus_agreement": 0.972
+    },
+    {
+     "index": 37,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 38,
+     "category": "universal",
+     "corpus_agreement": 0.972
+    },
+    {
+     "index": 39,
+     "category": "universal",
+     "corpus_agreement": 0.972
+    },
+    {
+     "index": 40,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 41,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 42,
+     "category": "universal",
+     "corpus_agreement": 0.972
+    },
+    {
+     "index": 43,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    },
+    {
+     "index": 44,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 45,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 46,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    },
+    {
+     "index": 47,
+     "category": "universal",
+     "corpus_agreement": 0.968
+    },
+    {
+     "index": 48,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 49,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 50,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 51,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 52,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.126
+    },
+    {
+     "index": 53,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 54,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 55,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 56,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 57,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 58,
+     "category": "modal_default",
+     "corpus_agreement": 0.925
+    },
+    {
+     "index": 59,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 60,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 61,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 62,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 63,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 64,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 65,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 66,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 67,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 68,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 69,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 70,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 71,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 72,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 73,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 74,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 75,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 76,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 77,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 78,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 79,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 80,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 81,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 82,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 83,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 84,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 85,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 86,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 87,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 88,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 89,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 90,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 91,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 92,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 93,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 94,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 95,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 96,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 97,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 98,
+     "category": "modal_default",
+     "corpus_agreement": 0.852
+    },
+    {
+     "index": 99,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 100,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 101,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 102,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 103,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 104,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 105,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 106,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 107,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 108,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 109,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 7168,
+   "values": [
+    0,
+    0,
+    1,
+    0,
+    16383,
+    8192,
+    8192,
+    12288,
+    5882,
+    13566,
+    10584,
+    0,
+    2,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    0,
+    16383,
+    8192,
+    8192,
+    1,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    4399,
+    8192,
+    11037,
+    8192,
+    7470,
+    8192,
+    8192,
+    9500,
+    8192,
+    4506,
+    8192,
+    8192,
+    8192,
+    64,
+    64,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    4096,
+    1,
+    4096,
+    3072,
+    12288,
+    8192,
+    4096,
+    4,
+    3,
+    2,
+    1,
+    1,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    76,
+    83,
+    68,
+    73,
+    8192,
+    8192,
+    0,
+    8192,
+    1,
+    0,
+    16383,
+    0,
+    4096,
+    0,
+    0,
+    8192,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.771
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.893
+    },
+    {
+     "index": 4,
+     "category": "modal_default",
+     "corpus_agreement": 0.949
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 6,
+     "category": "modal_default",
+     "corpus_agreement": 0.927
+    },
+    {
+     "index": 7,
+     "category": "modal_default",
+     "corpus_agreement": 0.947
+    },
+    {
+     "index": 8,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.117
+    },
+    {
+     "index": 9,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.117
+    },
+    {
+     "index": 10,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.117
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 12,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 13,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 14,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 15,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 16,
+     "category": "modal_default",
+     "corpus_agreement": 0.769
+    },
+    {
+     "index": 17,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 18,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 19,
+     "category": "universal",
+     "corpus_agreement": 0.966
+    },
+    {
+     "index": 20,
+     "category": "modal_default",
+     "corpus_agreement": 0.907
+    },
+    {
+     "index": 21,
+     "category": "modal_default",
+     "corpus_agreement": 0.925
+    },
+    {
+     "index": 22,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.117
+    },
+    {
+     "index": 23,
+     "category": "modal_default",
+     "corpus_agreement": 0.945
+    },
+    {
+     "index": 24,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 25,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 26,
+     "category": "modal_default",
+     "corpus_agreement": 0.949
+    },
+    {
+     "index": 27,
+     "category": "modal_default",
+     "corpus_agreement": 0.949
+    },
+    {
+     "index": 28,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 29,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 30,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 31,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 32,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 33,
+     "category": "universal",
+     "corpus_agreement": 0.962
+    },
+    {
+     "index": 34,
+     "category": "universal",
+     "corpus_agreement": 0.966
+    },
+    {
+     "index": 35,
+     "category": "universal",
+     "corpus_agreement": 0.966
+    },
+    {
+     "index": 36,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    },
+    {
+     "index": 37,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 38,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 39,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 40,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 41,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    },
+    {
+     "index": 42,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 43,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 44,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 45,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 46,
+     "category": "universal",
+     "corpus_agreement": 0.97
+    },
+    {
+     "index": 47,
+     "category": "universal",
+     "corpus_agreement": 0.962
+    },
+    {
+     "index": 48,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    },
+    {
+     "index": 49,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 50,
+     "category": "universal",
+     "corpus_agreement": 0.972
+    },
+    {
+     "index": 51,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 52,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.117
+    },
+    {
+     "index": 53,
+     "category": "universal",
+     "corpus_agreement": 0.957
+    },
+    {
+     "index": 54,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 55,
+     "category": "modal_default",
+     "corpus_agreement": 0.947
+    },
+    {
+     "index": 56,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 57,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 58,
+     "category": "modal_default",
+     "corpus_agreement": 0.879
+    },
+    {
+     "index": 59,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 60,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 61,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 62,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 63,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 64,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 65,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 66,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 67,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 68,
+     "category": "universal",
+     "corpus_agreement": 0.962
+    },
+    {
+     "index": 69,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 70,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 71,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 72,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 73,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 74,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 75,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 76,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 77,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 78,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 79,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 80,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 81,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 82,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 83,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 84,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 85,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 86,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 87,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 88,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 89,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 90,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 91,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 92,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 93,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 94,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 95,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 96,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 97,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 98,
+     "category": "modal_default",
+     "corpus_agreement": 0.796
+    },
+    {
+     "index": 99,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 100,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 101,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 102,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 103,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 104,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 105,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 106,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 107,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 108,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 109,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 7424,
+   "values": [
+    0,
+    0,
+    1,
+    0,
+    16383,
+    8192,
+    8192,
+    12288,
+    5882,
+    13566,
+    10584,
+    0,
+    2,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    0,
+    16383,
+    8192,
+    8192,
+    1,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    4399,
+    8192,
+    11037,
+    8192,
+    7470,
+    8192,
+    8192,
+    9500,
+    8192,
+    4506,
+    8192,
+    8192,
+    8192,
+    64,
+    64,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    4096,
+    1,
+    4096,
+    3072,
+    12288,
+    8192,
+    4096,
+    4,
+    3,
+    2,
+    1,
+    1,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    76,
+    83,
+    68,
+    73,
+    8192,
+    8192,
+    0,
+    8192,
+    1,
+    0,
+    16383,
+    0,
+    4096,
+    0,
+    0,
+    8192,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.818
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.907
+    },
+    {
+     "index": 4,
+     "category": "modal_default",
+     "corpus_agreement": 0.919
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 6,
+     "category": "universal",
+     "corpus_agreement": 0.966
+    },
+    {
+     "index": 7,
+     "category": "modal_default",
+     "corpus_agreement": 0.921
+    },
+    {
+     "index": 8,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.119
+    },
+    {
+     "index": 9,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.119
+    },
+    {
+     "index": 10,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.119
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 12,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 13,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 14,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 15,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 16,
+     "category": "modal_default",
+     "corpus_agreement": 0.822
+    },
+    {
+     "index": 17,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 18,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 19,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 20,
+     "category": "modal_default",
+     "corpus_agreement": 0.893
+    },
+    {
+     "index": 21,
+     "category": "modal_default",
+     "corpus_agreement": 0.885
+    },
+    {
+     "index": 22,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.119
+    },
+    {
+     "index": 23,
+     "category": "modal_default",
+     "corpus_agreement": 0.947
+    },
+    {
+     "index": 24,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 25,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 26,
+     "category": "modal_default",
+     "corpus_agreement": 0.939
+    },
+    {
+     "index": 27,
+     "category": "modal_default",
+     "corpus_agreement": 0.937
+    },
+    {
+     "index": 28,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 29,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 30,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 31,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 32,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 33,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 34,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 35,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 36,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 37,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 38,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 39,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 40,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 41,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 42,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 43,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 44,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 45,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 46,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 47,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 48,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 49,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 50,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 51,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 52,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.119
+    },
+    {
+     "index": 53,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 54,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 55,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 56,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 57,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 58,
+     "category": "modal_default",
+     "corpus_agreement": 0.947
+    },
+    {
+     "index": 59,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 60,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 61,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 62,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 63,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 64,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 65,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 66,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 67,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 68,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 69,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 70,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 71,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 72,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 73,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 74,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 75,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 76,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 77,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 78,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 79,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 80,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 81,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 82,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 83,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 84,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 85,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 86,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 87,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 88,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 89,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 90,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 91,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 92,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 93,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 94,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 95,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 96,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 97,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 98,
+     "category": "modal_default",
+     "corpus_agreement": 0.836
+    },
+    {
+     "index": 99,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 100,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 101,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 102,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 103,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 104,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 105,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 106,
+     "category": "universal",
+     "corpus_agreement": 0.998
+    },
+    {
+     "index": 107,
+     "category": "universal",
+     "corpus_agreement": 1.0
+    },
+    {
+     "index": 108,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 109,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 7680,
+   "values": [
+    0,
+    0,
+    1,
+    0,
+    16383,
+    8192,
+    8192,
+    12288,
+    5882,
+    13566,
+    10584,
+    0,
+    2,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    0,
+    16383,
+    8192,
+    8192,
+    1,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    4399,
+    8192,
+    11037,
+    8192,
+    7470,
+    8192,
+    8192,
+    9500,
+    8192,
+    4506,
+    8192,
+    8192,
+    8192,
+    64,
+    64,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    4096,
+    1,
+    4096,
+    3072,
+    12288,
+    8192,
+    4096,
+    4,
+    3,
+    2,
+    1,
+    1,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    76,
+    83,
+    68,
+    73,
+    8192,
+    8192,
+    0,
+    8192,
+    1,
+    0,
+    16383,
+    0,
+    4096,
+    0,
+    0,
+    8192,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "modal_default",
+     "corpus_agreement": 0.619
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 3,
+     "category": "modal_default",
+     "corpus_agreement": 0.787
+    },
+    {
+     "index": 4,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 6,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 7,
+     "category": "modal_default",
+     "corpus_agreement": 0.917
+    },
+    {
+     "index": 8,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.059
+    },
+    {
+     "index": 9,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.059
+    },
+    {
+     "index": 10,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.059
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 12,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 13,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 14,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 15,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    },
+    {
+     "index": 16,
+     "category": "modal_default",
+     "corpus_agreement": 0.642
+    },
+    {
+     "index": 17,
+     "category": "modal_default",
+     "corpus_agreement": 0.893
+    },
+    {
+     "index": 18,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 19,
+     "category": "modal_default",
+     "corpus_agreement": 0.919
+    },
+    {
+     "index": 20,
+     "category": "modal_default",
+     "corpus_agreement": 0.694
+    },
+    {
+     "index": 21,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 22,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.067
+    },
+    {
+     "index": 23,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 24,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 25,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 26,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 27,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 28,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 29,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 30,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 31,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 32,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 33,
+     "category": "modal_default",
+     "corpus_agreement": 0.907
+    },
+    {
+     "index": 34,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 35,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 36,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 37,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 38,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 39,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 40,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 41,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 42,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 43,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 44,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 45,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 46,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 47,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 48,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 49,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 50,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 51,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 52,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.059
+    },
+    {
+     "index": 53,
+     "category": "modal_default",
+     "corpus_agreement": 0.889
+    },
+    {
+     "index": 54,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 55,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 56,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 57,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 58,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 59,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 60,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 61,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 62,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 63,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 64,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 65,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 66,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 67,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 68,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 69,
+     "category": "modal_default",
+     "corpus_agreement": 0.634
+    },
+    {
+     "index": 70,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 71,
+     "category": "modal_default",
+     "corpus_agreement": 0.684
+    },
+    {
+     "index": 72,
+     "category": "universal",
+     "corpus_agreement": 0.955
+    },
+    {
+     "index": 73,
+     "category": "modal_default",
+     "corpus_agreement": 0.757
+    },
+    {
+     "index": 74,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 75,
+     "category": "universal",
+     "corpus_agreement": 0.955
+    },
+    {
+     "index": 76,
+     "category": "modal_default",
+     "corpus_agreement": 0.82
+    },
+    {
+     "index": 77,
+     "category": "modal_default",
+     "corpus_agreement": 0.713
+    },
+    {
+     "index": 78,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 79,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 80,
+     "category": "modal_default",
+     "corpus_agreement": 0.913
+    },
+    {
+     "index": 81,
+     "category": "universal",
+     "corpus_agreement": 0.978
+    },
+    {
+     "index": 82,
+     "category": "universal",
+     "corpus_agreement": 0.982
+    },
+    {
+     "index": 83,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 84,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 85,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 86,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 87,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 88,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 89,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 90,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 91,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 92,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 93,
+     "category": "modal_default",
+     "corpus_agreement": 0.634
+    },
+    {
+     "index": 94,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 95,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 96,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 97,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 98,
+     "category": "modal_default",
+     "corpus_agreement": 0.686
+    },
+    {
+     "index": 99,
+     "category": "modal_default",
+     "corpus_agreement": 0.885
+    },
+    {
+     "index": 100,
+     "category": "universal",
+     "corpus_agreement": 0.962
+    },
+    {
+     "index": 101,
+     "category": "modal_default",
+     "corpus_agreement": 0.656
+    },
+    {
+     "index": 102,
+     "category": "universal",
+     "corpus_agreement": 0.994
+    },
+    {
+     "index": 103,
+     "category": "universal",
+     "corpus_agreement": 0.974
+    },
+    {
+     "index": 104,
+     "category": "modal_default",
+     "corpus_agreement": 0.941
+    },
+    {
+     "index": 105,
+     "category": "modal_default",
+     "corpus_agreement": 0.935
+    },
+    {
+     "index": 106,
+     "category": "universal",
+     "corpus_agreement": 0.984
+    },
+    {
+     "index": 107,
+     "category": "universal",
+     "corpus_agreement": 0.996
+    },
+    {
+     "index": 108,
+     "category": "universal",
+     "corpus_agreement": 0.976
+    },
+    {
+     "index": 109,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    }
+   ]
+  },
+  {
+   "kind": "param",
+   "unit": 7808,
+   "values": [
+    0,
+    0,
+    1,
+    0,
+    16383,
+    8192,
+    8192,
+    12288,
+    5882,
+    13566,
+    10584,
+    0,
+    2,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    0,
+    16383,
+    8192,
+    8192,
+    1,
+    0,
+    0,
+    0,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    8192,
+    4399,
+    8192,
+    11037,
+    8192,
+    7470,
+    8192,
+    8192,
+    9500,
+    8192,
+    4506,
+    8192,
+    8192,
+    8192,
+    64,
+    64,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    4096,
+    1,
+    4096,
+    3072,
+    12288,
+    8192,
+    4096,
+    4,
+    3,
+    2,
+    1,
+    1,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    76,
+    83,
+    68,
+    73,
+    8192,
+    8192,
+    0,
+    8192,
+    1,
+    0,
+    16383,
+    0,
+    4096,
+    0,
+    0,
+    8192,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "provenance": [
+    {
+     "index": 0,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.324
+    },
+    {
+     "index": 1,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 2,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 3,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.401
+    },
+    {
+     "index": 4,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 5,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 6,
+     "category": "modal_default",
+     "corpus_agreement": 0.921
+    },
+    {
+     "index": 7,
+     "category": "modal_default",
+     "corpus_agreement": 0.53
+    },
+    {
+     "index": 8,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.042
+    },
+    {
+     "index": 9,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.042
+    },
+    {
+     "index": 10,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.042
+    },
+    {
+     "index": 11,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 12,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 13,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 14,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 15,
+     "category": "modal_default",
+     "corpus_agreement": 0.536
+    },
+    {
+     "index": 16,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.328
+    },
+    {
+     "index": 17,
+     "category": "modal_default",
+     "corpus_agreement": 0.889
+    },
+    {
+     "index": 18,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 19,
+     "category": "modal_default",
+     "corpus_agreement": 0.909
+    },
+    {
+     "index": 20,
+     "category": "modal_default",
+     "corpus_agreement": 0.783
+    },
+    {
+     "index": 21,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 22,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.042
+    },
+    {
+     "index": 23,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 24,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 25,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 26,
+     "category": "universal",
+     "corpus_agreement": 0.986
+    },
+    {
+     "index": 27,
+     "category": "modal_default",
+     "corpus_agreement": 0.787
+    },
+    {
+     "index": 28,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 29,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 30,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 31,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 32,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 33,
+     "category": "modal_default",
+     "corpus_agreement": 0.893
+    },
+    {
+     "index": 34,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 35,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 36,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 37,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 38,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 39,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 40,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 41,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 42,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 43,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 44,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 45,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 46,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 47,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 48,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 49,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 50,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 51,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 52,
+     "category": "pending_hardware_confirmation",
+     "corpus_agreement": 0.042
+    },
+    {
+     "index": 53,
+     "category": "universal",
+     "corpus_agreement": 0.972
+    },
+    {
+     "index": 54,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 55,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 56,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 57,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 58,
+     "category": "universal",
+     "corpus_agreement": 0.99
+    },
+    {
+     "index": 59,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 60,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 61,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 62,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 63,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 64,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 65,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 66,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 67,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 68,
+     "category": "modal_default",
+     "corpus_agreement": 0.872
+    },
+    {
+     "index": 69,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.326
+    },
+    {
+     "index": 70,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    },
+    {
+     "index": 71,
+     "category": "modal_default",
+     "corpus_agreement": 0.484
+    },
+    {
+     "index": 72,
+     "category": "modal_default",
+     "corpus_agreement": 0.332
+    },
+    {
+     "index": 73,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 74,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 75,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 76,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 77,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 78,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 79,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 80,
+     "category": "modal_default",
+     "corpus_agreement": 0.504
+    },
+    {
+     "index": 81,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 82,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 83,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 84,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 85,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 86,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 87,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 88,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 89,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 90,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 91,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 92,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 93,
+     "category": "modal_default",
+     "corpus_agreement": 0.334
+    },
+    {
+     "index": 94,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 95,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 96,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 97,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 98,
+     "category": "modal_default",
+     "corpus_agreement": 0.87
+    },
+    {
+     "index": 99,
+     "category": "corpus_minority",
+     "corpus_agreement": 0.352
+    },
+    {
+     "index": 100,
+     "category": "universal",
+     "corpus_agreement": 0.968
+    },
+    {
+     "index": 101,
+     "category": "modal_default",
+     "corpus_agreement": 0.506
+    },
+    {
+     "index": 102,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 103,
+     "category": "universal",
+     "corpus_agreement": 0.988
+    },
+    {
+     "index": 104,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 105,
+     "category": "universal",
+     "corpus_agreement": 0.96
+    },
+    {
+     "index": 106,
+     "category": "modal_default",
+     "corpus_agreement": 0.538
+    },
+    {
+     "index": 107,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 108,
+     "category": "universal",
+     "corpus_agreement": 0.992
+    },
+    {
+     "index": 109,
+     "category": "universal",
+     "corpus_agreement": 0.98
+    }
+   ]
+  },
+  {
+   "kind": "extended",
+   "payload_hex": "0020330200060000000124000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
+   "category": "pending_hardware_confirmation",
+   "corpus_exact_matches": 64,
+   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+  },
+  {
+   "kind": "extended",
+   "payload_hex": "0020330200060000000124200000000000000000000100000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
+   "category": "pending_hardware_confirmation",
+   "corpus_exact_matches": 10,
+   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+  },
+  {
+   "kind": "extended",
+   "payload_hex": "0020330200060000000124400000000000000000000100000000010000000000000000000100000000010000000000000000000100000000010000000000000000000000000000000000000000f7",
+   "category": "pending_hardware_confirmation",
+   "corpus_exact_matches": 25,
+   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+  },
+  {
+   "kind": "extended",
+   "payload_hex": "0020330200060000000124600000000000000000000000000000000000000000000000000100000000010000000000000000000100000000010000000000000000000100000000010000000000f7",
+   "category": "pending_hardware_confirmation",
+   "corpus_exact_matches": 22,
+   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+  }
+ ]
+}
