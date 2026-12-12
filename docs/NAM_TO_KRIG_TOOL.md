@@ -33,9 +33,12 @@ direct-amp artifact at release (historical md5 pin `fe47428d34852ba8cde7fe647701
 driven source and the **clean cell** for a clean one, from the source's own H3 at the playing level.
 `--gain auto` (default) applies the per-NAM `A(Gain)` law where it is compiled (flat drive,
 `--ds 16383`, **either cab path** since 2026-12-12), and **falls back to the fixed base `Gain`** where it
-is not (another `--ds`, `--record-json`) or where the law cannot resolve the target (outside `[4000, 16000]` minus the ambiguous
-band, or the high cell's class gate). A fallback prints a `note:` line and is recorded in the provenance
-(`gain.mode = "fixed"`, `gain.requested = "auto"`); an **explicit** `--gain h3` still refuses. The
+is not (another `--ds`, `--record-json`) or where the law cannot resolve the target (above the rail, the
+ambiguous band, or the high cell's class gate). A source **cleaner than the whole grid** is the exception:
+it **clamps to the shipped floor** (`gain.clamped_at = "min"`, `gain.shortfall_dbc`) because no `Gain` is
+"too clean" — measured 2026-12-12 on a clean bass, where the old fallback was 71 dB hotter. A fallback
+prints a `note:` line and is recorded in the provenance (`gain.mode = "fixed"`, `gain.requested = "auto"`);
+an **explicit** `--gain h3` still refuses. The
 **archival, byte-reproducible** build is `--gain flat --cell high --cab off` (`Mesa 1` → sha256 `1dfe3d47…`).
 
 ```

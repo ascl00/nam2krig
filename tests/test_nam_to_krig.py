@@ -1321,3 +1321,57 @@ class EdgeCaseRobustnessTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class FloorClampTest(unittest.TestCase):
+    """A source *cleaner* than the compiled grid clamps to the floor instead of the hot base cell.
+
+    Measured 2026-12-12 on a clean bass NAM: its playing-level H3 sits 0.18 dB below the clean
+    cell's floor while the old fallback (`Gain` 12000) is 71 dB hotter — a 21 dB metric difference.
+    The rail side keeps its validated fallback, so only `target < floor` clamps; an explicit
+    `--gain h3` still refuses. No fixtures: the law and cell here are synthetic.
+    """
+
+    LAW = {
+        "rows": [
+            {"gain": 0, "A_mean_db": -67.0, "spread_db": 4.0, "fr_cost_db": {}},
+            {"gain": 2000, "A_mean_db": -64.0, "spread_db": 2.0, "fr_cost_db": {}},
+            {"gain": 4000, "A_mean_db": -56.0, "spread_db": 2.0, "fr_cost_db": {}},
+            {"gain": 8000, "A_mean_db": -44.0, "spread_db": 2.0, "fr_cost_db": {}},
+            {"gain": 16000, "A_mean_db": -9.0, "spread_db": 3.0, "fr_cost_db": {}},
+        ],
+        "shipped": {"gain_min": 4000, "gain_max": 16000},
+        "ambiguous_a_band": [-55.0, -50.0],
+        "monotone_segments": [[0, 2000, 4000, 8000, 16000]],
+    }
+
+    def test_below_the_floor_clamps_to_the_shipped_floor(self):
+        got = nk.gain_from_h3(self.LAW, -100.0, 0.0, clamp_out_of_range=True)
+        self.assertEqual(got["clamped_at"], "min")
+        self.assertEqual(got["gain"], 4000)
+        self.assertLess(got["shortfall_dbc"], 0.0)
+
+    def test_above_the_rail_still_refuses(self):
+        with self.assertRaises(nk.Refusal):
+            nk.gain_from_h3(self.LAW, 10.0, 0.0, clamp_out_of_range=True)
+
+    def test_explicit_gain_still_refuses_below_the_floor(self):
+        with self.assertRaises(nk.Refusal):
+            nk.gain_from_h3(self.LAW, -100.0, 0.0)        # clamp_out_of_range defaults False
+
+    def test_in_range_is_untouched_by_the_flag(self):
+        plain = nk.gain_from_h3(self.LAW, -44.0, 0.0)
+        clamped = nk.gain_from_h3(self.LAW, -44.0, 0.0, clamp_out_of_range=True)
+        self.assertEqual(plain, clamped)
+
+    def test_the_clean_cell_clamps_at_its_floor_and_says_how_far(self):
+        cell = {
+            "rows": [{"gain": 2000, "A_30_dbc": -80.0, "p_flat_db": [0.0] * 256},
+                     {"gain": 4000, "A_30_dbc": -60.0, "p_flat_db": [0.0] * 256}],
+            "gain_min": 2000, "gain_max": 8000,
+            "h3_playing_floor_dbc": -80.0, "level_dbfs": -30.0,
+            "level_offset_db": 0.0, "shelf_db": 0.0,
+        }
+        got = nk.choose_gain_play(cell, [0.0] * 256, -80.5, 44100)
+        self.assertEqual(got["gain"], 2000)
+        self.assertEqual(got["clamped_at"], "min")
+        self.assertAlmostEqual(got["below_floor_dbc"], -0.5, places=3)

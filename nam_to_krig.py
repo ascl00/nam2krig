@@ -377,16 +377,41 @@ def measure_h3_target(nam: Path, nam_rate: int, work: Path,
 
 
 def gain_from_h3(law: dict, h3_target: float, offset: float,
-                 check_segment: bool = True) -> dict:
-    """`Gain = A⁻¹(H3_target − offset)` on the compiled table; refuses rather than extrapolate."""
+                 check_segment: bool = True, clamp_out_of_range: bool = False) -> dict:
+    """`Gain = A⁻¹(H3_target − offset)` on the compiled table.
+
+    Out of range it refuses by default. With `clamp_out_of_range` it clamps to the **shipped**
+    boundary (the validated segment's floor or rail), recording `clamped_at` and the shortfall: a
+    source cleaner than the whole grid has no Gain that is "too clean", so the floor is the
+    closest available answer. Measured 2026-12-12 on a clean bass NAM: the clean cell's floor sits
+    **0.18 dB** from the source's playing-level H3 where the old fallback (the fixed base
+    `Gain` 12000) is **71 dB** too hot (`docs/CONVERTER_SPEC.md` §"the quiet/clean source").
+    """
     rows = law["rows"]
     target = h3_target - offset
     lo, hi = rows[0]["A_mean_db"], rows[-1]["A_mean_db"]
+    if target < lo and clamp_out_of_range:
+        # Floor only. The rail side keeps its validated fallback: 212 of the 760 characterised
+        # sources sit above the grid and the fixed base cell already builds them (0 of them
+        # metric-far), so a rail clamp would move ~1 dB of drive for no measured benefit.
+        shipped = law.get("shipped") or {}
+        want = float(shipped.get("gain_min", rows[0]["gain"]))
+        row = min(rows, key=lambda r: abs(float(r["gain"]) - want))
+        return {"gain": int(row["gain"]), "gain_exact": float(row["gain"]),
+                "A_db": round(float(row["A_mean_db"]), 3), "spread_db": float(row["spread_db"]),
+                "between": [row["gain"], row["gain"]], "t": 0.0,
+                "fr_cost_db": dict(row.get("fr_cost_db") or {}),
+                "predicted_residual_dbc": round(float(row["A_mean_db"]) - target, 3),
+                "clamped_at": "min",
+                "shortfall_dbc": round(target - float(row["A_mean_db"]), 3),
+                "range_dbc": [lo, hi]}
     if target < lo or target > hi:
         side = "below the krig's floor (the source is cleaner than any Gain)" if target < lo \
             else "above the krig's rail (the source is dirtier than any Gain)"
         raise Refusal(f"H3 target − offset = {target:+.2f} dBc is outside the compiled "
-                      f"A(Gain) range [{lo:+.2f}, {hi:+.2f}] — {side}; refusing to extrapolate")
+                      f"A(Gain) range [{lo:+.2f}, {hi:+.2f}] — {side}; refusing to extrapolate"
+                      " (an explicit --gain h3 refuses; the default --gain auto clamps to the "
+                      "cell's floor and says so)")
     band = law.get("ambiguous_a_band")
     if band and band[0] <= target <= band[1]:
         raise Refusal(
@@ -812,10 +837,8 @@ def choose_gain_play(cc: dict, p_nam: list[float], h3_play: float, rate: int,
     """
     if h3_play is None:
         raise Refusal("the playing-level H3 is unmeasurable; --cell clean needs it")
-    if h3_play < float(cc["h3_playing_floor_dbc"]):
-        raise Refusal(f"this source is cleaner than even the clean cell: its H3 at "
-                      f"{float(cc['level_dbfs']):+.0f} dBFS is {h3_play:+.2f} dBc, below the cell's "
-                      f"floor {float(cc['h3_playing_floor_dbc']):+.1f} dBc — no cell reaches it")
+    floor = float(cc["h3_playing_floor_dbc"])
+    below_floor = h3_play < floor
     best = None
     for r in cc["rows"]:
         probe = [p_nam[k] - r["p_flat_db"][k] for k in range(256)]
@@ -832,16 +855,24 @@ def choose_gain_play(cc: dict, p_nam: list[float], h3_play: float, rate: int,
                                     "shelf_db": float(cc.get("shelf_db", 0.0))})
     clamped = ("max" if int(r["gain"]) >= int(cc["gain_max"])
                else "min" if int(r["gain"]) <= int(cc["gain_min"]) else None)
-    return {"gain": int(r["gain"]), "record": record, "p_flat_db": written,
-            "p_flat_row": {"between": [r["gain"], r["gain"]], "t": 0.0},
-            "offset_db": round(off, 3), "A_30_db": r["A_30_dbc"],
-            "predicted_delivered_dbc": round(pred, 2),
-            "residual_dbc": round(pred - h3_play, 2),
-            "clamped_at": clamped}
+    out = {"gain": int(r["gain"]), "record": record, "p_flat_db": written,
+           "p_flat_row": {"between": [r["gain"], r["gain"]], "t": 0.0},
+           "offset_db": round(off, 3), "A_30_db": r["A_30_dbc"],
+           "predicted_delivered_dbc": round(pred, 2),
+           "residual_dbc": round(pred - h3_play, 2),
+           "clamped_at": clamped}
+    if below_floor:
+        # The source is cleaner than the cell's floor. The floor row is the closest the cell
+        # reaches and the nearest-prediction pick above lands on it, so record *how far* outside
+        # it is instead of pretending the match is exact.
+        out["clamped_at"] = "min"
+        out["below_floor_dbc"] = round(h3_play - floor, 3)
+    return out
 
 
 def choose_gain(law: dict, gain_flat: dict, h3_target: float, p_nam: list[float],
-                table: dict, rate: int, cab_add: list[float] | None = None) -> dict:
+                table: dict, rate: int, cab_add: list[float] | None = None,
+                clamp_out_of_range: bool = False) -> dict:
     """Pick `Gain`, then compose the record **at that Gain**.
 
     `Gain = A⁻¹(H3_target − offset)` and `offset = R(3f0) − R(f0)` with `R = p_nam − p_flat(G)`,
@@ -869,7 +900,8 @@ def choose_gain(law: dict, gain_flat: dict, h3_target: float, p_nam: list[float]
     path = []
     seen: set[int] = set()
     for i in range(8):
-        row = gain_from_h3(law, h3_target, offset, check_segment=False)
+        row = gain_from_h3(law, h3_target, offset, check_segment=False,
+                           clamp_out_of_range=clamp_out_of_range)
         g = row["gain"]
         written, curve, prow, rec, offset = compose_at(g)
         path.append({"i": i, "from_gain": gain, "gain": g,
@@ -884,7 +916,8 @@ def choose_gain(law: dict, gain_flat: dict, h3_target: float, p_nam: list[float]
     else:
         raise Refusal(f"the per-Gain record iteration did not converge in 8 steps "
                       f"({[p['gain'] for p in path]})")
-    row = gain_from_h3(law, h3_target, offset)        # segment check happens here
+    row = gain_from_h3(law, h3_target, offset,       # segment check happens here
+                       clamp_out_of_range=clamp_out_of_range)
     if row["gain"] != gain:
         written, curve, prow, rec, offset = compose_at(row["gain"])
     # the guard's reference record must be taken at the same Gain: ref(G) = ref(base) +
@@ -1743,7 +1776,20 @@ def _run(argv=None) -> int:
                         else:
                             plan = choose_gain(gain_law, table["gain_flat"],
                                                h3_target["h3_dbc"], p_nam, table, args.rate,
-                                               cab_add=cab_add)
+                                               cab_add=cab_add,
+                                               clamp_out_of_range=(args.gain == "auto"))
+                            if plan["row"].get("clamped_at"):
+                                # A high-cell clamp is *unresolved*, not an answer: the source is
+                                # outside the compiled A range, so this cell's floor is arbitrarily
+                                # far from it (the VOX AC30 case: 71 dB). Fall through to the clean
+                                # cell, which has the playing-level law and can resolve it. A clamp
+                                # is only a *solution* when the clean cell is the one at its floor,
+                                # where the shortfall is the source being cleaner than the cell.
+                                why = (f"high cell: its law clamps at the floor ({plan['row']['gain']}), "
+                                       f"{abs(plan['row'].get('shortfall_dbc') or 0):.1f} dB short — "
+                                       f"the source is outside the compiled A range")
+                                plan = None
+                                continue
                         cell = cand
                         break
                     except Refusal as exc:
@@ -1791,12 +1837,17 @@ def _run(argv=None) -> int:
                     "predicted_delivered_dbc": plan["predicted_delivered_dbc"],
                     "predicted_residual_dbc": plan["residual_dbc"],
                     "clamped_at": plan.get("clamped_at"),
+                    "below_floor_dbc": plan.get("below_floor_dbc"),
                     "class_ok": None, "class_gate": "bypassed (clean cell)",
                 }
                 if plan.get("clamped_at"):
+                    how = ("cleaner than the cell's floor" if plan["clamped_at"] == "min"
+                           else "beyond what this cell reaches at the playing level")
+                    extra = (f", {plan['below_floor_dbc']:+.2f} dB below the floor"
+                             if plan.get("below_floor_dbc") is not None else "")
                     print(f"note: the clean cell clamps at its {plan['clamped_at']} Gain "
-                          f"({plan['gain']}) — the source is beyond what this cell reaches at the "
-                          f"playing level; the build is the closest this cell can do")
+                          f"({plan['gain']}) — the source is {how}{extra}; the build is the "
+                          f"closest this cell can do")
                 print(f"S3b clean cell  Gain {plan['gain']}  (H3@"
                       f"{float(cc['level_dbfs']):+.0f} {h3_play:+.2f} dBc, A_30 "
                       f"{plan['A_30_db']:+.2f}, predicted {plan['predicted_delivered_dbc']:+.2f}, "
@@ -1809,7 +1860,8 @@ def _run(argv=None) -> int:
                     class_margin = h3_play - rail_h3
                 if plan is None:
                     plan = choose_gain(gain_law, table["gain_flat"], h3_target["h3_dbc"], p_nam,
-                                       table, args.rate, cab_add=cab_add)
+                                       table, args.rate, cab_add=cab_add,
+                                       clamp_out_of_range=(args.gain == "auto"))
                 if cg and h3_play is not None and h3_play < float(cg["threshold_dbc"]):
                     reason = (
                         f"this source is too clean for --gain h3 in the high-gain cell: its H3 at "
@@ -1861,6 +1913,8 @@ def _run(argv=None) -> int:
                     "reference_level": {"hz": GAIN_REF_HZ, "level_dbfs": GAIN_REF_LEVEL_DBFS},
                     "default_value": int(table["params"]["1280:4"]),
                     "h3_playing_level": h3_play,
+                    "clamped_at": plan["row"].get("clamped_at"),
+                    "shortfall_dbc": plan["row"].get("shortfall_dbc"),
                     "rail_margin_db": (None if class_margin is None else round(class_margin, 3)),
                     "class_gate": ({k: cg.get(k) for k in ("variable", "hz", "level_dbfs",
                                                            "threshold_dbc")}
@@ -1870,6 +1924,11 @@ def _run(argv=None) -> int:
                 gate_note = (f", H3@{float(cg['level_dbfs']):+.0f} {h3_play:+.2f} vs "
                              f"{float(cg['threshold_dbc']):+.1f} gate"
                              if cg and h3_play is not None else "")
+                if plan["row"].get("clamped_at"):
+                    print(f"note: the high cell's law clamps at its {plan['row']['clamped_at']} "
+                          f"Gain ({plan['row']['gain']}) — the source's H3 target is "
+                          f"{abs(plan['row'].get('shortfall_dbc') or 0):.1f} dB outside the "
+                          f"compiled A range; the build is the closest this cell can do")
                 print(f"S3b gain law  H3 target {h3_target['h3_dbc']:+.2f} dBc "
                       f"({GAIN_REF_HZ:.1f} Hz @ {GAIN_REF_LEVEL_DBFS:+.0f} dBFS)  record at Gain "
                       f"{plan['record_gain']}  offset {plan['offset_db']:+.2f} dB  -> Gain "

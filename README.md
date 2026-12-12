@@ -106,7 +106,7 @@ python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig
 
 Defaults (all validated; see the spec): `--cell auto` (high cell for driven sources,
 clean cell for clean ones), `--gain auto` (per-NAM H3 law where it compiles, fixed-Gain
-fallback otherwise), `--ds 16383`, `--cab auto` (cab-on rig with a swappable asset for
+fallback otherwise; a source cleaner than the grid clamps at the law's floor), `--ds 16383`, `--cab auto` (cab-on rig with a swappable asset for
 cab-in sources; Direct-Amp for DI sources), `--gate 10100`. The build writes
 `<out>.json` (report, including every decision under `--verbose`) and
 `<out>.provenance.txt` next to the rig.

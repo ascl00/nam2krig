@@ -55,8 +55,8 @@ Three defaults mean **nothing has to be chosen**:
 
 | choice | default | what it does |
 |---|---|---|
-| `--cell auto` | **on** | the **high cell** for a driven source, the **clean cell** for a clean one, from the source's own H3 at the playing level (−30 dBFS). A **cascade**: if the chosen cell's `Gain` law cannot resolve the source, the *other* cell's law is tried; a clean-cell plan clamped at its **maximum** is treated as unresolved (measured: those builds under-drive); the fixed `Gain` is used only when neither law can. |
-| `--gain auto` | **on** | `Gain = A⁻¹(H3_target − offset)` on the compiled `A(Gain)` curve, polished by a fixed point on the per-`Gain` record `R(G) = p_nam − p_flat(G)`, so the delivered band power is `p_nam` by construction. Works in the cab-on path too (`p_flat(cab,G) = p_flat(G) + C`, the asset's contribution; its offset is taken cab-off because `C` cancels in the product). Falls back to the fixed base `Gain` (with a printed `note:`) where the law is not compiled (another `--ds`, `--record-json`) or cannot resolve. An explicit `--gain h3` refuses instead. |
+| `--cell auto` | **on** | the **high cell** for a driven source, the **clean cell** for a clean one, from the source's own H3 at the playing level (−30 dBFS). A **cascade**: if the chosen cell's `Gain` law cannot resolve the source, the *other* cell's law is tried; a clean-cell plan clamped at its **maximum** is treated as unresolved (measured: those builds under-drive), and a **high-cell** clamp is unresolved too; the fixed `Gain` is used only when neither law can. |
+| `--gain auto` | **on** | `Gain = A⁻¹(H3_target − offset)` on the compiled `A(Gain)` curve, polished by a fixed point on the per-`Gain` record `R(G) = p_nam − p_flat(G)`, so the delivered band power is `p_nam` by construction. Works in the cab-on path too (`p_flat(cab,G) = p_flat(G) + C`, the asset's contribution; its offset is taken cab-off because `C` cancels in the product). Falls back to the fixed base `Gain` (with a printed `note:`) where the law is not compiled (another `--ds`, `--record-json`) or cannot resolve. A source **cleaner than the whole `A(Gain)` grid** is the one exception: it is clamped to the shipped floor (`gain_min`) with `clamped_at="min"` and the shortfall recorded, because no `Gain` is "too clean" (measured 2026-12-12 on a clean bass: 16.6 → 4.9 on the metric where the old fallback was 71 dB hotter). Above the rail the fixed fallback stands. An explicit `--gain h3` refuses instead. |
 | `--ds 16383` | **on** | the `DistortionSense` cell; four more are compiled (`14336/12288/10240/8192`) and each has its own `p_flat`. It is a tail/dynamics control at constant tone. (Per-source DS selection is still open; the law is compiled at 16383, so another `--ds` uses the fixed `Gain`.) |
 | `--gate 10100` | **on** | the input noise gate (`input/NoiseGate`, 1152:3), the owner's own rig's value (the device UI reads 0.0). Measured inert on every adopted metric (p99.9 crest 2.803 at 0…10100, FR ≤0.03 dB) and it gates only below ≈−85 dBFS — the analogue noise range. `--gate 0` restores the neutral cell. |
 | `--cab auto` | **on** | the measured class picks cab-on (cab-in) or Direct-Amp (cab-out); the default asset is the **legacy** `Mesa Boogie 4x12` (better than the modern `MesaOversizedSM57VR2` on all six tested sources: 18-log 3.43 → 2.48 on `Mesa 1`), named in the report and the rig metadata. `--cab off` pins the old Direct-Amp build byte-for-byte. |
@@ -190,7 +190,7 @@ term, not this one). Status: **in-sample, one rater — validate on unseen items
 | `envelope` | the source is outside the calibrated characteristic envelope (distance from the `Mesa 1` calibration) | the ear rated **15 of 20** warned items ≥7 and **0** accepted item ≤4, so this is not "known bad" |
 | `rail` | the model's output does not respond to input level (a 6 dB cut moves it < 1 dB) | most hot high-gain DI models are railed at the raw DI; a poor transfer is expected |
 | `clamp` | the clean cell's plan landed at its range edge (`clamped_at`) | a **max** clamp under-drives (ear: "not enough gain"); a **min** clamp is "as clean as the cell goes" and is kept |
-| `gain=auto` fallback | the per-NAM law could not resolve the source | it is printed and recorded (`gain.mode="fixed"`); this is a *default* behaviour, never a refusal |
+| `gain=auto` fallback | the per-NAM law could not resolve the source | it is printed and recorded (`gain.mode="fixed"`); a source **cleaner than the grid** clamps at the floor instead (`gain.clamped_at="min"`, `shortfall_dbc`), which is a *closer* answer, not a refusal |
 
 ## 7. What will be wrong (the honest bounds)
 
@@ -215,6 +215,18 @@ term, not this one). Status: **in-sample, one rater — validate on unseen items
 - **Hardware validation is limited.** Corpus-scale distances are measured offline against NAM renders;
   converted rigs have been spot-checked on physical Profiler hardware in small A/B packs, and a corpus-scale
   hardware sweep remains open.
+
+### The quiet/clean source (measured 2026-12-12)
+
+A source whose harmonic content is **below the whole compiled `A(Gain)` grid** (a clean bass, a very quiet
+clean amp) has no `Gain` that is "too clean", so the law's floor is its closest answer. The build **clamps
+to the shipped floor** and records `gain.clamped_at = "min"` plus `gain.shortfall_dbc` (how far outside the
+grid it is), and prints a note; it does **not** fall back to the hot base cell (which is 71 dB hotter on the
+measured case). Measured across five bass models of one family: the clamped builds rate the metric **4.4–5.2**
+and the **owner's ear 9–10**, against **14.5–16.6** (and one refusal) for the fixed fallback. The residual
+is one-sided by construction: a source 0.7 dB below the floor gets a build ~0.7 dB hotter than its playing
+level, which the ear reads as *"a slight gain problem"* at worst. The lever, if that class ever needs more,
+is a **second probe frequency** with its own compiled `A(G)` — not a different fallback.
 
 ## 8. The stimulus — fetched, not bundled
 
