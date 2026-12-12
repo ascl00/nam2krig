@@ -320,9 +320,15 @@ def _invert_segment(rows: list[dict], target: float):
     return None
 
 
+#: Where relative paths **stored in the table** (cabinet assets) are resolved. Defaults to this
+#: repository; `--asset-root` overrides it so another tree's table can be used verbatim (the
+#: research harness does this: its `char/table.json` names assets under `rig packs/`).
+ASSET_ROOT = ROOT
+
+
 def _resolve(path) -> Path:
     p = Path(path)
-    return p if p.is_absolute() else ROOT / p
+    return p if p.is_absolute() else ASSET_ROOT / p
 
 
 def _compose_cab_row(table: dict, candidates: list[dict], ds: int) -> dict | None:
@@ -1191,6 +1197,14 @@ def _run(argv=None) -> int:
                          "(reference cross-check / legacy workflow)")
     ap.add_argument("--table", type=Path, default=DEFAULT_TABLE)
     ap.add_argument("--probe", type=Path, default=DEFAULT_PROBE)
+    ap.add_argument("--nam-core", type=Path, default=None,
+                    help="the NAM core `render` binary (default: this repo's "
+                         "vendor/…/build/tools/render). Point it elsewhere to use a core built "
+                         "outside the tree.")
+    ap.add_argument("--asset-root", type=Path, default=None,
+                    help="resolve relative paths **stored in the table** (cabinet assets) against "
+                         "this root instead of this repository. Use it to run a table written for "
+                         "another tree; CLI paths are unaffected.")
     ap.add_argument("--rate", type=int, default=44100)
     ap.add_argument("--ds", type=int, default=DEFAULT_DS,
                     help=f"compiled DistortionSense cell (default {DEFAULT_DS}; "
@@ -1268,6 +1282,12 @@ def _run(argv=None) -> int:
                          "where it cannot resolve), or `flat` (the fixed base Gain, the archival "
                          "reproducible build). The law requires --drive flat and --ds 16383")
     args = ap.parse_args(argv)
+
+    global NAM_CORE, ASSET_ROOT
+    if args.nam_core is not None:
+        NAM_CORE = Path(args.nam_core)
+    if args.asset_root is not None:
+        ASSET_ROOT = Path(args.asset_root)
 
     out = args.out
     json_path = args.json or out.with_suffix(out.suffix + ".json")

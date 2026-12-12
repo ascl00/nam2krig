@@ -167,6 +167,21 @@ suppressed — a number that is 0.95 for nearly everything is not advice.
 builds worse (median +6.3 dB) and 22 better, so the hot row remains the right
 default and the 22 are the exceptions.
 
+### Running against another tree
+
+Two options exist for using this converter where the fixtures live elsewhere:
+
+- `--nam-core PATH` — the NAM core `render` binary. Default is
+  `vendor/NeuralAmpModelerPlugin/.../build/tools/render` inside this repository.
+- `--asset-root PATH` — the root used to resolve **relative paths stored in the table**
+  (cabinet assets). The table shipped here stores `fixtures/cabs/...`; a table written for
+  another tree stores its own paths, and this option makes them resolve there. Paths passed
+  on the command line are unaffected.
+
+They exist so a research tree can run this converter verbatim, with its own table, fixtures
+and NAM core, instead of keeping a second copy of the code.
+
+
 ## Rig and report
 
 By default the converter generates the container from
