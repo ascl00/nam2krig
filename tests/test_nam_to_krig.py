@@ -860,7 +860,7 @@ class HotCleanTest(unittest.TestCase):
         return types.SimpleNamespace(**base)
 
     def test_it_fires_only_for_a_gated_clean_law_build(self):
-        gain = {"cell": "clean", "mode": "h3"}
+        gain = {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0}
         table = {"ds": nk.DEFAULT_DS}
         self.assertTrue(nk.hot_clean_applies(self.args(), gain, table, {"score": 0.9}))
         self.assertFalse(nk.hot_clean_applies(self.args(), gain, table, {"score": 0.69}))
@@ -868,15 +868,15 @@ class HotCleanTest(unittest.TestCase):
 
     def test_it_never_fires_for_an_explicit_cell_a_high_cell_or_a_fixed_gain(self):
         table = {"ds": nk.DEFAULT_DS}
-        self.assertFalse(nk.hot_clean_applies(self.args(cell="clean"), {"cell": "clean", "mode": "h3"},
+        self.assertFalse(nk.hot_clean_applies(self.args(cell="clean"), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
-        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "high", "mode": "h3"},
+        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "high", "mode": "h3", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
-        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "clean", "mode": "fixed"},
+        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "clean", "mode": "fixed", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
-        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "clean", "mode": "h3"},
+        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
                                              {"ds": 12288}, {"score": 0.99}))
-        self.assertFalse(nk.hot_clean_applies(self.args(hot_clean=False), {"cell": "clean", "mode": "h3"},
+        self.assertFalse(nk.hot_clean_applies(self.args(hot_clean=False), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
 
     def test_stripping_a_switch_flag_does_not_eat_the_next_token(self):
@@ -896,7 +896,7 @@ class HotCleanTest(unittest.TestCase):
 
     def test_the_fallback_env_kill_switch(self):
         import os
-        gain = {"cell": "clean", "mode": "h3"}
+        gain = {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0}
         os.environ["NAM_HOT_CLEAN_OFF"] = "1"
         try:
             self.assertFalse(nk.hot_clean_applies(self.args(), gain, {"ds": nk.DEFAULT_DS},
