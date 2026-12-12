@@ -169,6 +169,7 @@ def load_table(path: Path, rate: int, ds: int = DEFAULT_DS) -> dict:
     row["gain_law"] = table.get("gain_law")
     row["gain_flat"] = table.get("gain_flat")
     row["clean_cell"] = table.get("clean_cell")
+    row["clean_ds"] = table.get("clean_ds")
     return row
 
 
@@ -1287,6 +1288,11 @@ def _run(argv=None) -> int:
                     help="keep the selected clean cell regardless of score")
     ap.add_argument("--hot-clean-cut", type=float, default=0.7,
                     help="far-build score at which --hot-clean switches the cell (default 0.70)")
+    ap.add_argument("--clean-ds", type=int, default=None,
+                    help="with `--cell clean`: use the clean cell compiled at this DistortionSense "
+                         "rung (16383/14336/12288/10240/8192). Default: the shipped clean cell "
+                         "(DS 8192, the ear-validated one). The block carries its own parameters, "
+                         "so this changes the cell's DS, not the record's.")
     ap.add_argument("--cell", choices=("high", "clean", "auto"), default="auto",
                     help="amp cell: `auto` (default — pick from the source's playing-level H3: the "
                          "high cell for a driven source, the clean cell for a clean one), `high` "
@@ -1635,7 +1641,11 @@ def _run(argv=None) -> int:
             # The record is per-Gain: it is derived **at the Gain the law picks**
             # (`R(G) = p_nam - p_flat(G)`), which is what removes the fixed record's FR cost.
             cg = gain_law.get("class_gate") or {}
-            cc = table.get("clean_cell")
+            cc = (table.get("clean_ds") or {}).get(str(args.clean_ds)) \
+                if getattr(args, "clean_ds", None) is not None else table.get("clean_cell")
+            if cc is None and getattr(args, "clean_ds", None) is not None:
+                raise Refusal(f"no clean cell compiled at --clean-ds {args.clean_ds}; the table has "
+                              f"{sorted((table.get('clean_ds') or {}), reverse=True)}")
             h3_target = measure_h3_target(args.nam, nam_rate, work)
             if h3_target["h3_dbc"] is None:
                 raise Refusal("the H3 target is unmeasurable (no fundamental in the tone render)")
@@ -1727,6 +1737,7 @@ def _run(argv=None) -> int:
                 guards_enforced = False          # the clean cell is uncalibrated for the envelope
                 gain_prov = {
                     "mode": "h3", "cell": "clean",
+                    "clean_ds": getattr(args, "clean_ds", None),
                     "value": plan["gain"], "record_gain": plan["gain"],
                     "record_policy": "per_gain",
                     "law": {"kind": "playing-level", "variable": "A_30_dbc",
