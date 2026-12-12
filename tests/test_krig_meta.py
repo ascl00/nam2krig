@@ -61,6 +61,8 @@ class NamStringsTest(unittest.TestCase):
         a = nk.nam_strings(meta, pathlib.Path("Mesa 1.nam"), {}, 44100)
         b = nk.nam_strings(meta, pathlib.Path("Mesa 1.nam"), {}, 44100)
         self.assertEqual(a, b)                        # no "now" anywhere: builds stay byte-deterministic
+        for slot in (6, 0x21, 0x22, 0x23):
+            self.assertEqual(a[slot], "")
         self.assertEqual(a[0x000001], "Mesa 1")
         self.assertEqual(a[0x000002], "gotzonxxl")
         self.assertEqual(a[0x000003], "2026-07-06 18:46:28")

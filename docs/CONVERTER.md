@@ -196,7 +196,15 @@ against an existing rig template. The builder writes four profile banks.
 
 The converter fills rig, amp and cabinet names, author, model date and
 comment from the model and cabinet selection. `--no-metadata` keeps the
-template strings. These strings affect file hashes.
+template strings. Otherwise the converter clears slot `0x06`, cabinet author
+(`0x21`) and cabinet creation tags (`0x22` and `0x23`) to avoid inheriting
+unrelated credits or dates. Generated templates start with these slots empty.
+
+`--instrument guitar|bass|acoustic` sets the instrument independently of
+`--no-metadata`. Generated rigs default to guitar. With `--container`, omitting
+the option preserves the template’s classification. An explicit selection
+requires one recognised instrument event. In the JSON report, `instrument`
+is the selection or `null` when the template setting was preserved.
 
 For `--out out/amp.krig`, read `out/amp.krig.json` for measurements, settings,
 bank checks and the `decisions` trace. `--verbose` prints that trace.
@@ -207,6 +215,28 @@ share cached renders and measurements.
 For testing, `--record-json PATH` takes a 256-entry record and skips source
 rendering and measurement. The NAM and DI are still validated. Automatic
 cabinet selection stays off and automatic Gain uses the fixed setting.
+
+### Hardware observations
+
+The defaults file records the corpus audit and SHA-256 hashes of four
+Profiler 14.2.2 exports. Two manually cleared rigs from different authors
+agreed on all 110 values in each of eight effect slots. The first seven
+slots share a single layout of values. Reverb (unit 7808) has its own.
+Selecting Legacy reverb changed only indices 0 and 3 of that block, from
+zero to 177 and 1. The builder uses the cleared values. The comparison
+does not establish factory defaults.
+
+The extended event at address `0x0200` stores the instrument at zero-based
+offset 15 after the six-byte SysEx header. The guitar export contained 1.
+Changing the same bass rig to acoustic changed 2 to 3, with only the rig
+name and timestamp also changing. The converter leaves the rest of the
+event intact. Whether classification affects playback is unverified.
+
+Of the eight extended events in the generated container, `0x0A00` and
+`0x0C00` matched the cleared exports exactly. The remaining events retain
+their reference data except for instrument selection. The exports also
+contain a trailing `0x701E` event whose purpose is unknown. The generator
+omits it pending a playback comparison.
 
 ## Warnings and refusals
 

@@ -4,7 +4,7 @@ Three gates:
   * emitter <-> parser round-trips (params, strings through the real `krig_meta`
     consumer, blob placeholder validity, function sequence);
   * T0: with the reference fixture present, the generated skeleton is identical
-    to it except in the regions the pipeline always replaces;
+    to it except for the cleared effects and regions replaced at build time;
   * T1: a full default conversion from the generated container reproduces the
     byte-identity oracle.
 """
@@ -32,7 +32,10 @@ NAM = ROOT / "fixtures/Mesa 1.nam"
 DI = ROOT / "fixtures/di441.wav"
 PROBE = ROOT / "fixtures/probe.wav"
 NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
-ORACLE_SHA = "aad581622a21fbbe2638fcad3ed1b748fe1dad1efcfa6fdec70a4eba86dc0dc3"
+ORACLE_SHA = "176d7521af52e038a32f3673c5062aa6a1e2d47a8068d317ef86b35d701cdc78"
+
+EFFECT_UNITS = {6400, 6528, 6656, 6784, 7168, 7424, 7680, 7808}
+DEFAULT_CAB = ROOT / "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
 
 FN_OF_KIND = {"param": 2, "string": 3, "extended": 6, "blob": 4}
 
@@ -70,14 +73,16 @@ class DefaultsDataTest(unittest.TestCase):
                           kinds.count("extended"), kinds.count("blob")),
                          (23, 35, 8, 4))
 
-    def test_pending_hardware_marks_are_where_the_audit_put_them(self):
-        stomp = next(e for e in self.data["events"] if e.get("unit") == 6400)
-        for idx in (8, 9, 10, 22, 52):
-            self.assertEqual(stomp["provenance"][idx]["category"],
-                             "pending_hardware_confirmation", f"stomp idx {idx}")
-        ext = [e for e in self.data["events"] if e["kind"] == "extended"]
-        self.assertTrue(all(e["category"] == "pending_hardware_confirmation"
-                            for e in ext))
+    def test_hardware_audit(self):
+        events = self.data["events"]
+        self.assertNotIn("pending_hardware_confirmation", json.dumps(events))
+        ext = [e for e in events if e["kind"] == "extended"]
+        self.assertEqual({e["payload_hex"][20:24] for e in ext
+                          if e["category"] == "hardware_observed"}, {"0a00", "0c00"})
+        for e in events:
+            if e.get("unit") in EFFECT_UNITS:
+                for idx in (8, 9, 10, 22, 52):
+                    self.assertEqual(e["provenance"][idx]["category"], "hardware_observed")
 
     def test_malformed_defaults_are_rejected(self):
         base = json.loads(json.dumps(self.data))
@@ -122,6 +127,45 @@ class EmitterTest(unittest.TestCase):
         self.assertEqual(params, want)
         self.assertEqual(sorted(blobs), [0x11, 0x21, 0x31, 0x41])
 
+    def test_cleared_effects_match_both_hardware_exports(self):
+        # Hash the 110 raw 7-bit pairs per slot, excluding address and framing.
+        blocks = {x[1] * 128 + x[2]: x[3:] for f, x in parse_events(self.blob) if f == 2}
+        for unit in EFFECT_UNITS:
+            expected = ("acd25580806086f5f2af85f1982d860c56f717d6262648ffcf80858475ecb43a"
+                        if unit == 7808 else
+                        "334d8d3e1423a2d8fef86687c27edc22822ecc8d7c28d5e4f4b203c6b3447bab")
+            self.assertEqual(hashlib.sha256(blocks[unit]).hexdigest(), expected)
+
+    def test_instrument_only_changes_the_classification_byte(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "rig.krig"
+            p.write_bytes(self.blob)
+            for name, value in (("bass", 2), ("acoustic", 3), ("guitar", 1)):
+                krig_meta.set_strings(p, {}, instrument=name)
+                raw = p.read_bytes()
+                fields = [x[15] for f, x in parse_events(raw)
+                          if f == 6 and x.startswith(bytes.fromhex("000000010200"))]
+                self.assertEqual(fields, [value])
+                self.assertEqual(len(raw), len(self.blob))
+                self.assertEqual(sum(a != b for a, b in zip(raw, self.blob)), int(value != 1))
+
+    def test_unknown_instrument_layout_is_not_patched(self):
+        data = gen_container.load_defaults()
+        event = next(e for e in data["events"] if e["kind"] == "extended")
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "rig.krig"
+            for layout in ("missing", "duplicate", "short"):
+                other = [e for e in data["events"] if e is not event]
+                if layout == "duplicate":
+                    other.extend([event, event])
+                elif layout == "short":
+                    other.append(dict(event, payload_hex=event["payload_hex"][:-4] + "f7"))
+                before = gen_container.generate(dict(data, events=other))
+                p.write_bytes(before)
+                with self.assertRaisesRegex(ValueError, "instrument event"):
+                    krig_meta.set_strings(p, {}, instrument="bass")
+                self.assertEqual(p.read_bytes(), before)
+
     def test_blob_placeholders_are_valid_legacy_blocks(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "g.krig"
@@ -135,6 +179,8 @@ class EmitterTest(unittest.TestCase):
 
     def test_string_slots_round_trip_exactly(self):
         decoded = _decode_strings(self.blob)
+        for slot in (6, 0x21, 0x22, 0x23):
+            self.assertEqual(decoded[slot], b"")
         data = gen_container.load_defaults()
         for e in data["events"]:
             if e["kind"] != "string":
@@ -164,13 +210,14 @@ class EmitterTest(unittest.TestCase):
 class ReferenceEquivalenceTest(unittest.TestCase):
     """T0 — generated skeleton vs the reference container."""
 
-    def test_parameters_are_identical(self):
+    def test_only_cleared_effect_parameters_differ(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "g.krig"
             p.write_bytes(gen_container.generate())
             gp, gb = parse_krig_events(str(p))
         sp, sb = parse_krig_events(SEED)
-        self.assertEqual(gp, sp)
+        self.assertEqual(gp.keys(), sp.keys())
+        self.assertEqual({unit for unit in gp if gp[unit] != sp[unit]}, EFFECT_UNITS)
         self.assertEqual(sorted(gb), sorted(sb))
 
     def test_event_diffs_are_confined_to_replaced_regions(self):
@@ -186,6 +233,10 @@ class ReferenceEquivalenceTest(unittest.TestCase):
         for i in diffs:
             p = gen_evs[i]["payload"]
             fn = p[5]
+            if fn == 2:
+                self.assertEqual(p[:9], seed_evs[i]["payload"][:9])
+                self.assertIn(p[7] * 128 + p[8], EFFECT_UNITS)
+                continue
             self.assertIn(fn, (3, 4), f"unexpected diff at event {i} (func {fn:#x})")
             if fn == 3:
                 rest = p[6:-1] if p.endswith(b"\xF7") else p[6:]
@@ -199,6 +250,26 @@ class ReferenceEquivalenceTest(unittest.TestCase):
 class PipelineOracleTest(unittest.TestCase):
     """T1 — the byte-identity oracle, now through the generated container."""
 
+    def test_instrument_selection_is_independent_of_string_metadata(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = [sys.executable, str(ROOT / "nam_to_krig.py"), "--nam", str(NAM),
+                    "--work", str(Path(d) / "work"), "--cab", "off", "--no-metadata"]
+            outputs = {}
+            for name in ("guitar", "bass", "acoustic"):
+                out = Path(d) / f"{name}.krig"
+                subprocess.run(base + ["--instrument", name, "--out", str(out)],
+                               check=True, capture_output=True, cwd=ROOT)
+                report = json.loads(out.with_suffix(".krig.json").read_text())
+                self.assertEqual(report["instrument"], name)
+                self.assertEqual(report["metadata_written"], {})
+                outputs[name] = out.read_bytes()
+                self.assertEqual(hashlib.sha256(outputs[name]).hexdigest(), report["output"]["sha256"])
+            for name in ("bass", "acoustic"):
+                self.assertEqual(len(outputs[name]), len(outputs["guitar"]))
+                self.assertEqual([(a, b) for a, b in zip(outputs["guitar"], outputs[name]) if a != b],
+                                 [(1, 2 if name == "bass" else 3)])
+
+    @unittest.skipUnless(DEFAULT_CAB.is_file(), "default cabinet preset absent")
     def test_default_mesa_build_reproduces_the_oracle(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "mesa.krig"

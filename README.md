@@ -68,7 +68,11 @@ Amp-only models stay in Direct Amp mode.
 python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig --verbose
 ```
 
-The converter selects the amp settings automatically. Alongside `out/amp.krig`
+The converter selects the amp settings automatically. Generated rigs are
+classified as guitar by default. Use `--instrument bass` or
+`--instrument acoustic` to change the classification.
+
+Alongside `out/amp.krig`
 it writes `amp.krig.json` with measurements and `amp.krig.provenance.txt`
 with build details. Use `--verbose` to trace decisions and `--help` to list options.
 

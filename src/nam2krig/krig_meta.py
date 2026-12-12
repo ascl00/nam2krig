@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write a `.krig`'s **string metadata** (rig name, author, comment, amp/cab names) in place.
+"""Write a `.krig`'s instrument classification and string metadata (rig name, author, comment, amp/cab names) in place.
 
 The container carries its strings as Kemper SysEx events:
 
@@ -23,6 +23,11 @@ import pathlib
 TRACK_START = 22          # 'KThd' (12) + 'KTrk' (12) + name/length (8)
 TRACK_LEN_OFFSET = 18
 MANUFACTURER = b"\x00\x20\x33"
+
+INSTRUMENTS = {"guitar": 1, "bass": 2, "acoustic": 3}
+# Function 6, address 0x0200. Offsets in the decoded body exclude the six-byte header.
+_INSTRUMENT_ADDRESS = bytes.fromhex("000000010200")
+_INSTRUMENT_OFFSET = 6 + 15
 
 #: The addresses the inspector names.
 LABELS = {
@@ -86,13 +91,26 @@ def read_strings(path: pathlib.Path) -> dict[int, str]:
     return {e["addr"]: e["text"].decode("latin-1") for e in walk(path) if e["addr"] is not None}
 
 
-def set_strings(path: pathlib.Path, values: dict[int, str]) -> dict[int, str]:
+def set_strings(path: pathlib.Path, values: dict[int, str], *,
+                instrument: str | None = None) -> dict[int, str]:
     path = pathlib.Path(path)
     data = path.read_bytes()
     head, body = data[:TRACK_START], data[TRACK_START:]
     evs = walk(path)
     if not evs:
         raise ValueError(f"{path.name}: no track events found")
+    if instrument is not None:
+        if instrument not in INSTRUMENTS:
+            raise ValueError(f"unknown instrument {instrument!r}")
+        matches = [e for e in evs if e["payload"].startswith(MANUFACTURER)
+                   and e["payload"][5:12] == b"\x06" + _INSTRUMENT_ADDRESS]
+        if len(matches) != 1:
+            raise ValueError("expected one instrument event (0x0200)")
+        payload = bytearray(matches[0]["payload"])
+        if len(payload) != 68 or payload[-1] != 0xF7:
+            raise ValueError("unsupported instrument event layout (0x0200)")
+        payload[_INSTRUMENT_OFFSET] = INSTRUMENTS[instrument]
+        matches[0]["payload"] = bytes(payload)
     out = bytearray()
     for e in evs:
         delta = e["delta"]

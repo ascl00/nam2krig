@@ -18,10 +18,8 @@ as bytes:
   record words and checksums, so no profile content ever flows through here;
 * **extended blocks** (func 6) are replayed verbatim from the data file.
 
-The contract is byte-identity: a full conversion starting from ``generate()``
-must reproduce bit-for-bit what the reference-seeded pipeline produced (oracle
-sha256 ``aad58162…`` for the default Mesa 1 build). Tests pin both the
-emitter↔parser round-trip and that oracle.
+Tests pin the cleared effect blocks, the event round-trip and the SHA-256
+of a full default Mesa 1 conversion.
 
 Run standalone with::
 

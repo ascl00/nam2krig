@@ -1,6 +1,6 @@
 {
  "schema": "nam2krig-rig-defaults/1",
- "description": "Container skeleton and default values so nam_to_krig.py can assemble a complete rig without a fixture seed. Output must stay byte-identical to the seeded pipeline (oracle sha256 aad58162... for the default Mesa 1 build).",
+ "description": "Rig container skeleton. The default Mesa 1 output hash is pinned in tests/test_gen_container.py.",
  "provenance": {
   "corpus": "publicly distributed rig files (rig packs, 2012-2024), parsed with this repository's krig_events reader; agreement = fraction of corpus rigs carrying the recorded value at the same unit/index",
   "categories": {
@@ -8,21 +8,36 @@
    "modal_default": "equals the most common corpus value (agreement stated)",
    "corpus_minority": "present in a minority of corpus rigs (count stated)",
    "observed_in_corpus": "tag string seen across the public corpus",
-   "pending_hardware_confirmation": "no meaningful corpus occurrence; carried from owner-held reference data; awaiting owner device-side confirmation (see TODO.md)",
-   "runtime": "written at build time from NAM identity / build metadata"
+   "runtime": "written at build time from NAM identity / build metadata",
+   "hardware_observed": "Exact value in both cleared exports on Profiler 14.2.2",
+   "reference_only": "Retained for compatibility. Exported values differ.",
+   "profile_dependent": "Varies between hardware exports. Replaced by the selected amp cell."
   },
   "corpus_size_parsed": 506,
   "kthd_universal": "1 distinct header(s) across corpus; recorded head identical in all",
-  "ordering_note": "event order follows the reference container; 5 distinct function-sequence signatures in corpus (dominant: 425/506)"
+  "ordering_note": "event order follows the reference container; 5 distinct function-sequence signatures in corpus (dominant: 425/506)",
+  "hardware_session": {
+   "date": "2026-12-13",
+   "firmware": "14.2.2.prof20.public.20260917",
+   "scope": "Two manually cleared rigs from different authors, plus instrument and reverb variants. Not factory defaults or evidence of audio equivalence.",
+   "exports_sha256": {
+    "guitar": "2cc3b14420bbf44349a8f987b05e756ae0569a2e1035771c9c0b33762a5e173e",
+    "bass": "1e1f5711dce28222fd1943f98edf5a32696f487a68b3802f7adba980310bfbba",
+    "acoustic": "4f309e95ae06cac45b03c87face05fd32c33a6b6f91858ccee357cc2f5e7e735",
+    "legacy": "a3860daa950dc11c27dd40b3de81849e4f7c8a85c58a782d6474ec50bc4d9aa4"
+   },
+   "effects": "All 880 values agree across the two cleared rigs. Legacy reverb changes unit 7808 indices 0 and 3 from zero to 177 and 1.",
+   "strings": "Slot 0x06 was empty. Cabinet author 0x21 varied by source. Leave both and the cabinet creation tags empty."
+  }
  },
  "constants": {
   "kthd_hex": "4b546864000000060000000101e0",
   "manufacturer": "002033",
   "track_framing": "varlen delta (all zero), F0, varlen payload length, payload; KTrk carries a 32-bit big-endian body length",
   "f02_encoding": "MFR 00 00 02 <slot=00> <unit_hi> <unit_lo> (<val_hi> <val_lo>)* F7; values are 14-bit, stored as 7-bit pairs",
-  "f03_encoding": "MFR 00 00 03 <slot:16BE> <content> 00 F7 (NUL-terminated)",
+  "f03_encoding": "MFR 00 00 03 <slot:24BE> <content> 00 F7 (NUL-terminated)",
   "f04_encoding": "MFR 00 00 04 00 00 <bank> 00 00 <encode14(len(block))> <block> F7",
-  "extended_note": "func 0x06 bodies are stored verbatim (payload_hex); lengths in reference: {28: 1, 63: 2, 68: 1, 78: 4}; most corpus rigs carry one extra trailing extended event the reference lacks",
+  "extended_note": "Eight reference events retained. All four exports also contain 0x701e (body 00000001701e00000000000000000008). Omitted until its role is understood.",
   "bank_order_in_file": [
    49,
    65,
@@ -47,7 +62,7 @@
    "kind": "string",
    "slot": 3,
    "policy": "runtime",
-   "source": "date (build timestamp)"
+   "source": "NAM model date"
   },
   {
    "kind": "string",
@@ -106,16 +121,16 @@
   {
    "kind": "extended",
    "payload_hex": "002033020006000000010200000000000a0000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
-   "category": "pending_hardware_confirmation",
+   "category": "reference_only",
    "corpus_exact_matches": 0,
-   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+   "note": "0x0200: varies between cleared exports. Body offset 15 selects instrument (1 guitar, 2 bass, 3 acoustic). Body offset 10 is 10 in the reference and 13 on hardware."
   },
   {
    "kind": "extended",
    "payload_hex": "002033020006000000010210000000003700000000360000000000f7",
-   "category": "pending_hardware_confirmation",
+   "category": "reference_only",
    "corpus_exact_matches": 0,
-   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+   "note": "0x0210: same in both cleared exports"
   },
   {
    "kind": "string",
@@ -128,10 +143,8 @@
   {
    "kind": "string",
    "slot": 6,
-   "policy": "literal",
-   "value_hex": "306865646765",
-   "category": "pending_hardware_confirmation",
-   "corpus_occurrences": 0
+   "policy": "runtime",
+   "source": "empty (no source attribution or creation tag supplied)"
   },
   {
    "kind": "param",
@@ -358,16 +371,16 @@
   {
    "kind": "extended",
    "payload_hex": "002033020006000000010a000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
-   "category": "pending_hardware_confirmation",
+   "category": "hardware_observed",
    "corpus_exact_matches": 489,
-   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+   "note": "0x0a00: same in both cleared exports"
   },
   {
    "kind": "extended",
    "payload_hex": "002033020006000000010c000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
-   "category": "pending_hardware_confirmation",
+   "category": "hardware_observed",
    "corpus_exact_matches": 484,
-   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+   "note": "0x0c00: same in both cleared exports"
   },
   {
    "kind": "string",
@@ -378,28 +391,20 @@
   {
    "kind": "string",
    "slot": 33,
-   "policy": "literal",
-   "value_hex": "432e204b656d706572",
-   "category": "pending_hardware_confirmation",
-   "corpus_occurrences": 1
+   "policy": "runtime",
+   "source": "empty (no source attribution or creation tag supplied)"
   },
   {
    "kind": "string",
    "slot": 34,
-   "policy": "literal",
-   "value_hex": "436162696e65744372656174696f6e4461746554",
-   "category": "observed_in_corpus",
-   "corpus_occurrences": 45,
-   "note": "tag string observed across the public corpus (rig-tooling convention)"
+   "policy": "runtime",
+   "source": "empty (no source attribution or creation tag supplied)"
   },
   {
    "kind": "string",
    "slot": 35,
-   "policy": "literal",
-   "value_hex": "436162696e65744372656174696f6e54696d6554",
-   "category": "observed_in_corpus",
-   "corpus_occurrences": 45,
-   "note": "tag string observed across the public corpus (rig-tooling convention)"
+   "policy": "runtime",
+   "source": "empty (no source attribution or creation tag supplied)"
   },
   {
    "kind": "string",
@@ -777,9 +782,13 @@
     },
     {
      "index": 6,
-     "category": "pending_hardware_confirmation",
+     "category": "profile_dependent",
      "corpus_agreement": 0.0,
-     "note": "overwritten at build time from the character cell"
+     "note": "overwritten at build time from the character cell",
+     "hardware_values": [
+      8192,
+      0
+     ]
     },
     {
      "index": 7,
@@ -820,9 +829,13 @@
     },
     {
      "index": 14,
-     "category": "pending_hardware_confirmation",
+     "category": "profile_dependent",
      "corpus_agreement": 0.0,
-     "note": "overwritten at build time from the character cell"
+     "note": "overwritten at build time from the character cell",
+     "hardware_values": [
+      8192,
+      9406
+     ]
     },
     {
      "index": 15,
@@ -972,9 +985,9 @@
     8192,
     8192,
     12288,
-    5882,
-    13566,
-    10584,
+    5406,
+    12288,
+    4915,
     0,
     2,
     0,
@@ -986,7 +999,7 @@
     0,
     8192,
     8192,
-    8192,
+    0,
     0,
     16383,
     8192,
@@ -1016,7 +1029,7 @@
     8192,
     9500,
     8192,
-    4506,
+    4669,
     8192,
     8192,
     8192,
@@ -1118,18 +1131,15 @@
     },
     {
      "index": 8,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.073
+     "category": "hardware_observed"
     },
     {
      "index": 9,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.069
+     "category": "hardware_observed"
     },
     {
      "index": 10,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.073
+     "category": "hardware_observed"
     },
     {
      "index": 11,
@@ -1188,8 +1198,7 @@
     },
     {
      "index": 22,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.089
+     "category": "hardware_observed"
     },
     {
      "index": 23,
@@ -1338,8 +1347,7 @@
     },
     {
      "index": 52,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.075
+     "category": "hardware_observed"
     },
     {
      "index": 53,
@@ -1640,9 +1648,9 @@
     8192,
     8192,
     12288,
-    5882,
-    13566,
-    10584,
+    5406,
+    12288,
+    4915,
     0,
     2,
     0,
@@ -1654,7 +1662,7 @@
     0,
     8192,
     8192,
-    8192,
+    0,
     0,
     16383,
     8192,
@@ -1684,7 +1692,7 @@
     8192,
     9500,
     8192,
-    4506,
+    4669,
     8192,
     8192,
     8192,
@@ -1786,18 +1794,15 @@
     },
     {
      "index": 8,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.071
+     "category": "hardware_observed"
     },
     {
      "index": 9,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.071
+     "category": "hardware_observed"
     },
     {
      "index": 10,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.071
+     "category": "hardware_observed"
     },
     {
      "index": 11,
@@ -1856,8 +1861,7 @@
     },
     {
      "index": 22,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.103
+     "category": "hardware_observed"
     },
     {
      "index": 23,
@@ -2006,8 +2010,7 @@
     },
     {
      "index": 52,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.073
+     "category": "hardware_observed"
     },
     {
      "index": 53,
@@ -2308,9 +2311,9 @@
     8192,
     8192,
     12288,
-    5882,
-    13566,
-    10584,
+    5406,
+    12288,
+    4915,
     0,
     2,
     0,
@@ -2322,7 +2325,7 @@
     0,
     8192,
     8192,
-    8192,
+    0,
     0,
     16383,
     8192,
@@ -2352,7 +2355,7 @@
     8192,
     9500,
     8192,
-    4506,
+    4669,
     8192,
     8192,
     8192,
@@ -2454,18 +2457,15 @@
     },
     {
      "index": 8,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.154
+     "category": "hardware_observed"
     },
     {
      "index": 9,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.154
+     "category": "hardware_observed"
     },
     {
      "index": 10,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.154
+     "category": "hardware_observed"
     },
     {
      "index": 11,
@@ -2524,8 +2524,7 @@
     },
     {
      "index": 22,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.166
+     "category": "hardware_observed"
     },
     {
      "index": 23,
@@ -2674,8 +2673,7 @@
     },
     {
      "index": 52,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.154
+     "category": "hardware_observed"
     },
     {
      "index": 53,
@@ -2976,9 +2974,9 @@
     8192,
     8192,
     12288,
-    5882,
-    13566,
-    10584,
+    5406,
+    12288,
+    4915,
     0,
     2,
     0,
@@ -2990,7 +2988,7 @@
     0,
     8192,
     8192,
-    8192,
+    0,
     0,
     16383,
     8192,
@@ -3020,7 +3018,7 @@
     8192,
     9500,
     8192,
-    4506,
+    4669,
     8192,
     8192,
     8192,
@@ -3122,18 +3120,15 @@
     },
     {
      "index": 8,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.126
+     "category": "hardware_observed"
     },
     {
      "index": 9,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.126
+     "category": "hardware_observed"
     },
     {
      "index": 10,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.126
+     "category": "hardware_observed"
     },
     {
      "index": 11,
@@ -3192,8 +3187,7 @@
     },
     {
      "index": 22,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.136
+     "category": "hardware_observed"
     },
     {
      "index": 23,
@@ -3342,8 +3336,7 @@
     },
     {
      "index": 52,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.126
+     "category": "hardware_observed"
     },
     {
      "index": 53,
@@ -3644,9 +3637,9 @@
     8192,
     8192,
     12288,
-    5882,
-    13566,
-    10584,
+    5406,
+    12288,
+    4915,
     0,
     2,
     0,
@@ -3658,7 +3651,7 @@
     0,
     8192,
     8192,
-    8192,
+    0,
     0,
     16383,
     8192,
@@ -3688,7 +3681,7 @@
     8192,
     9500,
     8192,
-    4506,
+    4669,
     8192,
     8192,
     8192,
@@ -3790,18 +3783,15 @@
     },
     {
      "index": 8,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.117
+     "category": "hardware_observed"
     },
     {
      "index": 9,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.117
+     "category": "hardware_observed"
     },
     {
      "index": 10,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.117
+     "category": "hardware_observed"
     },
     {
      "index": 11,
@@ -3860,8 +3850,7 @@
     },
     {
      "index": 22,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.117
+     "category": "hardware_observed"
     },
     {
      "index": 23,
@@ -4010,8 +3999,7 @@
     },
     {
      "index": 52,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.117
+     "category": "hardware_observed"
     },
     {
      "index": 53,
@@ -4312,9 +4300,9 @@
     8192,
     8192,
     12288,
-    5882,
-    13566,
-    10584,
+    5406,
+    12288,
+    4915,
     0,
     2,
     0,
@@ -4326,7 +4314,7 @@
     0,
     8192,
     8192,
-    8192,
+    0,
     0,
     16383,
     8192,
@@ -4356,7 +4344,7 @@
     8192,
     9500,
     8192,
-    4506,
+    4669,
     8192,
     8192,
     8192,
@@ -4458,18 +4446,15 @@
     },
     {
      "index": 8,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.119
+     "category": "hardware_observed"
     },
     {
      "index": 9,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.119
+     "category": "hardware_observed"
     },
     {
      "index": 10,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.119
+     "category": "hardware_observed"
     },
     {
      "index": 11,
@@ -4528,8 +4513,7 @@
     },
     {
      "index": 22,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.119
+     "category": "hardware_observed"
     },
     {
      "index": 23,
@@ -4678,8 +4662,7 @@
     },
     {
      "index": 52,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.119
+     "category": "hardware_observed"
     },
     {
      "index": 53,
@@ -4980,9 +4963,9 @@
     8192,
     8192,
     12288,
-    5882,
-    13566,
-    10584,
+    5406,
+    12288,
+    4915,
     0,
     2,
     0,
@@ -4994,7 +4977,7 @@
     0,
     8192,
     8192,
-    8192,
+    0,
     0,
     16383,
     8192,
@@ -5024,7 +5007,7 @@
     8192,
     9500,
     8192,
-    4506,
+    4669,
     8192,
     8192,
     8192,
@@ -5126,18 +5109,15 @@
     },
     {
      "index": 8,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.059
+     "category": "hardware_observed"
     },
     {
      "index": 9,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.059
+     "category": "hardware_observed"
     },
     {
      "index": 10,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.059
+     "category": "hardware_observed"
     },
     {
      "index": 11,
@@ -5196,8 +5176,7 @@
     },
     {
      "index": 22,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.067
+     "category": "hardware_observed"
     },
     {
      "index": 23,
@@ -5346,8 +5325,7 @@
     },
     {
      "index": 52,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.059
+     "category": "hardware_observed"
     },
     {
      "index": 53,
@@ -5647,22 +5625,22 @@
     16383,
     8192,
     8192,
-    12288,
-    5882,
-    13566,
-    10584,
+    12281,
+    8192,
+    8192,
+    16383,
     0,
     2,
     0,
     0,
+    16383,
+    0,
+    8192,
+    0,
     0,
     8192,
     8192,
     0,
-    0,
-    8192,
-    8192,
-    8192,
     0,
     16383,
     8192,
@@ -5685,68 +5663,68 @@
     8192,
     4399,
     8192,
-    11037,
+    0,
     8192,
     7470,
     8192,
     8192,
     9500,
     8192,
-    4506,
     8192,
     8192,
+    0,
     8192,
-    64,
-    64,
-    8192,
-    0,
-    0,
-    0,
-    64,
-    64,
-    4,
-    0,
-    0,
-    0,
-    16383,
-    4096,
-    1,
-    4096,
-    3072,
-    12288,
-    8192,
-    4096,
-    4,
-    3,
-    2,
-    1,
-    1,
-    16383,
-    16383,
-    16383,
-    16383,
-    16383,
-    0,
-    16383,
-    0,
     76,
-    83,
+    76,
+    8192,
+    0,
+    0,
+    0,
+    64,
+    64,
+    4,
+    0,
+    0,
+    0,
+    16383,
+    820,
+    1,
+    12003,
+    2459,
+    10424,
+    1311,
+    8192,
+    3,
+    5,
+    4,
+    1,
+    0,
+    16383,
+    16383,
+    16383,
+    16383,
+    16383,
+    0,
+    16383,
+    0,
+    75,
+    64,
     68,
     73,
-    8192,
+    5168,
     8192,
     0,
-    8192,
-    1,
+    0,
+    0,
+    0,
+    12585,
+    0,
+    4132,
+    0,
     0,
     16383,
     0,
-    4096,
-    0,
-    0,
-    8192,
-    0,
-    0,
+    8182,
     0,
     0,
     1
@@ -5789,23 +5767,19 @@
     },
     {
      "index": 7,
-     "category": "modal_default",
-     "corpus_agreement": 0.53
+     "category": "hardware_observed"
     },
     {
      "index": 8,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.042
+     "category": "hardware_observed"
     },
     {
      "index": 9,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.042
+     "category": "hardware_observed"
     },
     {
      "index": 10,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.042
+     "category": "hardware_observed"
     },
     {
      "index": 11,
@@ -5829,13 +5803,11 @@
     },
     {
      "index": 15,
-     "category": "modal_default",
-     "corpus_agreement": 0.536
+     "category": "hardware_observed"
     },
     {
      "index": 16,
-     "category": "corpus_minority",
-     "corpus_agreement": 0.328
+     "category": "hardware_observed"
     },
     {
      "index": 17,
@@ -5864,8 +5836,7 @@
     },
     {
      "index": 22,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.042
+     "category": "hardware_observed"
     },
     {
      "index": 23,
@@ -5979,8 +5950,7 @@
     },
     {
      "index": 45,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 46,
@@ -6014,8 +5984,7 @@
     },
     {
      "index": 52,
-     "category": "pending_hardware_confirmation",
-     "corpus_agreement": 0.042
+     "category": "hardware_observed"
     },
     {
      "index": 53,
@@ -6024,8 +5993,7 @@
     },
     {
      "index": 54,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 55,
@@ -6034,13 +6002,11 @@
     },
     {
      "index": 56,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 57,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 58,
@@ -6099,8 +6065,7 @@
     },
     {
      "index": 69,
-     "category": "corpus_minority",
-     "corpus_agreement": 0.326
+     "category": "hardware_observed"
     },
     {
      "index": 70,
@@ -6109,43 +6074,35 @@
     },
     {
      "index": 71,
-     "category": "modal_default",
-     "corpus_agreement": 0.484
+     "category": "hardware_observed"
     },
     {
      "index": 72,
-     "category": "modal_default",
-     "corpus_agreement": 0.332
+     "category": "hardware_observed"
     },
     {
      "index": 73,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 74,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 75,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 76,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 77,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 78,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 79,
@@ -6154,8 +6111,7 @@
     },
     {
      "index": 80,
-     "category": "modal_default",
-     "corpus_agreement": 0.504
+     "category": "hardware_observed"
     },
     {
      "index": 81,
@@ -6199,13 +6155,11 @@
     },
     {
      "index": 89,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 90,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 91,
@@ -6219,8 +6173,7 @@
     },
     {
      "index": 93,
-     "category": "modal_default",
-     "corpus_agreement": 0.334
+     "category": "hardware_observed"
     },
     {
      "index": 94,
@@ -6234,13 +6187,11 @@
     },
     {
      "index": 96,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 97,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 98,
@@ -6249,8 +6200,7 @@
     },
     {
      "index": 99,
-     "category": "corpus_minority",
-     "corpus_agreement": 0.352
+     "category": "hardware_observed"
     },
     {
      "index": 100,
@@ -6259,8 +6209,7 @@
     },
     {
      "index": 101,
-     "category": "modal_default",
-     "corpus_agreement": 0.506
+     "category": "hardware_observed"
     },
     {
      "index": 102,
@@ -6274,8 +6223,7 @@
     },
     {
      "index": 104,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 105,
@@ -6284,8 +6232,7 @@
     },
     {
      "index": 106,
-     "category": "modal_default",
-     "corpus_agreement": 0.538
+     "category": "hardware_observed"
     },
     {
      "index": 107,
@@ -6307,30 +6254,30 @@
   {
    "kind": "extended",
    "payload_hex": "0020330200060000000124000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
-   "category": "pending_hardware_confirmation",
+   "category": "reference_only",
    "corpus_exact_matches": 64,
-   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+   "note": "0x2400: varies between cleared exports"
   },
   {
    "kind": "extended",
    "payload_hex": "0020330200060000000124200000000000000000000100000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
-   "category": "pending_hardware_confirmation",
+   "category": "reference_only",
    "corpus_exact_matches": 10,
-   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+   "note": "0x2420: same in both cleared exports"
   },
   {
    "kind": "extended",
    "payload_hex": "0020330200060000000124400000000000000000000100000000010000000000000000000100000000010000000000000000000100000000010000000000000000000000000000000000000000f7",
-   "category": "pending_hardware_confirmation",
+   "category": "reference_only",
    "corpus_exact_matches": 25,
-   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+   "note": "0x2440: same in both cleared exports"
   },
   {
    "kind": "extended",
    "payload_hex": "0020330200060000000124600000000000000000000000000000000000000000000000000100000000010000000000000000000100000000010000000000000000000100000000010000000000f7",
-   "category": "pending_hardware_confirmation",
+   "category": "reference_only",
    "corpus_exact_matches": 22,
-   "note": "func 0x06 extended block; semantics undecoded; reproduced verbatim from the reference container"
+   "note": "0x2460: same in both cleared exports"
   }
  ]
 }

@@ -1127,7 +1127,7 @@ def nam_strings(meta: dict, nam: Path, table: dict, rate: int,
     """The container's string slots, filled from the NAM's metadata (slot addresses follow the container format).
 
     The date is the **model's own** (`metadata.date`), not "now": a build must stay byte-deterministic, and two
-    runs of the same NAM are the same rig. When the model has no date, the slot keeps the container's value.
+    runs of the same NAM are the same rig. Missing dates are left blank.
     """
     name = str(meta.get("name") or nam.stem)[:40]
     author = str(meta.get("modeled_by") or "")[:40]
@@ -1144,6 +1144,8 @@ def nam_strings(meta: dict, nam: Path, table: dict, rate: int,
         0x000002: author,                     # Rig Author
         0x000003: _nam_date(meta),              # Rig Date (the model's own, for determinism)
         0x000004: comment[:120],              # Rig Comment
+        # No source for the template's extra attribution and cabinet timestamps.
+        0x000006: "", 0x000021: "", 0x000022: "", 0x000023: "",
         0x000010: amp,                        # Amp Name
         0x000011: author,                     # Amp Author
         0x000020: ((str(cab_asset).split(" - ")[0][:40] if cab_asset else "")
@@ -1233,6 +1235,9 @@ def _run(argv=None) -> int:
                     help="print every metric the build decided on and what it did with it (rail, class "
                          "gate, cell, Gain law, composed record, fit, guards, far score, hot-row switch, "
                          "read-back); the same list is written to the report as `decisions`")
+    ap.add_argument("--instrument", choices=tuple(km.INSTRUMENTS),
+                    help="instrument classification (default guitar for generated rigs, "
+                         "preserve the original for --container). Independent of --no-metadata.")
     ap.add_argument("--no-metadata", action="store_true",
                     help="keep the container template's own strings; the "
                          "default fills them from the NAM's metadata, which changes the file bytes")
@@ -1993,16 +1998,18 @@ def _run(argv=None) -> int:
         meta_written = nam_strings(
             source_meta, args.nam, table, args.rate,
             cab_asset=(cab_prov["asset"]["name"] if cab_prov else None))
+    instrument = args.instrument or ("guitar" if container_generated else None)
+    if meta_written or instrument:
         try:
-            km.set_strings(out, meta_written)
+            km.set_strings(out, meta_written, instrument=instrument)
             checks = verify(out, record, table, report, cab_row=cab_row, drive=drive_entry)
             report["output"]["sha256"] = sha256_file(out)
             report["output"]["bytes"] = out.stat().st_size
-            print(f"   metadata {len(meta_written)} strings (name/author/comment/amp from the NAM; "
+            print(f"   metadata {len(meta_written)} strings (instrument={instrument or 'preserved'}; "
                   f"file bytes now {report['output']['bytes']})")
         except (ValueError, OSError) as exc:
-            print(f"warning: could not write the rig metadata ({exc}); the rig keeps the template's strings")
-            meta_written = {}
+            out.unlink(missing_ok=True)
+            raise Refusal(f"could not write the rig metadata: {exc}") from exc
         except Refusal as exc:
             out.unlink(missing_ok=True)   # a post-metadata structural failure must not leave a rig
             write_refusal(out, json_path, prov_path, args, rail, [str(exc)], guards or None,
@@ -2067,6 +2074,7 @@ def _run(argv=None) -> int:
         "record_fit": record_offset,
         "record_eq": record_eq,
         "source_metadata": source_meta,
+        "instrument": instrument,
         "metadata_written": {f"{k:#08x}": v for k, v in meta_written.items()},
         "far_score": far,
         "hot_clean": ({"applied": True, "score": float(os.environ["NAM_HOT_CLEAN_SCORE"]),
@@ -2165,7 +2173,7 @@ def _run(argv=None) -> int:
         f"di={provenance['di']['sha256'][:16]} container={provenance['container']['sha256'][:16]} "
         f"table={provenance['table']['cell']} ds={int(table['ds'])} rate={args.rate} "
         f"{rail_line} {guard_line}{cab_line}{drive_line}{gain_line}{overridden} "
-        f"{origins} out={out.name} sha256={report['output']['sha256']}\n")
+        f"instrument={instrument or 'preserved'} {origins} out={out.name} sha256={report['output']['sha256']}\n")
     print(f"done  {out}  sha256 {report['output']['sha256'][:16]}  report {json_path.name}")
     return 0
 
