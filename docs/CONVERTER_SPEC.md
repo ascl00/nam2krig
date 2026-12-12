@@ -35,6 +35,7 @@ few seconds per source on a laptop.
 | `--nam PATH` | yes | a `.nam` (A2 `SlimmableContainer`, 44.1 or 48 kHz). Any sample rate outside 44.1/48 is refused. |
 | `--di PATH` | user-supplied | the **stimulus** the NAM is measured on; the record depends on it. Not shipped (a recording) — see the README and §8. |
 | `--container PATH` | optional | use this existing rig as the container template instead of generating one from `char/rig_defaults.json` (reference cross-check / legacy); profile banks are never copied from it. |
+| `--probe PATH` | internal default | the fixed synthetic stimulus for the small-signal `ss_gain` check. **Shipped** as `fixtures/probe.wav` (8 s log sweep, −30 dBFS); regenerate with `src/nam2krig/make_probe.py`. It never reaches the rig, and `ss_gain` is a ratio so its level is not critical. |
 | `--cab-preset PATH` | with `--cab on` (or to override `auto`) | a `.kpreset` cabinet **asset**, content-hashed; an uncompiled asset is refused. |
 
 ## 3. Outputs

@@ -4,11 +4,12 @@
 #   fixtures/reference.rig   optional local reference rig (--container cross-check)
 #   fixtures/di441.wav   the DI recording the characterisation was compiled on
 #                        (a recorded performance — copyright)
-#   fixtures/probe.wav   measurement probe stimulus
+#   fixtures/probe.wav   SHIPPED (synthetic; regenerate with src/nam2krig/make_probe.py)
 #   fixtures/cabs/       cabinet preset assets (.kpreset) referenced by char/table.json
 #   fixtures/*.nam       test-only NAM models
 fixtures/*
 !fixtures/README.md
+!fixtures/probe.wav
 out/
 __pycache__/
 *.pyc
