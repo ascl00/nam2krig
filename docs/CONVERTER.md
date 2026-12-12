@@ -157,6 +157,16 @@ The score was fitted to identify distances above 8 dB. At 0.70 it flagged
 All 182 true positives were clean-cell builds. A low score gives little
 assurance about harmonic differences on the high cell.
 
+In the **cabinet-on** path the score is reported but not advised on. It was
+fitted on cabinet-off conversions, and the cabinet asset's contribution shifts
+its record features far enough that it saturates: in a 760-source run, 158 of
+220 applications were cabinet-on at 0.70-1.00. The report marks this
+`far_score.cab_on_uncalibrated: true` and the "expect a refine pass" note is
+suppressed — a number that is 0.95 for nearly everything is not advice.
+`--hot-clean` itself still applies there: removing it made 126 of those 158
+builds worse (median +6.3 dB) and 22 better, so the hot row remains the right
+default and the 22 are the exceptions.
+
 ## Rig and report
 
 By default the converter generates the container from

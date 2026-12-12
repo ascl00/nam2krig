@@ -1160,6 +1160,13 @@ def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> b
     172 near sources, so it must be gated, and the gate is the far score (not the cell's own H3). The ear test
     was unanimous on the gated population: **10/10 pairs preferred the hot row**
     (clean rated 4 "severely lacking gain", hot 8-9; usable 0/10 -> 10/10), so the switch is the default.
+
+    The gate is the **far score**, which was fitted on **cab-off** conversions (2026-12-10, 758 of
+    them). In the cab-on path its record features shift by the asset's contribution and the score
+    **saturates** — measured 2026-12-13, **158 of 220** applications were cab-on at 0.70-1.00 — so it
+    is reported but not advised on there (`far_score.cab_on_uncalibrated`). It is deliberately **not**
+    gated off: over those 158, removing the switch made **126 worse** (median +6.3 dB) and 22 better,
+    so the hot row is the right default in cab-on too and the 22 are the exceptions.
     """
     return bool(getattr(args, "hot_clean", False)
                 and getattr(args, "cell", "auto") == "auto"
@@ -1916,6 +1923,11 @@ def _run(argv=None) -> int:
                      "residual": (gain_prov or {}).get("predicted_residual_dbc"),
                      "crest": measured.get("crest"),
                      "model_d": guards.get("model_d_db")})
+    if cab_row is not None and far.get("score") is not None:
+        # The score was fitted on **cab-off** conversions (2026-12-10). In the cab-on path its
+        # record features shift by the asset's own contribution and it saturates (2026-12-13: 158
+        # of 220 applications scored 0.70-1.00), so report the number but do not advise on it.
+        far = dict(far, refine_advised=False, cab_on_uncalibrated=True)
 
     # ---- S3d: `--hot-clean` — the clean cell's far fix, gated on the score ---------------------
     if hot_clean_applies(args, gain_prov, table, far):
