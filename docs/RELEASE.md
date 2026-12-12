@@ -23,6 +23,7 @@ offline, into `char/table.json`, which ships with the repository.
 | `src/nam2krig/build_published_krig.py`, `decode_amp_blob.py`, `decode_amp_record.py`, `decode_cab_record.py`, `normalize_amp_record.py`, `write_krig_parameters.py` | the krig writer and record/blob codecs |
 | `src/tonekemper/` | the read-only structural inspector (`inspect_file`) used at S0/S5 |
 | `char/table.json` | the compiled characterisation table (our measured data, schema `nam-krig-char/7`) |
+| `fixtures/probe.wav` + `src/nam2krig/make_probe.py` | the **synthetic** probe stimulus (8 s log sweep, −30 dBFS) and the generator that reproduces it byte-for-byte; used only for the small-signal `ss_gain` check |
 | `char/rig_defaults.json` | container skeleton + default values with per-field provenance marks (schema `nam2krig-rig-defaults/1`) |
 | `src/nam2krig/gen_container.py` | container assembly from the shipped defaults — no fixture seed needed |
 | `tests/**` | unit + fixture tests; fixture-dependent tests skip when fixtures are absent |
@@ -43,7 +44,7 @@ offline, into `char/table.json`, which ships with the repository.
 |---|---|---|
 | **container** | generated at build time | assembled from the shipped first-party defaults (`char/rig_defaults.json`); no fixture needed. Any local rig file can serve as an optional `--container` cross-check template instead. |
 | **DI** (stimulus) | `fixtures/di441.wav` | **fetched, not redistributed** — `python3 fetch_reference_di.py` downloads TONE3000's MIT-licensed reference (© 2026 TONE3000) from their repository and sha256-verifies it; any other DI works via `--di` |
-| **probe** | `fixtures/probe.wav` | measurement stimulus used for the rail / class-gain measurements; supply your own |
+| **probe** | `fixtures/probe.wav` | **ships** — it is synthetic (an 8 s log sweep), so there is nothing to license. `src/nam2krig/make_probe.py` regenerates it byte-for-byte and `tests/test_make_probe.py` pins it. Used only for the rail / class-gain check; never part of the rig |
 | **cab assets** | `fixtures/cabs/*.kpreset` | cabinet preset assets referenced by `char/table.json` rows (sha256-keyed); supply them, and an uncompiled or changed asset is refused at conversion time |
 | **NAM core** | `vendor/…/build/tools/render` | built by the user from the submodule (see README) |
 | **ffmpeg** | system | required (soxr resampling) |
