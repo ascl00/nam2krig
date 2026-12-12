@@ -73,6 +73,8 @@ DEFAULT_CAB_ASSET = "Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
 #: below ~-85 dBFS (gate 4096 ~-98, 8192 ~-92, 10100 ~-85), which is the analogue noise range.
 #: `--gate 0` restores the neutral-cell build.
 DEFAULT_GATE = 10100
+#: `--hot-clean` needs a source hot enough to under-drive; the hot row is a fixed ~-10 dBc point.
+HOT_CLEAN_MIN_H3_DBC = -27.0
 RECORD_CEILING_DB = 42.0        # measured: a record whose max is <= +42 dB encodes (45.0 does not)
 VOLUME_UNITS_PER_DB = 700        # amp/Volume: 8 192->16 383 is +11.7 dB (~700 units/dB)
 GAIN_REF_HZ = 44100.0 / 40.0          # 1102.5 Hz — the rate-locked 1 kHz, and the table's f0
@@ -1158,7 +1160,8 @@ def _nam_date(meta: dict) -> str:
         return ""
 
 
-def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> bool:
+def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict,
+                      cab_on: bool = False) -> bool:
     """`--hot-clean` (default on): a clean-cell source the far score puts above the cut goes to the hot knee row.
 
     Measured: on 366 clean-cell sources the gated hot row lifts the
@@ -1173,7 +1176,17 @@ def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> b
     is reported but not advised on there (`far_score.cab_on_uncalibrated`). It is deliberately **not**
     gated off: over those 158, removing the switch made **126 worse** (median +6.3 dB) and 22 better,
     so the hot row is the right default in cab-on too and the 22 are the exceptions.
+
+    **The cab-on gate also requires a hot enough source** (`HOT_CLEAN_MIN_H3_DBC`): the hot row is a
+    fixed ~-10 dBc operating point, so a source cleaner than that can never need it. Measured
+    2026-12-13 on the 158: excluding cab-on sources below **-27 dBc** keeps the clean build on **8**
+    of the **22** damaged ones and loses **0 of 114** hot-labelled wins. Cab-off is left at the
+    validated 0.70 gate (its 10/10 ear result was measured there; 6 of its sources are below -27
+    and are a candidate for the same rule if the ear says so).
     """
+    h3 = (gain_prov or {}).get("h3_playing_level")
+    if cab_on and (h3 is None or float(h3) < HOT_CLEAN_MIN_H3_DBC):
+        return False
     return bool(getattr(args, "hot_clean", False)
                 and getattr(args, "cell", "auto") == "auto"
                 and (gain_prov or {}).get("cell") == "clean"
@@ -1950,7 +1963,7 @@ def _run(argv=None) -> int:
         far = dict(far, refine_advised=False, cab_on_uncalibrated=True)
 
     # ---- S3d: `--hot-clean` — the clean cell's far fix, gated on the score ---------------------
-    if hot_clean_applies(args, gain_prov, table, far):
+    if hot_clean_applies(args, gain_prov, table, far, cab_on=cab_row is not None):
         raise HotCleanSwitch(far["score"], args.hot_clean_cut)
 
     # ---- S4: build -----------------------------------------------------------------
