@@ -1160,8 +1160,7 @@ def _nam_date(meta: dict) -> str:
         return ""
 
 
-def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict,
-                      cab_on: bool = False) -> bool:
+def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> bool:
     """`--hot-clean` (default on): a clean-cell source the far score puts above the cut goes to the hot knee row.
 
     Measured: on 366 clean-cell sources the gated hot row lifts the
@@ -1177,15 +1176,14 @@ def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict,
     gated off: over those 158, removing the switch made **126 worse** (median +6.3 dB) and 22 better,
     so the hot row is the right default in cab-on too and the 22 are the exceptions.
 
-    **The cab-on gate also requires a hot enough source** (`HOT_CLEAN_MIN_H3_DBC`): the hot row is a
-    fixed ~-10 dBc operating point, so a source cleaner than that can never need it. Measured
-    2026-12-13 on the 158: excluding cab-on sources below **-27 dBc** keeps the clean build on **8**
-    of the **22** damaged ones and loses **0 of 114** hot-labelled wins. Cab-off is left at the
-    validated 0.70 gate (its 10/10 ear result was measured there; 6 of its sources are below -27
-    and are a candidate for the same rule if the ear says so).
+    **The gate also requires a hot enough source** (`HOT_CLEAN_MIN_H3_DBC`): the hot row is a fixed
+    ~-10 dBc operating point, so a source cleaner than that can never need it. Measured 2026-12-13:
+    excluding sources below **-27 dBc** keeps the clean build on **8 of the 22** damaged cab-on ones
+    and loses **0 of 114** hot-labelled wins there; on the cab-off side the same rule repaired the one
+    the ear rated **1** ("way off"). So it applies to both paths.
     """
     h3 = (gain_prov or {}).get("h3_playing_level")
-    if cab_on and (h3 is None or float(h3) < HOT_CLEAN_MIN_H3_DBC):
+    if h3 is None or float(h3) < HOT_CLEAN_MIN_H3_DBC:
         return False
     return bool(getattr(args, "hot_clean", False)
                 and getattr(args, "cell", "auto") == "auto"
@@ -1963,7 +1961,7 @@ def _run(argv=None) -> int:
         far = dict(far, refine_advised=False, cab_on_uncalibrated=True)
 
     # ---- S3d: `--hot-clean` — the clean cell's far fix, gated on the score ---------------------
-    if hot_clean_applies(args, gain_prov, table, far, cab_on=cab_row is not None):
+    if hot_clean_applies(args, gain_prov, table, far):
         raise HotCleanSwitch(far["score"], args.hot_clean_cut)
 
     # ---- S4: build -----------------------------------------------------------------
