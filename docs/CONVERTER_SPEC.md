@@ -65,7 +65,9 @@ Three defaults mean **nothing has to be chosen**:
 The **level offset is fixed 0 dB** — 100 % of 30 unseen captures land within 1 dB of the source (max 0.82,
 rms 0.37), so there is no level scan. The **archival, byte-reproducible** build is `--gain flat --cell high --cab off`
 (`Mesa 1` → sha256 `1dfe3d47…`); pinning Direct-Amp with `--cab off` gives (`Mesa 1` → sha256 `b37df656…` with metadata,
-`46bbd338…` with `--no-metadata`); the **shipped default** (`--cab auto`) builds `Mesa 1` cab-on with the
+`46bbd338…` with `--no-metadata` — **on the DI the table was compiled on**, `d263b0cf…`; the fetched
+`fixtures/di441.wav` is the same performance, correlation 1.000 and 7×10⁻⁷ rms apart, and moves that build by
+two bytes, `79ea11d8…` / `760b7da3…`, because the law's record is what absorbs the difference); the **shipped default** (`--cab auto`) builds `Mesa 1` cab-on with the
 law's `Gain` 11495 → sha256 `aad58162…`. (Hashes are sha256 prefixes of the current pipeline; pins in
 validation-round records elsewhere in these docs may predate it.)
 
