@@ -1375,3 +1375,30 @@ class FloorClampTest(unittest.TestCase):
         self.assertEqual(got["gain"], 2000)
         self.assertEqual(got["clamped_at"], "min")
         self.assertAlmostEqual(got["below_floor_dbc"], -0.5, places=3)
+
+
+class HotRowDriveErrorTest(unittest.TestCase):
+    """`--hot-clean`'s fixed row is fitted only when its operating point is far from the source.
+
+    The row is `Gain` 12000 at `DS` 12288, which delivers ~-9.1 dBc at the playing level; when that is
+    more than `HOT_DRIVE_ERR_DB` from the source's H3 (either way) the switch rebuilds on the fitted
+    clean cell (`--clean-ds 12288`) instead. Measured 2026-12-13: the six ear-rated (all 9) cases sit
+    8.7-14.9 dB out; the builds that the hot row already served sit near the median (+2.2).
+    """
+
+    TABLE = {"hot_row": {"fixed_gain": 12000,
+                         "rows": [{"gain": 10000, "A_30_dbc": -20.0},
+                                  {"gain": 12000, "A_30_dbc": -9.12},
+                                  {"gain": 16000, "A_30_dbc": -9.0}]}}
+
+    def test_it_reads_the_nearest_fixed_gain_row(self):
+        self.assertAlmostEqual(nk.hot_row_drive_error(self.TABLE, -23.37), 14.25, places=2)
+        self.assertAlmostEqual(nk.hot_row_drive_error(self.TABLE, -7.0), -2.12, places=2)
+
+    def test_it_is_none_without_the_data_or_a_source_h3(self):
+        self.assertIsNone(nk.hot_row_drive_error({}, -20.0))
+        self.assertIsNone(nk.hot_row_drive_error({"hot_row": None}, -20.0))
+        self.assertIsNone(nk.hot_row_drive_error(self.TABLE, None))
+
+    def test_the_threshold_is_the_documented_one(self):
+        self.assertEqual(nk.HOT_DRIVE_ERR_DB, 8.0)

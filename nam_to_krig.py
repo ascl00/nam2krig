@@ -75,6 +75,11 @@ DEFAULT_CAB_ASSET = "Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
 DEFAULT_GATE = 10100
 #: `--hot-clean` needs a source hot enough to under-drive; the hot row is a fixed ~-10 dBc point.
 HOT_CLEAN_MIN_H3_DBC = -27.0
+#: `--hot-clean`'s fixed row (`Gain` 12000 at `DS` 12288) delivers ~-9.1 dBc; when that is this far
+#: from the source's playing-level H3 (either way) the row is the wrong operating point and the
+#: **fitted** clean cell is used instead. 8 dB is the smallest round value that covers the six
+#: ear-rated cases (8.7-14.9 dB) and leaves the 186 nearest builds on the validated hot row.
+HOT_DRIVE_ERR_DB = 8.0
 RECORD_CEILING_DB = 42.0        # measured: a record whose max is <= +42 dB encodes (45.0 does not)
 VOLUME_UNITS_PER_DB = 700        # amp/Volume: 8 192->16 383 is +11.7 dB (~700 units/dB)
 GAIN_REF_HZ = 44100.0 / 40.0          # 1102.5 Hz — the rate-locked 1 kHz, and the table's f0
@@ -84,12 +89,20 @@ GAIN_TONE_WINDOW = (0.35, 0.95)
 
 
 class HotCleanSwitch(Exception):
-    """Internal: the clean-cell pass wants to rebuild on the hot knee row (`--hot-clean`)."""
+    """Internal: the clean-cell pass wants to rebuild (`--hot-clean`).
 
-    def __init__(self, score: float, cut: float):
+    Two rebuilds are possible: the **hot knee row** (the high cell at `DS` 12288 with its fixed
+    `Gain` 12000) or, when that row's fixed operating point is far from the source, the **fitted
+    clean cell** (`--cell clean --clean-ds 12288`), whose law picks the Gain per source.
+    """
+
+    def __init__(self, score: float, cut: float, mode: str = "hot",
+                 drive_error_db: float | None = None):
         self.score = float(score)
         self.cut = float(cut)
-        super().__init__(f"hot-clean switch at score {score:.3f} (cut {cut:.2f})")
+        self.mode = mode
+        self.drive_error_db = drive_error_db
+        super().__init__(f"hot-clean switch at score {score:.3f} (cut {cut:.2f}, {mode})")
 
 
 class Refusal(RuntimeError):
@@ -170,6 +183,7 @@ def load_table(path: Path, rate: int, ds: int = DEFAULT_DS) -> dict:
     row["gain_flat"] = table.get("gain_flat")
     row["clean_cell"] = table.get("clean_cell")
     row["clean_ds"] = table.get("clean_ds")
+    row["hot_row"] = table.get("hot_row")
     return row
 
 
@@ -1163,6 +1177,17 @@ def _nam_date(meta: dict) -> str:
         return ""
 
 
+def hot_row_drive_error(table: dict, h3_play: float | None) -> float | None:
+    """The hot row's fixed operating point minus the source's playing-level H3 (positive = too dirty)."""
+    hr = table.get("hot_row") or {}
+    rows = hr.get("rows") or []
+    if not rows or h3_play is None:
+        return None
+    g = int(hr.get("fixed_gain", 12000))
+    row = min(rows, key=lambda r: abs(int(r["gain"]) - g))
+    return round(float(row["A_30_dbc"]) - float(h3_play), 2)
+
+
 def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> bool:
     """`--hot-clean` (default on): a clean-cell source the far score puts above the cut goes to the hot knee row.
 
@@ -1978,7 +2003,9 @@ def _run(argv=None) -> int:
 
     # ---- S3d: `--hot-clean` — the clean cell's far fix, gated on the score ---------------------
     if hot_clean_applies(args, gain_prov, table, far):
-        raise HotCleanSwitch(far["score"], args.hot_clean_cut)
+        err = hot_row_drive_error(table, (gain_prov or {}).get("h3_playing_level"))
+        mode = ("fitted" if err is not None and abs(err) > HOT_DRIVE_ERR_DB else "hot")
+        raise HotCleanSwitch(far["score"], args.hot_clean_cut, mode=mode, drive_error_db=err)
 
     # ---- S4: build -----------------------------------------------------------------
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -2090,6 +2117,9 @@ def _run(argv=None) -> int:
         "far_score": far,
         "hot_clean": ({"applied": True, "score": float(os.environ["NAM_HOT_CLEAN_SCORE"]),
                        "cut": float(os.environ.get("NAM_HOT_CLEAN_CUT", 0.7)),
+                       "mode": os.environ.get("NAM_HOT_CLEAN_MODE", "hot"),
+                       "drive_error_db": (float(os.environ["NAM_HOT_CLEAN_ERR"])
+                                          if os.environ.get("NAM_HOT_CLEAN_ERR") else None),
                        "from_cell": "clean", "row_ds": int(table["ds"])}
                       if os.environ.get("NAM_HOT_CLEAN_SCORE") else {"applied": False}),
         "record": {"kind": "band_power",
@@ -2275,14 +2305,26 @@ def main(argv=None) -> int:
     try:
         return _run(args_list)
     except HotCleanSwitch as sw:
+        if sw.mode == "fitted":
+            why = (f"the hot row's fixed `Gain` 12000 is {sw.drive_error_db:+.1f} dB from the source's "
+                   f"playing-level H3, so it is rebuilt on the **fitted clean cell** (`--cell clean "
+                   f"--clean-ds 12288`, per-source Gain) instead")
+        else:
+            why = ("it is rebuilt on the **hot knee row** (`--ds 12288`: `Gain` 12000, `DS` 12288, "
+                   "`Comp` 16383)")
         print(f"note: hot-clean — the clean-cell build scores {sw.score:.2f} on the far-build scale "
-              f"(cut {sw.cut:.2f}), so it is rebuilt on the **hot knee row** (`--ds 12288`: `Gain` 12000, "
-              f"`DS` 12288, `Comp` 16383). The ear test was 10/10 for this switch (clean 4, hot 8-9); "
-              f"`--no-hot-clean` keeps the clean cell")
+              f"(cut {sw.cut:.2f}), so {why}; `--no-hot-clean` keeps the clean cell")
         child = _argv_without(_argv_without(_argv_without_switch(args_list, "--hot-clean"), "--ds"),
                               "--hot-clean-cut")
         child = _argv_without_switch(child, "--no-hot-clean")
-        child += ["--ds", "12288"]
+        if sw.mode == "fitted":
+            # the clean block carries its own parameters (DS 12288 inside), so the *record* cell must
+            # stay at the law's DS — passing --ds 12288 here would drop the clean law and refuse
+            child += ["--cell", "clean", "--clean-ds", "12288"]
+        else:
+            child += ["--ds", "12288"]
+        os.environ["NAM_HOT_CLEAN_MODE"] = sw.mode
+        os.environ["NAM_HOT_CLEAN_ERR"] = "" if sw.drive_error_db is None else f"{sw.drive_error_db:.2f}"
         os.environ["NAM_HOT_CLEAN_SCORE"] = f"{sw.score:.4f}"
         os.environ["NAM_HOT_CLEAN_CUT"] = f"{sw.cut:.2f}"
         try:
@@ -2298,6 +2340,8 @@ def main(argv=None) -> int:
         finally:
             os.environ.pop("NAM_HOT_CLEAN_SCORE", None)
             os.environ.pop("NAM_HOT_CLEAN_CUT", None)
+            os.environ.pop("NAM_HOT_CLEAN_MODE", None)
+            os.environ.pop("NAM_HOT_CLEAN_ERR", None)
     except Refusal as exc:
         gain = _argv_value(args_list, "--gain")
         cell = _argv_value(args_list, "--cell")
