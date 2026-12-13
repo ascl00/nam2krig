@@ -6,7 +6,11 @@ fades) at a fixed **−30 dBFS peak**. It is rendered through the NAM core and u
 `ss_gain` (the small-signal class gain) against the table's compiled response; it never reaches the
 rig. Being synthetic, it is **shipped** (unlike the DI, which is a recording).
 
-The output is deterministic and the shipped file is pinned by `tests/test_make_probe.py`:
+The output is deterministic **in shape**; the last bits of the samples depend on the platform's
+`np.sin`/`np.cos` kernels, so `tests/test_make_probe.py` pins the shipped file's MD5 and compares a
+regenerated copy sample-wise to one 24-bit step. (`ss_gain` is a ratio, so this is immaterial.)
+
+The shipped file is pinned by `tests/test_make_probe.py`:
 
     python3 src/nam2krig/make_probe.py                 # -> fixtures/probe.wav
     python3 src/nam2krig/make_probe.py --out /tmp/p.wav
