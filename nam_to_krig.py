@@ -1310,6 +1310,11 @@ def _run(argv=None) -> int:
     ap.add_argument("--h3-offset-db", type=float, default=0.0,
                     help="development knob: shift the per-NAM law's H3 target by this many dB (negative = "
                          "less drive). Recorded in the provenance; not for production")
+    ap.add_argument("--volume-db", type=float, default=0.0,
+                    help="output level trim: offset the amp's `Volume` (1280:3) by this many dB "
+                         "(700 units/dB). A level-only control — it does not change the record or "
+                         "the tone. Use it to match another rig's loudness instead of cranking the "
+                         "device's output (which adds analogue noise).")
     ap.add_argument("--gate", type=int, default=None,
                     help="input noise gate (`input/NoiseGate`, 1152:3) written into the rig; "
                          "the neutral cell's value is 0 (the `--gate` default is the shipped "
@@ -2017,6 +2022,14 @@ def _run(argv=None) -> int:
         err = hot_row_drive_error(table, (gain_prov or {}).get("h3_playing_level"))
         mode = ("fitted" if err is not None and abs(err) > HOT_DRIVE_ERR_DB else "hot")
         raise HotCleanSwitch(far["score"], args.hot_clean_cut, mode=mode, drive_error_db=err)
+
+    if args.volume_db:
+        # a level-only trim on the *cell's* Volume, after the cell (and any clean block) is resolved
+        pu = dict(table["param_units"])
+        amp = list(pu["1280"])
+        amp[3] = max(0, min(16383, int(round(amp[3] + VOLUME_UNITS_PER_DB * args.volume_db))))
+        pu["1280"] = amp
+        table = dict(table, param_units=pu)
 
     # ---- S4: build -----------------------------------------------------------------
     out.parent.mkdir(parents=True, exist_ok=True)

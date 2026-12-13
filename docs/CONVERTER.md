@@ -123,6 +123,12 @@ measured cabinet path offset. If neither is available, it refuses the build.
 
 ### Dynamics, drive and EQ
 
+- **Amp Compressor** is **0** on the shipped rung. Measured against 16383: **0.19 dB** 18-log, 0.17 1/12,
+  0.21 1/24, level -0.45 dB, crest +0.02 -- and the owner's hardware found 16383 to be the main source of
+  analogue hiss with no audible tone change. The other `--ds` cells keep their compiled parameters.
+- **`--volume-db N`** offsets the cell's `Volume` by N dB (700 units/dB). A level-only trim: it does not
+  change the record or the tone, and it exists so a rig can be matched to another rig's loudness instead of
+  cranking the device's output (which adds noise).
 - **DistortionSense** (`--ds`) selects **14336** by default (4 dB below the rail, where the owner's
 device's analogue hiss is acceptable; the law is compiled at each rung, so the per-source `Gain` is kept).
   The other measured
