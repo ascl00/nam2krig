@@ -78,6 +78,11 @@ the preset is absent, automatic mode falls back to a Direct Amp rig with the
 model's cabinet baked into the record and prints why. An explicit
 `--cab on --cab-preset PATH` still refuses a missing or mismatched asset.
 
+If you want a cabinet of your own, an impulse response downloaded from TONE3000
+can be imported into Kemper Rig Manager, saved as a cabinet preset and loaded
+onto the converted rig. See [Cabinets](fixtures/README.md#cabinets) for the
+detail, including why the converter can only *write* a cabinet it has measured.
+
 ```sh
 python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig --verbose
 ```

@@ -438,10 +438,16 @@ def load_cab_row(path: Path, rate: int, ds: int, cab: str,
         if composed is None:
             have = ", ".join(f"{(r.get('asset') or {}).get('name', '?')}@ds{r.get('ds')}"
                              for r in candidates) or "none"
+            supported = sorted({(r.get("asset") or {}).get("name", "?")
+                                for r in cabs if r.get("kind") == "preset"})
             raise Refusal(
                 f"{wanted}: no row and no composable path offset (the table has {have}, "
-                f"cab_path offsets {(table.get('cab_path') or {}).get('offset_db', {}).keys()}); "
-                f"the table must be recompiled offline for --cab-preset PATH at --ds {ds}")
+                f"cab_path offsets {(table.get('cab_path') or {}).get('offset_db', {}).keys()}).\n"
+                f"  Only a cabinet whose response was *measured* can be written into a rig; "
+                f"this table has {', '.join(supported) or 'none'}.\n"
+                f"  For any other cabinet, build with `--cab off` (the model's own cabinet, if it "
+                f"has one, is baked into the record) and assign the cabinet on the device or in "
+                f"Rig Manager -- see fixtures/README.md.")
         at_ds = [composed]
         composed = True
     row = dict(at_ds[0])
