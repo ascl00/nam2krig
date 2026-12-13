@@ -11,13 +11,14 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.os }} / python ${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
+    # Linux only for now: the repository is private, and macOS runner minutes bill at 10x.
+    # Once it is public this costs nothing, and adding `macos-latest` back is a two-word change.
+    name: ubuntu / python ${{ matrix.python }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         python: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -28,12 +29,14 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
+      # Real conversions need ffmpeg; without it the suite skips the tests that call it and
+      # `test_fetch_reference_di` (which asserts the missing-DI hint) fails behind the
+      # ffmpeg preflight.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Install dependencies
         run: python -m pip install --upgrade pip numpy pytest
-
-      - name: Install ffmpeg (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       # Tests that need the reference DI, the NAM core, a container or the cabinet
       # presets skip cleanly; this is the fixture-independent suite.

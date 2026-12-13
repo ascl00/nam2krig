@@ -1,9 +1,21 @@
 # See fixtures/README.md for local inputs.
-fixtures/*.nam       test-only NAM models
+# (A pattern may not carry a trailing comment: `fixtures/*.nam  text` matches nothing.)
 fixtures/*
 !fixtures/README.md
 !fixtures/probe.wav
 out/
+
+# User-supplied models, rigs and cabinet presets. The README asks people to download
+# Mesa 1.nam into the repository root, and the converter writes .krig files: neither
+# belongs in a commit.
+*.nam
+*.krig
+*.kipr
+*.kpreset
+
+# Local secrets
+.env
+.env.*
 __pycache__/
 *.pyc
 .DS_Store

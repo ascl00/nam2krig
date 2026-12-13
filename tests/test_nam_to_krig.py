@@ -1381,6 +1381,52 @@ class CabAssetFallbackTest(unittest.TestCase):
         self.assertEqual(got["score"], 0.91)       # reported, only the advice is suppressed
 
 
+
+class OutputPathTest(unittest.TestCase):
+    """`--out` must never be an input, and a refusal must not touch an existing output."""
+
+    def test_refusal_leaves_an_existing_output_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "keep.krig"
+            out.write_text("sentinel")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = nk.main(["--nam", str(Path(d) / "x.nam"), "--out", str(out),
+                              "--di", str(Path(d) / "nope.wav"), "--gain", "flat",
+                              "--cell", "high"])
+            self.assertEqual(rc, 2, buf.getvalue())
+            self.assertEqual(out.read_text(), "sentinel")
+
+    @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
+    def test_out_must_not_be_the_nam(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = nk.main(["--nam", str(NAM), "--out", str(NAM), "--cab", "off"])
+        self.assertEqual(rc, 2, buf.getvalue())
+        self.assertIn("would overwrite an input", buf.getvalue())
+        self.assertIn("--nam", buf.getvalue())
+
+    @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
+    def test_out_must_not_be_the_di(self):
+        with tempfile.TemporaryDirectory() as d:
+            di = Path(d) / "di.wav"
+            di.write_bytes(b"not really a wav")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = nk.main(["--nam", str(NAM), "--out", str(di), "--di", str(di),
+                              "--cab", "off"])
+            self.assertEqual(rc, 2, buf.getvalue())
+            self.assertIn("--di", buf.getvalue())
+            self.assertEqual(di.read_bytes(), b"not really a wav")
+
+    def test_out_must_not_be_the_table(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = nk.main(["--nam", str(NAM), "--out", str(TABLE), "--cab", "off"])
+        self.assertEqual(rc, 2, buf.getvalue())
+        self.assertIn("--table", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
 

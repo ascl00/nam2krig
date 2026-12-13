@@ -1139,6 +1139,14 @@ def cab_class_from(hf_ratio_db: float, gain: float) -> dict:
             "threshold_db": CAB_RULE_RESIDUAL_THRESHOLD_DB, "gain": float(gain)}
 
 
+def _same_file(a, b) -> bool:
+    """True when two paths resolve to the same file (a missing target still resolves)."""
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
+
+
 def suppress_far_advice(far: dict) -> dict:
     """No advice from a cab-on build: the far score was fitted on cab-off conversions.
 
@@ -1277,8 +1285,10 @@ def _run(argv=None) -> int:
                          "another tree; CLI paths are unaffected.")
     ap.add_argument("--rate", type=int, default=44100)
     ap.add_argument("--ds", type=int, default=DEFAULT_DS,
-                    help=f"compiled DistortionSense cell (default {DEFAULT_DS}; "
-                         f"ladder {', '.join(map(str, DS_LADDER))})")
+                    help=f"high cell / record DistortionSense rung (default {DEFAULT_DS}; ladder "
+                         f"{', '.join(map(str, DS_LADDER))}). The high cell's Gain law is compiled "
+                         f"at 16383 and 14336; other rungs build with the fixed base Gain. This is "
+                         f"not the clean cell's rung -- see --clean-ds")
     ap.add_argument("--json", type=Path, default=None, help="build report (default <out>.json)")
     ap.add_argument("--record-json", type=Path, default=None,
                     help="use this 256-entry record verbatim, skipping S1-S3 (tests/offline)")
@@ -1351,9 +1361,10 @@ def _run(argv=None) -> int:
                     help="far-build score at which --hot-clean switches the cell (default 0.70)")
     ap.add_argument("--clean-ds", type=int, default=None,
                     help="with `--cell clean`: use the clean cell compiled at this DistortionSense "
-                         "rung (16383/14336/12288/10240/8192). Default: the shipped clean cell "
-                         "(DS 8192, the ear-validated one). The block carries its own parameters, "
-                         "so this changes the cell's DS, not the record's.")
+                         "rung (16383/14336/12288/10240/8192; every rung has a clean-cell law and "
+                         "its own parameters). Default: the shipped clean cell (DS 8192, the "
+                         "ear-validated one). This selects the *clean* cell's rung; `--ds` still "
+                         "selects the record/high-cell rung.")
     ap.add_argument("--cell", choices=("high", "clean", "auto"), default="auto",
                     help="amp cell: `auto` (default — pick from the source's playing-level H3: the "
                          "high cell for a driven source, the clean cell for a clean one), `high` "
@@ -1364,7 +1375,7 @@ def _run(argv=None) -> int:
                          "when it applies, else the fixed base Gain), `h3` (force the law; refuses "
                          "where it cannot resolve), or `flat` (the fixed base Gain, the archival "
                          "reproducible build). The law requires --drive flat and is compiled at "
-                         "each of the --ds rungs")
+                         "--ds 16383 and 14336 only; other rungs fall back to the fixed Gain")
     args = ap.parse_args(argv)
 
     global NAM_CORE, ASSET_ROOT
@@ -1382,11 +1393,30 @@ def _run(argv=None) -> int:
     prov_path = out.with_suffix(out.suffix + ".provenance.txt")
     work = args.work if args.work else out.parent / (out.stem + "_work")
     record_eq = None          # set by `--record-eq-json`; None on every other path
+    # The rig is written to a sibling temp file and renamed only after verification, so a failed
+    # build never truncates a rig that is already at `out` (same directory => atomic replace).
+    build_path = out.with_name(f".{out.name}.{os.getpid()}.partial")
 
     if args.cab in ("off", "flat") and args.cab_preset is not None:
         raise Refusal(f"--cab-preset is only used with --cab on|auto (got --cab {args.cab})")
     if args.cab == "on" and args.cab_preset is None:
         raise Refusal("--cab on needs --cab-preset PATH (the cabinet asset to ship)")
+
+    # ---- the output must not be an input -------------------------------------------
+    # `--out` is written, and a refused build removes what it wrote, so pointing it at a source
+    # file would destroy that file. Compare resolved paths, not strings: `x.krig` and `./x.krig`
+    # are the same file.
+    for label, value in (("--nam", args.nam), ("--di", args.di), ("--probe", args.probe),
+                         ("--table", args.table), ("--container", args.container),
+                         ("--cab-preset", args.cab_preset), ("--record-json", args.record_json),
+                         ("--record-eq-json", args.record_eq_json)):
+        if value is None:
+            continue
+        for side_label, side in (("--out", out), ("the report path", json_path),
+                                 ("the provenance path", prov_path)):
+            if _same_file(side, value):
+                raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
+                              f"converter would overwrite an input. Choose another path.")
 
     # ---- S0 preflight: every external dependency, before anything runs --------------
     # A missing tool or input file must be a clean refusal, never a subprocess traceback.
@@ -1543,8 +1573,11 @@ def _run(argv=None) -> int:
         if args.drive != DRIVE_FLAT:
             raise Refusal(f"--gain h3 is compiled with --drive {DRIVE_FLAT} (got {args.drive})")
         if int(table["ds"]) != int(gain_law.get("ds", DEFAULT_DS)):
-            raise Refusal(f"--gain h3 is compiled at --ds {gain_law.get('ds')} "
-                          f"(got --ds {table['ds']})")
+            have = sorted({int(k) for k in (table.get("gain_law_ds") or {})}
+                          | {int(gain_law.get("ds", DEFAULT_DS))}, reverse=True)
+            raise Refusal(f"--gain h3 is compiled at --ds {', '.join(map(str, have))} "
+                          f"(got --ds {table['ds']}); other rungs use the fixed base Gain "
+                          f"(--gain auto or flat)")
     off_p_flat = list(table["p_flat_db"])
     cab_row = load_cab_row(args.table, args.rate, args.ds, args.cab, args.cab_preset)
     # `C = p_flat(cab) - p_flat(cab off)`: the asset's contribution, which composes onto the
@@ -2065,16 +2098,16 @@ def _run(argv=None) -> int:
 
     # ---- S4: build -----------------------------------------------------------------
     out.parent.mkdir(parents=True, exist_ok=True)
-    report = build_rig(record, table, container_path, out, cab_row=cab_row,
+    report = build_rig(record, table, container_path, build_path, cab_row=cab_row,
                        gate=(args.gate if args.gate is not None else DEFAULT_GATE),
                        drive=drive_entry, gain_override=gain_override)
     print(f"S4 built   {out}  ({report['output']['bytes']} B, "
           f"{report['params']['edits']} parameter writes)")
     # ---- S5: verify ----------------------------------------------------------------
     try:
-        checks = verify(out, record, table, report, cab_row=cab_row, drive=drive_entry)
+        checks = verify(build_path, record, table, report, cab_row=cab_row, drive=drive_entry)
     except Refusal as exc:
-        out.unlink(missing_ok=True)       # a refused build must not leave a stale rig behind
+        build_path.unlink(missing_ok=True)       # a refused build must not leave a stale rig behind
         write_refusal(out, json_path, prov_path, args, rail, [str(exc)], guards or None,
                       measured or None, reason="verification", cab=cab_prov, drive=drive_prov)
         if "cannot be represented" in str(exc):
@@ -2095,22 +2128,27 @@ def _run(argv=None) -> int:
     instrument = args.instrument or ("guitar" if container_generated else None)
     if meta_written or instrument:
         try:
-            km.set_strings(out, meta_written, instrument=instrument)
-            checks = verify(out, record, table, report, cab_row=cab_row, drive=drive_entry)
-            report["output"]["sha256"] = sha256_file(out)
-            report["output"]["bytes"] = out.stat().st_size
+            km.set_strings(build_path, meta_written, instrument=instrument)
+            checks = verify(build_path, record, table, report, cab_row=cab_row, drive=drive_entry)
+            report["output"]["sha256"] = sha256_file(build_path)
+            report["output"]["bytes"] = build_path.stat().st_size
             print(f"   metadata {len(meta_written)} strings (instrument={instrument or 'preserved'}; "
                   f"file bytes now {report['output']['bytes']})")
         except (ValueError, OSError) as exc:
-            out.unlink(missing_ok=True)
+            build_path.unlink(missing_ok=True)
             raise Refusal(f"could not write the rig metadata: {exc}") from exc
         except Refusal as exc:
-            out.unlink(missing_ok=True)   # a post-metadata structural failure must not leave a rig
+            build_path.unlink(missing_ok=True)   # a post-metadata structural failure must not leave a rig
             write_refusal(out, json_path, prov_path, args, rail, [str(exc)], guards or None,
                           measured or None, reason="verification", cab=cab_prov, drive=drive_prov)
             raise
     print(f"S5 verified  read-back worst {checks['worst_bin_rms_db']:.4f} dB rms; "
           f"structure valid, warnings empty")
+    try:
+        os.replace(build_path, out)       # atomic: the destination changes only once it verifies
+    except OSError as exc:
+        build_path.unlink(missing_ok=True)
+        raise Refusal(f"could not move the verified rig into place ({out}): {exc}") from exc
     if far.get("far_advised"):
         print(f"note: far-build score {far['score']:.2f} (cut {far['cut']:.2f}) — this conversion is "
               f"likely to land further from the source than the default build. The score is fitted on "

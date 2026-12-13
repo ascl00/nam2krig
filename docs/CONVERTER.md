@@ -140,9 +140,16 @@ measured cabinet path offset. If neither is available, it refuses the build.
 - **DistortionSense** (`--ds`) selects **14336** by default (4 dB below the rail, where the owner's
 device's analogue hiss is acceptable; the law is compiled at each rung, so the per-source `Gain` is kept).
   The other measured
-  rungs are 16383, 12288, 10240 and 8192. Each has its own flat response **and its own
-  `A(Gain)` block**, so the per-source Gain survives a change of `--ds`; `--gain flat` is the
-  fixed base Gain and does not need one.
+  rungs are 16383, 12288, 10240 and 8192. Each has its own flat response, so the
+  record is always measured at the cell it plays in.
+
+  The high cell's `A(Gain)` law is compiled at **16383 and 14336 only** — the archival rung
+  and the shipped default. `--gain auto` and `--gain h3` resolve at those two; on the other
+  rungs the converter uses the fixed base Gain, and an explicit `--gain h3` refuses rather
+  than extrapolating. `--clean-ds` is a *different* axis: it picks the **clean** cell's rung,
+  and the clean cell has its own law at every rung (16383/14336/12288/10240/8192). `--ds`
+  still selects the record and the high cell; `--clean-ds` selects the clean cell used when
+  the automatic switch picks it.
   Use this to explore note tails and crest together. Changing it also
   changes which Gain settings are available.
 - **Drive** (`--drive`) shapes the signal before distortion. The default is
@@ -171,6 +178,8 @@ assumed: the hot row is a **fixed** gain, so its own `A(Gain)` at 12000
 (`-9.12 dBc`) is compared with the source's playing-level H3, and the fitted
 clean cell at `--clean-ds 12288` replaces it only when that error exceeds
 **8 dB** (the report records `hot_clean.mode` and `hot_clean.drive_error_db`).
+`--clean-ds` is independent of `--ds`: the latter sets the record/high-cell rung, the
+former the clean cell's rung inside that switch.
 If the retry is refused, the converter keeps the clean build. Use
 `--no-hot-clean` to hear the original choice or `--hot-clean-cut` to adjust the
 threshold.
