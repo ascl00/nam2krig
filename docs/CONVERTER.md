@@ -123,12 +123,20 @@ measured cabinet path offset. If neither is available, it refuses the build.
 
 ### Dynamics, drive and EQ
 
-- **Amp Compressor** is **0** on the shipped rung. Measured against 16383: **0.19 dB** 18-log, 0.17 1/12,
-  0.21 1/24, level -0.45 dB, crest +0.02 -- and the owner's hardware found 16383 to be the main source of
-  analogue hiss with no audible tone change. The other `--ds` cells keep their compiled parameters.
+- **Amp Compressor** is **0** on every cell. Measured on the Mesa rig against 16383: **0.19 dB** 18-log,
+  0.17 1/12, 0.21 1/24, level -0.45 dB, crest +0.02 at the delivered level -- and the owner's hardware found
+  16383 to be the main source of analogue hiss with no audible tone change. The compressor is *not* neutral
+  in the law's low-gain region, though: at -64 dBFS the flat cell's H3 moves up to ~19 dB between Gain 4000
+  and 8000 (it is a downward compressor with makeup), so the compiled `A(Gain)` keeps its 16383 calibration.
+  That is exact where builds actually live: of the 247 high-cell law builds in the corpus, 226 have
+  `Gain` >= 11000 (where the compressor moves `A` by <= 0.12 dB), 14 are 9-11k, and 7 (2.8 %) are 6-9k and
+  therefore slightly under-driven.
 - **`--volume-db N`** offsets the cell's `Volume` by N dB (700 units/dB). A level-only trim: it does not
   change the record or the tone, and it exists so a rig can be matched to another rig's loudness instead of
-  cranking the device's output (which adds noise).
+  cranking the device's output (which adds noise). The default stays matched to the NAM (the design
+  invariant) because the corpus already peaks close to full scale: over 760 conversions the delivered peak
+  is a median -5.3 dBFS, p90 -2.5, max -0.9 -- a hotter *default* would clip the top decile. Use
+  `--volume-db 2..3` to sit at a hot Kemper profile's loudness instead.
 - **DistortionSense** (`--ds`) selects **14336** by default (4 dB below the rail, where the owner's
 device's analogue hiss is acceptable; the law is compiled at each rung, so the per-source `Gain` is kept).
   The other measured
