@@ -91,7 +91,7 @@ Keeping the minimum reduced the measured listening distance from 16.6 to 4.9 dB.
 | `--cell clean` | Require the clean cell and its Gain solver. Skip the high-cell calibration envelope. |
 | `--h3-offset-db` | Shift the target for experiments. Negative values request less drive. |
 
-The solver supports both cabinet paths with `--drive flat` and `--ds 16383`.
+The solver supports both cabinet paths with `--drive flat` and the law's compiled `--ds` rungs.
 A different drive filter, another DistortionSense value or a supplied record
 makes automatic Gain use the fixed setting.
 
@@ -123,7 +123,9 @@ measured cabinet path offset. If neither is available, it refuses the build.
 
 ### Dynamics, drive and EQ
 
-- **DistortionSense** (`--ds`) selects 16383 by default. The other measured
+- **DistortionSense** (`--ds`) selects **14336** by default (4 dB below the rail, where the owner's
+device's analogue hiss is acceptable; the law is compiled at each rung, so the per-source `Gain` is kept).
+  The other measured
   settings are 14336, 12288, 10240 and 8192. Each has its own flat response.
   Use this to explore note tails and crest together. Changing it also
   changes which Gain settings are available.

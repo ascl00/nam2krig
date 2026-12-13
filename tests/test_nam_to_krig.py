@@ -46,6 +46,8 @@ def md5(path: Path) -> str:
 
 def row(**overrides) -> dict:
     base = {
+        "ds": 16383,          # explicit: the synthetic tables below are about a *named* cell,
+                              #          not about whatever --ds currently defaults to
         "p_flat_db": [0.0] * 256,
         "h_ref_db": [0.0] * 256,
         "model": {"name": "synthetic.nam", "sha256": "0" * 64},
@@ -147,7 +149,7 @@ class LoadTableTest(unittest.TestCase):
         cells = [dict(row(ds=16383), cell="hi"), dict(row(ds=8192), cell="lo")]
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/2", "rate": 44100, "cells": cells})
-            self.assertEqual(nk.load_table(p, 44100)["cell"], "hi")
+            self.assertEqual(nk.load_table(p, 44100, 16383)["cell"], "hi")
             self.assertEqual(nk.load_table(p, 44100, 8192)["cell"], "lo")
             with self.assertRaises(nk.Refusal) as ctx:
                 nk.load_table(p, 44100, 12288)
@@ -158,7 +160,7 @@ class LoadTableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/1", "rate": 44100,
                                 "cells": [row()]})
-            self.assertEqual(nk.load_table(p, 44100)["ds"], 16383)
+            self.assertEqual(nk.load_table(p, 44100, 16383)["ds"], 16383)
             with self.assertRaises(nk.Refusal):
                 nk.load_table(p, 44100, 8192)
 
@@ -173,11 +175,11 @@ class LoadTableTest(unittest.TestCase):
     def test_accepts_the_committed_table(self):
         if not TABLE.is_file():
             self.skipTest("characterisation table absent")
-        loaded = nk.load_table(TABLE, 44100)
+        loaded = nk.load_table(TABLE, 44100, nk.DEFAULT_DS)
         self.assertEqual(len(loaded["p_flat_db"]), 256)
         self.assertEqual(loaded["record_kind"], "band_power")
         self.assertEqual(loaded["cabinet"], {"1536:2": 0})
-        self.assertEqual(loaded["ds"], 16383)
+        self.assertEqual(loaded["ds"], nk.DEFAULT_DS)
         for ds in nk.DS_LADDER:
             cell = nk.load_table(TABLE, 44100, ds)
             self.assertEqual(cell["ds"], ds)
@@ -237,7 +239,7 @@ class CabTableTest(unittest.TestCase):
                    "cells": [row(ds=16383)], "cabs": [real_cab_row("flat")]}
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, payload)
-            self.assertEqual(nk.load_table(p, 44100)["ds"], 16383)
+            self.assertEqual(nk.load_table(p, 44100, 16383)["ds"], 16383)
             got = nk.load_cab_row(p, 44100, 16383, "flat")
             self.assertEqual(got["id"], "ds16383_cab_deadbeef")
 
@@ -245,7 +247,7 @@ class CabTableTest(unittest.TestCase):
         payload = {"schema": "nam-krig-char/2", "rate": 44100, "cells": [row(ds=16383)]}
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, payload)
-            self.assertEqual(nk.load_table(p, 44100)["ds"], 16383)
+            self.assertEqual(nk.load_table(p, 44100, 16383)["ds"], 16383)
             with self.assertRaises(nk.Refusal) as ctx:
                 nk.load_cab_row(p, 44100, 16383, "flat")
             self.assertIn("no compiled cab rows", str(ctx.exception))
@@ -253,7 +255,7 @@ class CabTableTest(unittest.TestCase):
     def test_schema_1_still_loads(self):
         payload = {"schema": "nam-krig-char/1", "rate": 44100, "cells": [row()]}
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(nk.load_table(self._write(d, payload), 44100)["ds"], 16383)
+            self.assertEqual(nk.load_table(self._write(d, payload), 44100, 16383)["ds"], 16383)
 
     def test_off_returns_no_row(self):
         with tempfile.TemporaryDirectory() as d:

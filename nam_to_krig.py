@@ -39,7 +39,7 @@ LEGACY_SCHEMAS = ("nam-krig-char/1", "nam-krig-char/2", "nam-krig-char/3",
                   "nam-krig-char/4", "nam-krig-char/5", "nam-krig-char/6")  # /1 one cell; /2 five;
 #                                                         /3 cab rows; /4 drive rows;
 #                                                         /5 the gain law; /6 p_flat(Gain)
-DEFAULT_DS = 16383
+DEFAULT_DS = 14336   # 4 dB less DistortionSense than the rail: the owner's hardware noise floor
 DS_LADDER = (16383, 14336, 12288, 10240, 8192)
 CAB_MODES = ("off", "on", "flat")
 # The cabinet stage's two live switches: `1536:0` Type
@@ -179,8 +179,17 @@ def load_table(path: Path, rate: int, ds: int = DEFAULT_DS) -> dict:
     row["guards"].update(table.get("guards") or {})
     row["guards"]["class"] = dict(table.get("class") or {})
     row["table_schema"] = schema
-    row["gain_law"] = table.get("gain_law")
-    row["gain_flat"] = table.get("gain_flat")
+    # the law is compiled per `--ds` rung; fall back to the base block when this rung has none
+    law = table.get("gain_law")
+    per_law = (table.get("gain_law_ds") or {}).get(str(ds))
+    if per_law is not None:
+        law = per_law
+    flat = table.get("gain_flat")
+    per_flat = (table.get("gain_flat_ds") or {}).get(str(ds))
+    if per_flat is not None:
+        flat = per_flat
+    row["gain_law"] = law
+    row["gain_flat"] = flat
     row["clean_cell"] = table.get("clean_cell")
     row["clean_ds"] = table.get("clean_ds")
     row["hot_row"] = table.get("hot_row")
