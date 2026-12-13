@@ -1946,6 +1946,8 @@ def _run(argv=None) -> int:
                      "cell": "high",
                      "record_policy": "base_cell",
                      "requested": args.gain,
+                     "fallback_reason": (os.environ.get("NAM_GAIN_FALLBACK_REASON")
+                                         or ("; ".join(law_block) if law_block else None)),
                      "why": ("the compiled base cell's Gain; `--gain h3` forces the per-NAM law, "
                              "`--gain auto` (default) uses it where it applies")}
 
@@ -2351,12 +2353,16 @@ def main(argv=None) -> int:
                   f"to the fixed base Gain in the high cell")
             fallback = _argv_without(_argv_without(args_list, "--gain"), "--cell")
             fallback += ["--gain", "flat", "--cell", "high"]
+            # the child's report must say *why* the law refused, not just that it fell back
+            os.environ["NAM_GAIN_FALLBACK_REASON"] = str(exc)[:400]
             try:
                 return _run(fallback)
             except Refusal as exc2:
                 # the fixed build can still fail on a *known* reason (e.g. the record does not fit)
                 print(f"REFUSED: {exc2}")
                 return 2
+            finally:
+                os.environ.pop("NAM_GAIN_FALLBACK_REASON", None)
         print(f"REFUSED: {exc}")
         return 2
 
