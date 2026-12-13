@@ -190,6 +190,10 @@ def load_table(path: Path, rate: int, ds: int = DEFAULT_DS) -> dict:
         flat = per_flat
     row["gain_law"] = law
     row["gain_flat"] = flat
+    # the rungs the law actually has rows for, so a refusal can name them instead of guessing
+    row["gain_law_rungs"] = sorted(
+        {int(k) for k in (table.get("gain_law_ds") or {})}
+        | {int((law or {}).get("ds", DEFAULT_DS))}, reverse=True)
     row["clean_cell"] = table.get("clean_cell")
     row["clean_ds"] = table.get("clean_ds")
     row["hot_row"] = table.get("hot_row")
@@ -1573,8 +1577,7 @@ def _run(argv=None) -> int:
         if args.drive != DRIVE_FLAT:
             raise Refusal(f"--gain h3 is compiled with --drive {DRIVE_FLAT} (got {args.drive})")
         if int(table["ds"]) != int(gain_law.get("ds", DEFAULT_DS)):
-            have = sorted({int(k) for k in (table.get("gain_law_ds") or {})}
-                          | {int(gain_law.get("ds", DEFAULT_DS))}, reverse=True)
+            have = list(table.get("gain_law_rungs") or [gain_law.get("ds", DEFAULT_DS)])
             raise Refusal(f"--gain h3 is compiled at --ds {', '.join(map(str, have))} "
                           f"(got --ds {table['ds']}); other rungs use the fixed base Gain "
                           f"(--gain auto or flat)")

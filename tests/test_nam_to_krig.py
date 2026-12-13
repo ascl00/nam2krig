@@ -1336,7 +1336,9 @@ class RendererOverrideTest(unittest.TestCase):
 
     @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
     def test_nam_core_override_reaches_the_rail_check(self):
-        saved = nk.nsc.NAM_CORE
+        # `_run` replaces both module globals, so both must be restored or later tests inherit
+        # a temp path
+        saved = (nk.NAM_CORE, nk.nsc.NAM_CORE)
         try:
             with tempfile.TemporaryDirectory() as d:
                 core = Path(d) / "render"
@@ -1349,7 +1351,7 @@ class RendererOverrideTest(unittest.TestCase):
                 self.assertIn("NAM core render binary not found", buf.getvalue())
                 self.assertEqual(Path(nk.nsc.NAM_CORE), core)
         finally:
-            nk.nsc.NAM_CORE = saved
+            nk.NAM_CORE, nk.nsc.NAM_CORE = saved
 
 
 class CabAssetFallbackTest(unittest.TestCase):
@@ -1380,6 +1382,21 @@ class CabAssetFallbackTest(unittest.TestCase):
         self.assertTrue(got["cab_on_uncalibrated"])
         self.assertEqual(got["score"], 0.91)       # reported, only the advice is suppressed
 
+
+
+class GainLawRungTest(unittest.TestCase):
+    """The high-cell law exists at two rungs; the refusal must say which, not just one."""
+
+    @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
+    def test_gain_h3_names_the_compiled_rungs(self):
+        with tempfile.TemporaryDirectory() as d:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = nk.main(["--nam", str(NAM), "--out", str(Path(d) / "x.krig"),
+                              "--ds", "12288", "--gain", "h3", "--cab", "off"])
+            self.assertEqual(rc, 2, buf.getvalue())
+            self.assertIn("16383, 14336", buf.getvalue())
+            self.assertIn("fixed base Gain", buf.getvalue())
 
 
 class OutputPathTest(unittest.TestCase):
