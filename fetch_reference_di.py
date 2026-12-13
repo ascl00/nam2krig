@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""Fetch the reference DI from TONE3000's own repository — this tool does **not** redistribute it.
+"""Fetch the reference DI from TONE3000's own repository.
 
-Why a fetch rather than a bundled asset, and why we think this is the right call:
+Every conversion needs a **stimulus**: the record is `p_nam - p_flat`, a ratio of band powers measured on one
+input signal. This converter was characterised on `Power Thrash - Guitar.wav` from the public input library of
+`tone-3000/neural-amp-modeler-wasm` (MIT, Copyright (c) 2026 TONE3000). That recording is not redistributed
+here; this script downloads it from the copyright holder and verifies its sha256 against the bytes
+`char/table.json` was compiled with, so a changed or truncated file is refused rather than silently used.
 
-  * every conversion needs a **stimulus**: the record is `p_nam - p_flat`, a ratio of band powers measured on
-    one input signal. No stimulus, no measurement.
-  * the reference this converter was characterised on is TONE3000's `Power Thrash - Guitar.wav`, from the
-    public input library that the TONE3000 website uses for its in-browser NAM player. That repository
-    (`tone-3000/neural-amp-modeler-wasm`) carries an **MIT licence** (*MIT, Copyright (c) 2026 TONE3000*), so
-    using and redistributing the file is very likely permitted with attribution.
-  * **we are not lawyers, so we do not redistribute it.** Fetching it from the copyright holder's own repository
-    avoids the question entirely: the file travels from them to you.
-
-The download is verified against the sha256 `char/table.json` was compiled with, so a changed or truncated file
-is refused rather than silently used. It lands at `fixtures/di441.wav`, which is what the table's `di.path` and
-the converter's `--di` default expect (and `fixtures/` is gitignored — the file is never committed).
+It lands at `fixtures/di441.wav`, which is what the table's `di.path` and the converter's `--di` default expect
+(`fixtures/` is gitignored — the file is never committed). Keep the upstream licence and copyright notice with
+any redistributed copy.
 
     python3 fetch_reference_di.py                # -> fixtures/di441.wav (44.1 kHz)
     python3 fetch_reference_di.py --verify       # check an existing copy, download nothing

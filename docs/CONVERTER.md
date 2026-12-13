@@ -140,7 +140,9 @@ measured cabinet path offset. If neither is available, it refuses the build.
 - **DistortionSense** (`--ds`) selects **14336** by default (4 dB below the rail, where the owner's
 device's analogue hiss is acceptable; the law is compiled at each rung, so the per-source `Gain` is kept).
   The other measured
-  settings are 14336, 12288, 10240 and 8192. Each has its own flat response.
+  rungs are 16383, 12288, 10240 and 8192. Each has its own flat response **and its own
+  `A(Gain)` block**, so the per-source Gain survives a change of `--ds`; `--gain flat` is the
+  fixed base Gain and does not need one.
   Use this to explore note tails and crest together. Changing it also
   changes which Gain settings are available.
 - **Drive** (`--drive`) shapes the signal before distortion. The default is
@@ -162,11 +164,20 @@ source. It combines record shift and mean, level sensitivity, predicted H3
 error, crest and transfer distance. Missing measurements can leave it
 unavailable. A high score alone never causes a refusal.
 
-With `--cell auto` and `--hot-clean` (enabled by default), a clean H3 build
-at DS 16383 scoring at least 0.70 is retried at DS 12288, Gain 12000 and
-Compressor 16383. If that build is refused, the converter keeps the clean
-build. Use `--no-hot-clean` to hear the original choice or `--hot-clean-cut`
-to adjust the threshold.
+With `--cell auto` and `--hot-clean` (enabled by default), a clean-cell build
+whose `far_score` is at least 0.70 is retried on the hot row (`--ds 12288`,
+`Gain` 12000, `Compressor` 0). Which operating point it uses is measured, not
+assumed: the hot row is a **fixed** gain, so its own `A(Gain)` at 12000
+(`-9.12 dBc`) is compared with the source's playing-level H3, and the fitted
+clean cell at `--clean-ds 12288` replaces it only when that error exceeds
+**8 dB** (the report records `hot_clean.mode` and `hot_clean.drive_error_db`).
+If the retry is refused, the converter keeps the clean build. Use
+`--no-hot-clean` to hear the original choice or `--hot-clean-cut` to adjust the
+threshold.
+
+A monolithic switch to the fitted cell is *not* a replacement: rebuilding the
+whole 264-source high-cell class on it is median +7.66 dB, 236 worse and 20
+better. The drive-error gate is what selects it.
 
 The score was fitted to identify distances above 8 dB. At 0.70 it flagged
 182 of 217 distant builds and 19 of 483 closer ones in the scored sample.
@@ -182,6 +193,16 @@ suppressed — a number that is 0.95 for nearly everything is not advice.
 `--hot-clean` itself still applies there: removing it made 126 of those 158
 builds worse (median +6.3 dB) and 22 better, so the hot row remains the right
 default and the 22 are the exceptions.
+
+### Choosing a level
+
+The delivered level is matched to the NAM by design (a fixed 0 dB record offset),
+which is the right comparator but quieter than a hot commercial profile. Across
+760 conversions the delivered peak is a median -5.3 dBFS (p90 -2.5, max -0.9),
+so raising the *default* would clip the top decile. `--volume-db N` offsets the
+cell's `Volume` (700 units/dB) and changes nothing else; `2..3` is the usual
+amount for matching a hot rig. Raising the device's output instead adds
+analogue noise.
 
 ### Running against another tree
 

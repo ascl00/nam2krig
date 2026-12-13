@@ -1288,7 +1288,11 @@ class EdgeCaseRobustnessTest(unittest.TestCase):
 
     def test_table_without_class_gate_still_converts(self):
         table = json.loads(TABLE.read_text())
-        (table.get("gain_law") or {}).pop("class_gate", None)
+        # `load_table` resolves the law per `--ds` (`gain_law_ds`), so the gate has to be removed
+        # from the block this run will actually select -- stripping the base block alone leaves the
+        # default rung's gate in place and the test stops testing what it says.
+        for block in [table.get("gain_law") or {}] + list((table.get("gain_law_ds") or {}).values()):
+            block.pop("class_gate", None)
         with tempfile.TemporaryDirectory() as d:
             tp = Path(d) / "t.json"; tp.write_text(json.dumps(table))
             rc, text, out = self._mocked_main(d, tp, ["--gain", "h3"])
@@ -1319,6 +1323,62 @@ class EdgeCaseRobustnessTest(unittest.TestCase):
             self.assertEqual(rc, 2, text)
             self.assertIn("no writable Volume field", text)
             self.assertFalse(out.is_file())
+
+
+
+class RendererOverrideTest(unittest.TestCase):
+    """`--nam-core` must reach every module that renders, not just this one's global.
+
+    The rail check runs through `nam_source_check`, which keeps its own module-level renderer
+    path. An override that only set `nam_to_krig.NAM_CORE` passed the first render and then failed
+    the rail check with the default binary.
+    """
+
+    @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
+    def test_nam_core_override_reaches_the_rail_check(self):
+        saved = nk.nsc.NAM_CORE
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                core = Path(d) / "render"
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    rc = nk.main(["--nam", str(NAM), "--gain", "flat", "--cell", "high",
+                                  "--out", str(Path(d) / "x.krig"), "--nam-core", str(core)])
+                # `main` turns a Refusal into status 2 (it is the CLI wrapper)
+                self.assertEqual(rc, 2, buf.getvalue())
+                self.assertIn("NAM core render binary not found", buf.getvalue())
+                self.assertEqual(Path(nk.nsc.NAM_CORE), core)
+        finally:
+            nk.nsc.NAM_CORE = saved
+
+
+class CabAssetFallbackTest(unittest.TestCase):
+    """`--cab auto` must not refuse when the calibrated asset is not on disk."""
+
+    def test_missing_asset_reports_no_default(self):
+        table = json.loads(TABLE.read_text())
+        for row in table.get("cabs") or []:
+            row["asset"] = dict(row.get("asset") or {},
+                                path="fixtures/cabs/definitely-not-here.kpreset")
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.json"
+            p.write_text(json.dumps(table))
+            self.assertIsNone(nk.default_cab_preset(p, 16383))
+
+    def test_present_asset_resolves(self):
+        preset = ROOT / "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
+        if not preset.is_file():
+            self.skipTest("cab asset absent")
+        self.assertIsNotNone(nk.default_cab_preset(TABLE, 16383))
+
+    def test_cab_on_builds_do_not_advise(self):
+        far = {"schema": "far-score/1", "score": 0.91, "cut": 0.70,
+               "far_advised": True, "refine_advised": True}
+        got = nk.suppress_far_advice(far)
+        self.assertFalse(got["far_advised"])       # the flag the output reads
+        self.assertFalse(got["refine_advised"])
+        self.assertTrue(got["cab_on_uncalibrated"])
+        self.assertEqual(got["score"], 0.91)       # reported, only the advice is suppressed
 
 
 if __name__ == "__main__":

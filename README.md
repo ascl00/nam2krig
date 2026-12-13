@@ -52,6 +52,17 @@ affects the result.
 Run from the repository root with a 44.1 or 48 kHz NAM model.
 For a first conversion without any cabinet presets, use Direct Amp mode.
 
+A complete example with a public model (the [Mesa Dual](https://www.tone3000.com/tones/mesa-dual--74661)
+tone by gotzonxxl, model **Mesa 1**) — download the `.nam` from that page, then:
+
+```sh
+python3 fetch_reference_di.py
+python3 nam_to_krig.py --nam "Mesa 1.nam" --out out/mesa1.krig --cab off
+```
+
+That is the whole distance from a fresh checkout to a playable rig, with no
+private assets.
+
 ```sh
 python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig --cab off
 ```
@@ -60,9 +71,12 @@ This keeps the model’s entire tone in the amp section. If the model already
 includes a cabinet, its sound stays baked in.
 
 For automatic cabinet selection, omit `--cab off`. If the converter detects a
-cabinet, it needs the matching Mesa Boogie preset from the
-[fixture list](fixtures/README.md) to create a swappable cabinet.
-Amp-only models stay in Direct Amp mode.
+cabinet it will use the matching Mesa Boogie preset from the
+[fixture list](fixtures/README.md) to create a swappable cabinet — but those
+presets are user-supplied and are **not** distributed with this repository. When
+the preset is absent, automatic mode falls back to a Direct Amp rig with the
+model's cabinet baked into the record and prints why. An explicit
+`--cab on --cab-preset PATH` still refuses a missing or mismatched asset.
 
 ```sh
 python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig --verbose
@@ -79,6 +93,16 @@ with build details. Use `--verbose` to trace decisions and `--help` to list opti
 See the [converter reference](docs/CONVERTER.md) for tuning options,
 warning explanations and listening results.
 
+## Limits
+
+- This is an experimental, independent interoperability tool, not a product.
+- Accuracy varies between models. The converter measures a frequency response and
+  an operating point; it does not reproduce a model's nonlinear behaviour exactly.
+- Hardware validation is limited to a small number of rigs on one Profiler.
+- Generated rigs can be loud or harsh. Audition them at a low listening level first.
+- You are responsible for respecting the licences of the source models and of any
+  cabinet presets you use with `--cab on`.
+
 ## Tests
 
 ```sh
@@ -87,6 +111,22 @@ python3 -m pytest tests/ -q
 ```
 
 Tests that need unavailable fixtures are skipped.
+
+## Provenance
+
+The rig container is assembled from `char/rig_defaults.json`, which records how
+each default was obtained (`provenance` in that file): values come from publicly
+distributed rig files parsed with this repository's own reader, or from the
+project's own hardware exports. No Kemper firmware, factory rig, cabinet preset
+or third-party model is bundled. The characterisation table
+(`char/table.json`) holds measurements made by this project; the cabinet rows
+name user-supplied presets by hash and are not shipped.
+
+## Disclaimer
+
+This is an independent interoperability project. It is not affiliated with,
+endorsed by, or supported by Kemper GmbH, Neural Amp Modeler or TONE3000.
+All trademarks belong to their respective owners.
 
 ## Licence and attribution
 

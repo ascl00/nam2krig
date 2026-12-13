@@ -1133,8 +1133,23 @@ def cab_class_from(hf_ratio_db: float, gain: float) -> dict:
             "threshold_db": CAB_RULE_RESIDUAL_THRESHOLD_DB, "gain": float(gain)}
 
 
+def suppress_far_advice(far: dict) -> dict:
+    """No advice from a cab-on build: the far score was fitted on cab-off conversions.
+
+    The output gate reads `far_advised` (`if far.get("far_advised")`), so that is the flag that
+    has to go quiet; `refine_advised` is kept in the report for anyone reading the JSON.
+    """
+    return dict(far, far_advised=False, refine_advised=False, cab_on_uncalibrated=True)
+
+
 def default_cab_preset(table_path: Path, ds: int) -> Path | None:
-    """The compiled cab asset `--cab auto` ships: `DEFAULT_CAB_ASSET`, else the first preset row."""
+    """The compiled cab asset `--cab auto` ships: `DEFAULT_CAB_ASSET`, else the first preset row.
+
+    Returns None when the asset file is **not on disk** (a public checkout does not carry the
+    cabinet presets: they are user-supplied assets, like the reference DI). `auto` then builds a
+    Direct-Amp rig with the model's own cabinet baked into the record, which is the valid path for
+    a cabinet-in NAM; an explicit `--cab on --cab-preset` still refuses a missing asset.
+    """
     t = json.loads(Path(table_path).read_text())
     rows = [r for r in (t.get("cabs") or []) if r.get("kind") == "preset"]
     if not rows:
@@ -1143,7 +1158,8 @@ def default_cab_preset(table_path: Path, ds: int) -> Path | None:
     named = [r for r in rows if (r.get("asset") or {}).get("name") == DEFAULT_CAB_ASSET]
     pick = (named or rows)[0]
     path = (pick.get("asset") or {}).get("path")
-    return _resolve(path) if path else None
+    resolved = _resolve(path) if path else None
+    return resolved if resolved is not None and resolved.is_file() else None
 
 
 def nam_strings(meta: dict, nam: Path, table: dict, rate: int,
@@ -1341,12 +1357,17 @@ def _run(argv=None) -> int:
                     help="amp Gain: `auto` (default — the per-NAM law from the source's own H3 "
                          "when it applies, else the fixed base Gain), `h3` (force the law; refuses "
                          "where it cannot resolve), or `flat` (the fixed base Gain, the archival "
-                         "reproducible build). The law requires --drive flat and --ds 16383")
+                         "reproducible build). The law requires --drive flat and is compiled at "
+                         "each of the --ds rungs")
     args = ap.parse_args(argv)
 
     global NAM_CORE, ASSET_ROOT
     if args.nam_core is not None:
         NAM_CORE = Path(args.nam_core)
+        # `nam_source_check` keeps its own module-level renderer path; the rail check runs
+        # through it, so an override that only reached this module's global passed the first
+        # render and then failed the rail check with the default binary.
+        nsc.NAM_CORE = NAM_CORE
     if args.asset_root is not None:
         ASSET_ROOT = Path(args.asset_root)
 
@@ -1450,6 +1471,9 @@ def _run(argv=None) -> int:
                 if preset is None:
                     args.cab = "off"
                     cab_auto["chosen"] = "off (no compiled cab asset)"
+                    cab_auto["why"] = ("cabinet detected, but the calibrated preset is not "
+                                       "available; building a Direct-Amp rig with the cabinet "
+                                       "baked into the record")
                 else:
                     args.cab, args.cab_preset = "on", preset
                     cab_auto["chosen"] = "on"
@@ -1460,6 +1484,8 @@ def _run(argv=None) -> int:
         print(f"   cab     auto -> {args.cab}  (class {cab_auto.get('class')}"
               + (f", residual {cab_auto.get('residual_db'):+.2f} dB" if cab_auto.get("residual_db") is not None else "")
               + (f"; asset {cab_auto.get('asset')}" if cab_auto.get("asset") else "") + ")")
+        if cab_auto.get("why"):
+            print(f"note: {cab_auto['why']}")
 
     # ---- resolve the two defaults: --cell auto / --gain auto -----------------------
     # A good result must not need a manual choice. The clean cell has no calibrated fixed Gain, so
@@ -2015,7 +2041,7 @@ def _run(argv=None) -> int:
         # The score was fitted on **cab-off** conversions (2026-12-10). In the cab-on path its
         # record features shift by the asset's own contribution and it saturates (2026-12-13: 158
         # of 220 applications scored 0.70-1.00), so report the number but do not advise on it.
-        far = dict(far, refine_advised=False, cab_on_uncalibrated=True)
+        far = suppress_far_advice(far)
 
     # ---- S3d: `--hot-clean` — the clean cell's far fix, gated on the score ---------------------
     if hot_clean_applies(args, gain_prov, table, far):
