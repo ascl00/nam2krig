@@ -804,44 +804,95 @@ def p_flat_at(gain_flat: dict, gain: float) -> tuple[list[float], dict]:
     raise AssertionError("p_flat_at: unreachable")
 
 
+def _clean_pred_at(cc: dict, p_nam: list[float], gain: float, rate: int) -> tuple[float, float, float, dict]:
+    """The clean cell's predicted delivered H3 at a *continuous* Gain.
+
+    `A_30` and `p_flat` are interpolated linearly between the compiled rows, and the record offset
+    is recomputed at that interpolated p_flat (`delivered = A_30(G) + offset`). This is the same
+    model `choose_gain` solves for the high cell; the clean cell previously picked the nearest
+    compiled row, which quantised Gain (33 distinct values over 285 corpus sources) and left H3
+    residuals up to 3.3 dB.
+    """
+    rows = sorted(cc["rows"], key=lambda r: r["gain"])
+    curve, prow = p_flat_at({"rows": rows}, gain)
+    probe = [p_nam[k] - curve[k] for k in range(256)]
+    off = record_offset(probe, rate)
+    if gain <= rows[0]["gain"]:
+        a = float(rows[0]["A_30_dbc"])
+    elif gain >= rows[-1]["gain"]:
+        a = float(rows[-1]["A_30_dbc"])
+    else:
+        a = None
+        for lo, hi in zip(rows, rows[1:]):
+            if lo["gain"] <= gain <= hi["gain"]:
+                t = (gain - lo["gain"]) / (hi["gain"] - lo["gain"])
+                a = lo["A_30_dbc"] + t * (hi["A_30_dbc"] - lo["A_30_dbc"])
+                break
+        if a is None:  # unreachable for sorted rows covering the clamped range
+            a = float(rows[-1]["A_30_dbc"])
+    return a + off, a, off, prow
+
+
 def choose_gain_play(cc: dict, p_nam: list[float], h3_play: float, rate: int,
                      cab_add: list[float] | None = None) -> dict:
     """The **clean cell**'s Gain: match the source's H3 at the playing level, not at −64 dBFS.
 
     The clean cell's −64 dB curve is non-monotone and it is *too clean* there; its −30 dB curve is
     monotone over `gain_min..gain_max`. The model is the same (`delivered = A + offset`), with `A`
-    the cell's own playing-level curve. The row is chosen by nearest prediction on the compiled grid.
+    the cell's own playing-level curve. Gain is solved **continuously** between rows (the same
+    rule shape as the high cell's fixed-point solve), not snapped to the nearest compiled row.
     """
     if h3_play is None:
         raise Refusal("the playing-level H3 is unmeasurable; --cell clean needs it")
     floor = float(cc["h3_playing_floor_dbc"])
     below_floor = h3_play < floor
-    best = None
-    for r in cc["rows"]:
-        probe = [p_nam[k] - r["p_flat_db"][k] for k in range(256)]
-        off = record_offset(probe, rate)
-        pred = r["A_30_dbc"] + off
-        err = abs(pred - h3_play)
-        if best is None or err < best[0]:
-            best = (err, r, off, pred)
-    err, r, off, pred = best
+    rows = sorted(cc["rows"], key=lambda r: r["gain"])
+    preds = [_clean_pred_at(cc, p_nam, r["gain"], rate) for r in rows]
+    best_i = min(range(len(rows)), key=lambda i: abs(preds[i][0] - h3_play))
+    # Find the root in a bracketing interval beside the nearest row. The curve is monotone over
+    # the shipped range; if it is not around the best row, keep the nearest row and report it.
+    brackets = []
+    for i in range(len(rows) - 1):
+        d0 = preds[i][0] - h3_play
+        d1 = preds[i + 1][0] - h3_play
+        if d0 == 0.0:
+            brackets.append((rows[i]["gain"], 0.0))
+        elif d0 * d1 < 0:
+            lo, hi = float(rows[i]["gain"]), float(rows[i + 1]["gain"])
+            for _ in range(48):
+                mid = (lo + hi) / 2.0
+                dm = _clean_pred_at(cc, p_nam, mid, rate)[0] - h3_play
+                dlo = _clean_pred_at(cc, p_nam, lo, rate)[0] - h3_play
+                if dlo * dm <= 0:
+                    hi = mid
+                else:
+                    lo = mid
+            g = (lo + hi) / 2.0
+            brackets.append((g, abs(_clean_pred_at(cc, p_nam, g, rate)[0] - h3_play)))
+    if brackets:
+        g_float = min(brackets, key=lambda t: abs(t[0] - rows[best_i]["gain"]))[0]
+    else:
+        g_float = float(rows[best_i]["gain"])
+    g_float = max(float(cc["gain_min"]), min(float(cc["gain_max"]), g_float))
+    gain = int(round(g_float))
+    pred, a30, off, prow = _clean_pred_at(cc, p_nam, gain, rate)
+    curve, _ = p_flat_at({"rows": rows}, gain)
     add = cab_add or [0.0] * 256
-    written = [0.0] + [round(r["p_flat_db"][k] + add[k], 6) for k in range(1, 256)]
+    written = [0.0] + [round(curve[k] + add[k], 6) for k in range(1, 256)]
     record = compose_record(p_nam, {"p_flat_db": written,
                                     "level_offset_db": float(cc.get("level_offset_db", 0.0)),
                                     "shelf_db": float(cc.get("shelf_db", 0.0))})
-    clamped = ("max" if int(r["gain"]) >= int(cc["gain_max"])
-               else "min" if int(r["gain"]) <= int(cc["gain_min"]) else None)
-    out = {"gain": int(r["gain"]), "record": record, "p_flat_db": written,
-           "p_flat_row": {"between": [r["gain"], r["gain"]], "t": 0.0},
-           "offset_db": round(off, 3), "A_30_db": r["A_30_dbc"],
+    clamped = ("max" if gain >= int(cc["gain_max"])
+               else "min" if gain <= int(cc["gain_min"]) else None)
+    out = {"gain": gain, "record": record, "p_flat_db": written,
+           "p_flat_row": prow,
+           "offset_db": round(off, 3), "A_30_db": round(a30, 3),
            "predicted_delivered_dbc": round(pred, 2),
            "residual_dbc": round(pred - h3_play, 2),
            "clamped_at": clamped}
     if below_floor:
-        # The source is cleaner than the cell's floor. The floor row is the closest the cell
-        # reaches and the nearest-prediction pick above lands on it, so record *how far* outside
-        # it is instead of pretending the match is exact.
+        # The source is cleaner than the cell's floor. The floor is the closest the cell reaches,
+        # so record *how far* outside it is instead of pretending the match is exact.
         out["clamped_at"] = "min"
         out["below_floor_dbc"] = round(h3_play - floor, 3)
     return out
@@ -2001,7 +2052,9 @@ def _run(argv=None) -> int:
                     "record_policy": "per_gain",
                     "law": {"kind": "playing-level", "variable": "A_30_dbc",
                             "level_dbfs": float(cc["level_dbfs"]),
-                            "interpolation": cc["law"]["interpolation"],
+                            "interpolation": ("continuous: A_30 and p_flat interpolated linearly "
+                                              "between compiled rows, target solved and Gain "
+                                              "rounded to the stored integer"),
                             "gain_range": [cc["gain_min"], cc["gain_max"]],
                             "floor_dbc": float(cc["h3_playing_floor_dbc"])},
                     "p_flat_row": plan["p_flat_row"],

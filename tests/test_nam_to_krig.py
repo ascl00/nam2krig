@@ -1607,6 +1607,24 @@ class FloorClampTest(unittest.TestCase):
         self.assertEqual(got["clamped_at"], "min")
         self.assertAlmostEqual(got["below_floor_dbc"], -0.5, places=3)
 
+    def test_the_clean_cell_gain_is_continuous_between_rows(self):
+        # Rows 2000/-30 and 4000/-10: target -25 lies between them at Gain 2500. The old
+        # nearest-row pick snapped to 2000 (-30) or 4000 (-10), leaving a 5 dB residual and a
+        # fixed step. The solver now returns the in-between integer Gain and ~0 residual.
+        cell = {
+            "rows": [{"gain": 2000, "A_30_dbc": -30.0, "p_flat_db": [0.0] * 256},
+                     {"gain": 4000, "A_30_dbc": -10.0, "p_flat_db": [0.0] * 256}],
+            "gain_min": 2000, "gain_max": 4000,
+            "h3_playing_floor_dbc": -80.0, "level_dbfs": -30.0,
+            "level_offset_db": 0.0, "shelf_db": 0.0,
+        }
+        got = nk.choose_gain_play(cell, [10.0] * 256, -25.0, 44100)
+        self.assertEqual(got["gain"], 2500)
+        self.assertIsNone(got["clamped_at"])
+        self.assertAlmostEqual(got["residual_dbc"], 0.0, places=2)
+        self.assertEqual(got["p_flat_row"]["between"], [2000, 4000])
+        self.assertAlmostEqual(got["p_flat_row"]["t"], 0.25, places=3)
+
 
 class HotRowDriveErrorTest(unittest.TestCase):
     """`--hot-clean`'s fixed row is fitted only when its operating point is far from the source.

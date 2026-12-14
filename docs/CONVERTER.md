@@ -73,7 +73,10 @@ in dBc. The converter probes the model with a 1,102.5 Hz tone at two levels.
 `--gain auto` uses the table’s relationship between Gain and H3. The record
 itself changes the harmonic balance by `R[3f] − R[f]`. The solver accounts
 for that difference, interpolates the flat response at the chosen Gain and
-recomputes the record until the settings agree.
+recomputes the record until the settings agree. Both cells solve Gain
+continuously between the compiled rows (the clean cell interpolates its
+`A_30` curve and `p_flat(Gain)`, solves the target, and rounds Gain only at
+the stored integer field) — Gain is not snapped to discrete steps.
 
 With automatic selection, an unresolved first choice leads to a trial of the
 other cell. A high-cell boundary clamp or a clean-cell maximum clamp counts
