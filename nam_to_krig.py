@@ -86,6 +86,21 @@ GAIN_REF_HZ = 44100.0 / 40.0          # 1102.5 Hz — the rate-locked 1 kHz, and
 GAIN_REF_LEVEL_DBFS = -64.0
 GAIN_TONE_S = 1.2
 GAIN_TONE_WINDOW = (0.35, 0.95)
+#: The single **Gain map** (2026-12-15): `Gain = f(source H3 growth slope)`. `slope` is how fast
+#: the source's 3rd harmonic (re the fundamental, dB) grows between -40 and -12 dBFS peak at 220 Hz.
+#: Measured over the 215 fixed-Gain sources (44 far at the metric's per-source best Gain, 171 near
+#: from the measured 12000-vs-8000 preference) and ear-confirmed on far and shoulder pairs: one
+#: continuous, non-increasing function — no "if far" or "if fallback" branch.
+#: The plateau to 0.11 is deliberate: in slope 0.06-0.11 the measured preference is genuinely mixed
+#: (both 8000-better and 12000-better sources), and the isotonic compromise there damaged 9 of 171
+#: near builds; above 0.11 every measured near source prefers the lower Gain (and 8/8 far pairs
+#: preferred the mapped Gain by ear).
+GAIN_MAP_HZ = 220.0
+GAIN_MAP_LEVELS = (-40.0, -30.0, -20.0, -12.0)
+GAIN_MAP_NODES = (
+    (-0.30, 12000.0), (0.11, 12000.0), (0.13, 8000.0), (0.49, 8000.0), (0.647, 6906.0),
+    (0.7925, 6800.0), (0.861, 6667.0), (1.054, 6571.0), (1.551, 6000.0), (2.0, 6000.0),
+)
 
 
 class HotCleanSwitch(Exception):
@@ -190,6 +205,12 @@ def load_table(path: Path, rate: int, ds: int = DEFAULT_DS) -> dict:
         flat = per_flat
     row["gain_law"] = law
     row["gain_flat"] = flat
+    # `gain_flat` falls back to the table's base block when this rung has none; `gain_flat_for_ds`
+    # is the rows measured **at this rung** (None when there are none) — a per-Gain record composed
+    # at another rung is a different realisation (the DS-12288 `--fixed-gain` defect, 2026-12-14).
+    row["gain_flat_for_ds"] = per_flat
+    row["gain_flat_rungs"] = sorted((int(k) for k in (table.get("gain_flat_ds") or {})),
+                                    reverse=True)
     # the rungs the law actually has rows for, so a refusal can name them instead of guessing
     row["gain_law_rungs"] = sorted(
         {int(k) for k in (table.get("gain_law_ds") or {})}
@@ -269,6 +290,55 @@ def measure_h3_target(nam: Path, nam_rate: int, work: Path,
                        else round(20 * math.log10(max(h3, 1e-15))
                                   - 20 * math.log10(f0), 3)),
             "window_s": list(GAIN_TONE_WINDOW), "tone_s": GAIN_TONE_S}
+
+
+def measure_h3_growth(nam: Path, nam_rate: int, work: Path) -> dict:
+    """The source's own H3 growth slope (dB/dB) at 220 Hz over -40..-12 dBFS — NAM core only.
+
+    Four short tone renders, the same coordinate the Gain map was fitted on (`GAIN_MAP_NODES`):
+    steep = the source stays clean until it breaks; flat = its H3 is already compressed at this DI.
+    Cached per model and level (the same content-keyed convention as `measure_h3_target`).
+    """
+    work.mkdir(parents=True, exist_ok=True)
+    sha = sha256_file(nam)[:12]
+    h3: dict[str, float | None] = {}
+    for lvl in GAIN_MAP_LEVELS:
+        tag = f"{GAIN_MAP_HZ:g}_{abs(int(round(lvl)))}"
+        src = work / f"grow_tone_in_{tag}.wav"
+        out = work / f"grow_tone_out_{tag}_{nam_rate}_{sha}.wav"
+        if not out.is_file():
+            wav32(src, _tone(nam_rate, GAIN_MAP_HZ, lvl), nam_rate)
+            run([str(NAM_CORE), str(nam), str(src), str(out)])
+        y = _read_wav(out, nam_rate)
+        a, b = GAIN_TONE_WINDOW
+        seg = np.asarray(y[int(a * nam_rate):int(b * nam_rate)], float)
+        seg = seg - float(seg.mean())
+        f0 = _tone_amp(seg, nam_rate, GAIN_MAP_HZ)
+        h3a = _tone_amp(seg, nam_rate, 3.0 * GAIN_MAP_HZ)
+        h3[f"{lvl:g}"] = (None if f0 <= 0
+                          else round(20 * math.log10(max(h3a, 1e-15))
+                                     - 20 * math.log10(f0), 3))
+    lo, hi = f"{min(GAIN_MAP_LEVELS):g}", f"{max(GAIN_MAP_LEVELS):g}"
+    a_val, b_val = h3.get(lo), h3.get(hi)
+    slope = (None if a_val is None or b_val is None
+             else round((b_val - a_val) / (max(GAIN_MAP_LEVELS) - min(GAIN_MAP_LEVELS)), 4))
+    return {"hz": GAIN_MAP_HZ, "levels_dbfs": list(GAIN_MAP_LEVELS),
+            "h3_dbc": h3, "slope_db_per_db": slope}
+
+
+def gain_from_slope(slope: float) -> int:
+    """`Gain = f(slope)` on the Gain map nodes: piecewise linear, clamped at both ends."""
+    xs = [n[0] for n in GAIN_MAP_NODES]
+    ys = [n[1] for n in GAIN_MAP_NODES]
+    if slope <= xs[0]:
+        return int(round(ys[0]))
+    if slope >= xs[-1]:
+        return int(round(ys[-1]))
+    for k in range(len(xs) - 1):
+        if xs[k] <= slope <= xs[k + 1]:
+            t = (slope - xs[k]) / (xs[k + 1] - xs[k])
+            return int(round(ys[k] + t * (ys[k + 1] - ys[k])))
+    return int(round(ys[-1]))
 
 
 def gain_from_h3(law: dict, h3_target: float, offset: float,
@@ -847,9 +917,19 @@ def compose_fixed_gain(p_nam, table: dict, gain: int,
     as usual, `p_flat(cab, G) = p_flat(G) + C`) and shifts the guard's reference record the same
     way, so the class envelope does not flag a level change that is the point of the sweep.
     """
-    flat = table.get("gain_flat")
+    flat = table.get("gain_flat_for_ds")
     if flat is None:
-        raise Refusal("--fixed-gain needs the per-Gain record rows (p_flat(Gain)) in the table")
+        # synthetic/hand-built tables carry only the base block (no per-rung block) — accept it
+        # when it does not name another rung; a real table row that says a *different* DS is the
+        # wrong realisation and is refused, not silently used.
+        gf = table.get("gain_flat")
+        ds = table.get("ds")
+        if gf is not None and (gf.get("ds") is None or str(gf.get("ds")) == str(ds)):
+            flat = gf
+    if flat is None:
+        raise Refusal(
+            f"a per-Gain record needs the `p_flat(Gain)` rows compiled at --ds {table.get('ds')}; "
+            f"the table has them at {sorted(table.get('gain_flat_rungs') or [])}")
     base_gain = int(table["params"]["1280:4"])
     curve, prow = p_flat_at(flat, gain)
     add = cab_add or [0.0] * 256
@@ -1079,8 +1159,12 @@ def build_trace(report: dict) -> list[dict]:
             "auto: clean/high cascade, clamp = unresolved",
             f"clamped at {g.get('clamped_at')}" if g.get("clamped_at") else "resolved")
         add("gain", "Gain", str(g.get("value")),
-            "law A^-1(target) + fixed point" if g.get("mode") == "h3" else "fixed base Gain",
+            ("law A^-1(target) + fixed point" if g.get("mode") == "h3"
+             else "H3 growth slope map" if g.get("mode") == "map" else "fixed base Gain"),
             g.get("mode", "?"))
+        if g.get("h3_slope_db_per_db") is not None:
+            add("gain", "H3 growth slope", f"{float(g['h3_slope_db_per_db']):+.3f} dB/dB",
+                "Gain map node", f"Gain {g.get('value')}")
         if g.get("predicted_residual_dbc") is not None:
             add("gain", "law residual", f"{float(g['predicted_residual_dbc']):+.2f} dBc",
                 "predicted delivered H3 vs target", "kept")
@@ -1402,19 +1486,21 @@ def _run(argv=None) -> int:
                          "high cell for a driven source, the clean cell for a clean one), `high` "
                          "(the calibrated high-gain cell), or `clean` (the owner's clean rig's "
                          "ordinary parameters). The clean cell bypasses the high-cell class gate.")
-    ap.add_argument("--gain", choices=("auto", "h3", "flat"), default="auto",
-                    help="amp Gain: `auto` (default — the per-NAM law from the source's own H3 "
-                         "when it applies, else the fixed base Gain), `h3` (force the law; refuses "
-                         "where it cannot resolve), or `flat` (the fixed base Gain, the archival "
-                         "reproducible build). The law requires --drive flat and is compiled at "
-                         "--ds 16383 and 14336 only; other rungs fall back to the fixed Gain")
+    ap.add_argument("--gain", choices=("auto", "h3", "map", "flat"), default="auto",
+                    help="amp Gain: `auto` (default — the per-NAM H3 law where it applies; where "
+                         "it does not, the **Gain map** `Gain = f(source H3 growth slope)`), "
+                         "`h3` (force the law; refuses where it cannot resolve), `map` (the Gain "
+                         "map, per-Gain record composed at the mapped Gain), or `flat` (the fixed "
+                         "base Gain, the archival reproducible build). The law requires --drive "
+                         "flat and is compiled at --ds 16383 and 14336 only; the map needs the "
+                         "per-Gain record rows at the rung (compiled at 16383/14336/12288)")
     ap.add_argument("--fixed-gain", type=int, default=None, metavar="N",
                     help="pin the **fixed** Gain to N and recompose the record at it (the band "
                          "power target is per-Gain, `R(G) = p_nam - p_flat(G)`). This is the sweep "
                          "knob for the far class: a fixed-Gain build sits on the shaper's plateau, "
                          "so the 'too much gain' notes need a sweep of the constant "
-                         "(12000/10000/8000/6000), not a +-2 dB trim. Refused with --gain h3 "
-                         "(the law picks the Gain) and with --record-json")
+                         "(12000/10000/8000/6000), not a +-2 dB trim. Refused with --gain h3/map "
+                         "and with --record-json")
     args = ap.parse_args(argv)
 
     global NAM_CORE, ASSET_ROOT
@@ -1579,13 +1665,33 @@ def _run(argv=None) -> int:
     if args.record_json is not None:
         law_block.append("--record-json fixes the record")
 
+    # The Gain map needs the per-Gain record rows AT THIS RUNG (a record composed at another rung
+    # is a different realisation), a flat drive (where it was measured) and a composed record.
+    map_block = []
+    if table.get("gain_flat_for_ds") is None:
+        map_block.append(f"no p_flat(Gain) rows at --ds {table['ds']}")
+    if args.drive != DRIVE_FLAT:
+        map_block.append(f"--drive {args.drive}")
+    if args.record_json is not None:
+        map_block.append("--record-json fixes the record")
+
     if args.gain == "h3":
         gain_mode = "h3"
     elif args.gain == "flat":
         gain_mode = "flat"
+    elif args.gain == "map":
+        if map_block:
+            raise Refusal(f"--gain map is not applicable here ({'; '.join(map_block)})")
+        gain_mode = "map"
     else:
-        gain_mode = "flat" if law_block else "h3"
-        if gain_mode == "flat":
+        if not law_block:
+            gain_mode = "h3"
+        elif not map_block:
+            gain_mode = "map"
+            print(f"note: per-NAM Gain law not applicable ({'; '.join(law_block)}); using the "
+                  f"source's Gain map (H3 growth slope -> Gain)")
+        else:
+            gain_mode = "flat"
             print(f"note: per-NAM Gain law not applicable ({'; '.join(law_block)}); using the "
                   f"fixed base Gain")
 
@@ -1598,11 +1704,11 @@ def _run(argv=None) -> int:
                       f"clean cell has no calibrated fixed Gain")
 
     if args.fixed_gain is not None:
-        # The sweep is only meaningful where the fixed Gain is what ships: the law picks its own
-        # Gain, and a rendered record is what it composes. Refuse rather than silently ignore it.
-        if gain_mode == "h3":
-            raise Refusal("--fixed-gain pins the *fixed* Gain; --gain h3 lets the per-NAM law "
-                          "choose it. Pass --gain flat to sweep the fallback")
+        # The sweep is only meaningful where the fixed Gain is what ships: the law (or the map)
+        # picks its own Gain. Refuse rather than silently ignore it.
+        if gain_mode in ("h3", "map"):
+            raise Refusal("--fixed-gain pins the *fixed* Gain; the per-NAM law / the Gain map "
+                          "chooses it. Pass --gain flat to sweep the fallback")
         if args.record_json is not None:
             raise Refusal("--fixed-gain composes its own record at that Gain; --record-json fixes "
                           "one and is incompatible")
@@ -1624,8 +1730,8 @@ def _run(argv=None) -> int:
         if int(table["ds"]) != int(gain_law.get("ds", DEFAULT_DS)):
             have = list(table.get("gain_law_rungs") or [gain_law.get("ds", DEFAULT_DS)])
             raise Refusal(f"--gain h3 is compiled at --ds {', '.join(map(str, have))} "
-                          f"(got --ds {table['ds']}); other rungs use the fixed base Gain "
-                          f"(--gain auto or flat)")
+                          f"(got --ds {table['ds']}); other rungs use the Gain map or the fixed "
+                          f"base Gain (--gain auto, map or flat)")
     off_p_flat = list(table["p_flat_db"])
     cab_row = load_cab_row(args.table, args.rate, args.ds, args.cab, args.cab_preset)
     # `C = p_flat(cab) - p_flat(cab off)`: the asset's contribution, which composes onto the
@@ -2016,6 +2122,30 @@ def _run(argv=None) -> int:
                 print(f"S3 fixed Gain {sweep['base_gain']} -> {int(args.fixed_gain)}  (per-Gain "
                       f"record, p_flat row {sweep['p_flat_row']['between']}"
                       + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
+            elif gain_mode == "map":
+                # The single Gain rule: one continuous map from the source's own H3 growth slope.
+                slope_measure = measure_h3_growth(args.nam, nam_rate, work)
+                map_slope = slope_measure["slope_db_per_db"]
+                if map_slope is None:
+                    raise Refusal("the H3 growth slope is unmeasurable (no fundamental in the "
+                                  "220 Hz tone render); --gain flat uses the fixed base Gain")
+                map_gain = gain_from_slope(map_slope)
+                sweep = compose_fixed_gain(p_nam, table, map_gain, cab_add)
+                table = dict(table)
+                table["p_flat_db"] = sweep["p_flat_db"]
+                table["reference_record_db"] = sweep["reference_record_db"]
+                record = sweep["record"]
+                fixed_sweep = {k: v for k, v in sweep.items()
+                               if k not in ("record", "p_flat_db", "reference_record_db")}
+                fixed_sweep["gain"] = map_gain
+                fixed_sweep["gain_map"] = {"slope_db_per_db": map_slope,
+                                           "h3_dbc": slope_measure["h3_dbc"],
+                                           "hz": slope_measure["hz"],
+                                           "levels_dbfs": slope_measure["levels_dbfs"]}
+                print(f"S3 gain map  H3 slope {map_slope:+.3f} dB/dB (-40..-12 dBFS @ "
+                      f"{GAIN_MAP_HZ:g} Hz)  ->  Gain {map_gain}  (per-Gain record, p_flat row "
+                      f"{sweep['p_flat_row']['between']}"
+                      + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
             else:
                 record = compose_record(p_nam, table)
         _LAW_ACTIVE["active"] = False
@@ -2078,9 +2208,21 @@ def _run(argv=None) -> int:
             guards["policy"] = "ok" if not guard_reasons else guards.get("policy")
         print("   guards satisfied" + ("  [FORCED: values above were overridden]" if forced else ""))
 
-    # ---- the per-NAM Gain law (opt-in; `--gain h3`) --------------------------------
+    # ---- the per-NAM Gain law (opt-in; `--gain h3`) / the Gain map --------------------
     if gain_mode == "h3":
         gain_override = gain_prov["value"]
+    elif gain_mode == "map":
+        gain_override = map_gain
+        gain_prov = {"mode": "map", "value": map_gain, "cell": "high",
+                     "record_policy": "per_gain_map", "requested": args.gain,
+                     "h3_slope_db_per_db": map_slope,
+                     "h3_growth_dbc": slope_measure["h3_dbc"],
+                     "hz": GAIN_MAP_HZ, "levels_dbfs": list(GAIN_MAP_LEVELS),
+                     "fallback_reason": (os.environ.get("NAM_GAIN_FALLBACK_REASON")
+                                         or (("; ".join(law_block) or None)
+                                             if args.gain == "auto" else None)),
+                     "why": ("the single Gain map: Gain = f(the source's H3 growth slope), a "
+                             "continuous source-only rule ear-confirmed on far and shoulder pairs")}
     else:
         fixed_value = (int(args.fixed_gain) if args.fixed_gain is not None
                        else int(table["params"]["1280:4"]))
@@ -2359,6 +2501,9 @@ def _run(argv=None) -> int:
                      f"predicted_residual={gain_prov['predicted_residual_dbc']:.2f}"
                      f"{play_note}{margin_note} "
                      f"class_ok={gain_prov['class_ok']}")
+    elif gain_prov["mode"] == "map":
+        gain_line = (f" gain=map gain_row={gain_prov['value']} "
+                     f"slope={gain_prov['h3_slope_db_per_db']:+.3f}")
     else:
         gain_line = f" gain=fixed gain_row={gain_prov['value']}"
     overridden = (" overridden=" + " | ".join(rail_reasons + guard_reasons)) if forced else ""
@@ -2508,9 +2653,9 @@ def main(argv=None) -> int:
         auto_gain = gain is None or gain == "auto"
         if auto_gain and _LAW_ACTIVE["active"] and cell in (None, "auto"):
             print(f"note: the per-NAM Gain law cannot resolve this source ({exc}); falling back "
-                  f"to the fixed base Gain in the high cell")
+                  f"to the source's Gain map (H3 growth slope -> Gain) in the high cell")
             fallback = _argv_without(_argv_without(args_list, "--gain"), "--cell")
-            fallback += ["--gain", "flat", "--cell", "high"]
+            fallback += ["--gain", "map", "--cell", "high"]
             # the child's report must say *why* the law refused, not just that it fell back
             os.environ["NAM_GAIN_FALLBACK_REASON"] = str(exc)[:400]
             try:

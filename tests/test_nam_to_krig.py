@@ -118,6 +118,62 @@ class ComposeRecordTest(unittest.TestCase):
             self.assertAlmostEqual(rec[k], 7.0, places=9)
 
 
+class GainMapTest(unittest.TestCase):
+    """`Gain = f(source H3 growth slope)`: one continuous, non-increasing map.
+
+    Measured over the 215 fixed-Gain sources (44 far at the metric's per-source best Gain, 171
+    near from the measured 12000-vs-8000 preference) and ear-confirmed: 8/8 far preferred the
+    mapped lower Gain, 3/3 shoulder preferred 8000 over 12000.
+    """
+
+    def test_endpoints_and_clamps(self):
+        self.assertEqual(nk.gain_from_slope(-0.5), 12000)
+        self.assertEqual(nk.gain_from_slope(0.0), 12000)
+        self.assertEqual(nk.gain_from_slope(0.05), 12000)
+        self.assertEqual(nk.gain_from_slope(1.054), 6571)
+        self.assertEqual(nk.gain_from_slope(1.551), 6000)
+        self.assertEqual(nk.gain_from_slope(5.0), 6000)
+
+    def test_monotone_non_increasing(self):
+        prev = None
+        for i in range(-50, 300):
+            g = nk.gain_from_slope(i / 100.0)
+            if prev is not None:
+                self.assertLessEqual(g, prev)
+            prev = g
+
+    def test_shoulder_is_the_ear_confirmed_8000(self):
+        # round 2: 12000 vs 8000 was 3/3 for 8000 at slope 0.17-0.185; round 3: 8000 vs 6000 2:1
+        for s in (0.13, 0.17, 0.185, 0.30, 0.49):
+            self.assertLessEqual(nk.gain_from_slope(s), 8000)
+        self.assertEqual(nk.gain_from_slope(0.13), 8000)
+        self.assertEqual(nk.gain_from_slope(0.49), 8000)
+
+    def test_steep_sources_get_lower_values(self):
+        self.assertLess(nk.gain_from_slope(0.85), nk.gain_from_slope(0.35))
+        self.assertLess(nk.gain_from_slope(0.35), nk.gain_from_slope(0.10))
+
+    def test_map_needs_per_gain_rows_at_the_rung(self):
+        # compose_fixed_gain must use the p_flat rows measured at THIS ds, never another rung's
+        t = {"ds": 12288, "gain_flat": {"ds": 16383, "rows": []},
+             "gain_flat_for_ds": None, "gain_flat_rungs": [12288, 14336, 16383],
+             "params": {"1280:4": 12000}, "reference_record_db": [0.0] * 256}
+        with self.assertRaises(nk.Refusal) as cm:
+            nk.compose_fixed_gain([None] + [30.0] * 255, t, 8000)
+        self.assertIn("12288", str(cm.exception))
+
+    def test_map_records_exist_at_the_three_rungs(self):
+        # the shipped table carries p_flat(Gain) rows at 16383 / 14336 / 12288 — the hot row is
+        # where 159 of the 215 fixed-Gain sources are built, and it had no rows (the 12288 defect)
+        for ds in (16383, 14336, 12288):
+            t = nk.load_table(TABLE, 44100, ds)
+            self.assertIsNotNone(t.get("gain_flat_for_ds"), f"no p_flat rows at --ds {ds}")
+            self.assertEqual(len(t["gain_flat_for_ds"]["rows"]), 29)
+        t = nk.load_table(TABLE, 44100, 10240)
+        self.assertIsNone(t.get("gain_flat_for_ds"))
+        self.assertEqual(t.get("gain_flat_rungs"), [16383, 14336, 12288])
+
+
 class FixedGainSweepTest(unittest.TestCase):
     """`--fixed-gain`: the fixed path's record is per-Gain, so a sweep of the constant moves both.
 

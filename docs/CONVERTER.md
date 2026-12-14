@@ -84,10 +84,11 @@ Keeping the minimum reduced the measured listening distance from 16.6 to 4.9 dB.
 
 | Option | Effect |
 |---|---|
-| `--gain auto` | Use the H3 solver where available. With automatic cell selection, fall back to fixed high-cell Gain if neither cell resolves. |
+| `--gain auto` | Use the H3 solver where available. Where the solver cannot apply (a rung with no law, neither cell resolves), use the Gain map; fall back to the fixed base Gain only if the map has no rows at this rung. |
 | `--gain h3` | Require the solver. An unavailable or unresolved solution causes a refusal. |
 | `--gain flat` | Use the base Gain. This bypasses per-model Gain selection. |
-| `--fixed-gain N` | Pin the fixed Gain to N and recompose the record at it. A sweep knob for the far class; refused with `--gain h3`. |
+| `--gain map` | Gain from the source's H3 growth slope (one continuous map, see below). |
+| `--fixed-gain N` | Pin the fixed Gain to N and recompose the record at it. A sweep knob for the far class; refused with `--gain h3` / `map`. |
 | `--cell high` | Select the calibrated high-gain settings explicitly. |
 | `--cell clean` | Require the clean cell and its Gain solver. Skip the high-cell calibration envelope. |
 | `--h3-offset-db` | Shift the target for experiments. Negative values request less drive. |
@@ -96,14 +97,28 @@ The solver supports both cabinet paths with `--drive flat` and the law's compile
 A different drive filter, another DistortionSense value or a supplied record
 makes automatic Gain use the fixed setting.
 
-Where the fixed Gain is what ships (a source the H3 solver cannot resolve), the
-record is composed **at that Gain** (`R(G) = p_nam - p_flat(G)`), so `--fixed-gain N`
-moves a real operating point rather than re-labelling one dial. A fixed-Gain build
-sits on the shaper's plateau, where `A` moves about 1 dB per 2000 units, so small
-trims of it are inaudible; the useful sweep is 12000/10000/8000/6000. Listening
-preferred the swept setting on 4 of 4 mid-gain sources that read as "too much gain"
-(all four shipped at 12000), so this is the deliberate fix for that class rather
-than a level trim.
+Where the H3 solver cannot apply (a DS rung with no law, or neither cell resolves the
+source), `--gain auto` now uses the **Gain map**: one continuous function of the
+source's own H3 growth slope, measured over 220 Hz tones from -40 to -12 dBFS.
+
+| H3 growth slope (dB/dB) | <=0.11 | 0.13-0.49 | 0.56-0.74 | 0.76-0.88 | 0.92-1.18 | >=1.55 |
+|---|---|---|---|---|---|---|
+| Gain | 12000 | 8000 | 7000 | 6700 | 6600 | 6000 |
+
+A steep slope means the source stays clean until it breaks; the map gives it less Gain.
+The plateau up to slope 0.11 is deliberate: that band has mixed measured preference, so
+the map leaves it at the base Gain 12000 (150 of the 215 fallback sources stay there).
+A linear interpolation between the nodes is used, clamped at the ends. The map needs the per-Gain record rows at the selected DS rung (compiled for
+16383, 14336, 12288); on a rung without them the converter falls back to the fixed
+base Gain and says so. `--fixed-gain N` remains the explicit override and composes the
+record at N.
+
+The map came from the metric's own per-source choice on the 215 fallback builds (44
+far at the best of a 12000/10000/8000/6000 sweep, 171 near from 12000-vs-8000), and was
+then ear-checked: 8 of 8 far pairs preferred the mapped lower Gain, 3 of 3 shoulder
+pairs preferred 8000 over 12000, and 8000 vs 6000 was a near tie (2:1 for 8000).
+`--fixed-gain` also fixes an earlier defect: at DS 12288 it composed the record from
+the 16383 rows — the missing rung's rows are now measured (`gain_flat_ds[12288]`).
 
 ### Cabinet selection
 
@@ -155,8 +170,9 @@ device's analogue hiss is acceptable; the law is compiled at each rung, so the p
 
   The high cell's `A(Gain)` law is compiled at **16383 and 14336 only** — the archival rung
   and the shipped default. `--gain auto` and `--gain h3` resolve at those two; on the other
-  rungs the converter uses the fixed base Gain, and an explicit `--gain h3` refuses rather
-  than extrapolating. `--clean-ds` is a *different* axis: it picks the **clean** cell's rung,
+  rungs `--gain auto` uses the **Gain map** (per-Gain records exist at 16383, 14336 and 12288),
+  and an explicit `--gain h3` refuses rather than extrapolating. On 10240 and 8192 the map has
+  no rows, so the fixed base Gain is used and reported. `--clean-ds` is a *different* axis: it picks the **clean** cell's rung,
   and the clean cell has its own law at every rung (16383/14336/12288/10240/8192). `--ds`
   still selects the record and the high cell; `--clean-ds` selects the clean cell used when
   the automatic switch picks it.
