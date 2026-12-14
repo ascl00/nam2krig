@@ -118,6 +118,56 @@ class ComposeRecordTest(unittest.TestCase):
             self.assertAlmostEqual(rec[k], 7.0, places=9)
 
 
+class FixedGainSweepTest(unittest.TestCase):
+    """`--fixed-gain`: the fixed path's record is per-Gain, so a sweep of the constant moves both.
+
+    The far class's largest group is the fixed-`Gain` fallback (12000), and its "too much gain"
+    notes need a sweep of that *constant* — a fixed-Gain build sits on the shaper's plateau, so a
+    +-2 dB trim of `A` is inaudible (measured 2026-12-14: -31..-47 dB, corr 1.000).
+    """
+
+    def _table(self, base_gain: int = 12000) -> dict:
+        rows = [{"gain": g, "p_flat_db": [0.0] + [g / 1000.0] * 255}
+                for g in (0, 6000, 8000, 12000, 16000)]
+        p_flat = next(r["p_flat_db"] for r in rows if r["gain"] == base_gain)
+        p_nam = [None] + [30.0] * 255
+        # a calibrated reference record at the base Gain: ref = p_ref - p_flat(base), p_ref == p_nam
+        ref = [0.0] + [round(p_nam[k] - p_flat[k], 6) for k in range(1, 256)]
+        return row(p_flat_db=p_flat, reference_record_db=ref, gain_flat={"rows": rows},
+                   params={"1280:4": base_gain})
+
+    def test_record_moves_by_the_flat_term(self):
+        t = self._table()
+        p_nam = [None] + [30.0] * 255
+        base = nk.compose_record(p_nam, t)
+        sw = nk.compose_fixed_gain(p_nam, t, 8000)
+        # R(G) = p_nam - p_flat(G): p_flat falls 4 dB from 12000 to 8000, so the record rises 4
+        for k in range(1, 256):
+            self.assertAlmostEqual(sw["record"][k] - base[k], 4.0, places=6)
+
+    def test_guard_reference_moves_with_it_so_the_class_check_is_a_no_op(self):
+        t = self._table()
+        p_nam = [None] + [30.0] * 255
+        base_shift = nk.guard_values(None, nk.compose_record(p_nam, t), t)["record_mean_shift_db"]
+        sw = nk.compose_fixed_gain(p_nam, t, 8000)
+        swept_shift = nk.guard_values(None, sw["record"], {**t, "reference_record_db":
+                                                          sw["reference_record_db"]})
+        self.assertAlmostEqual(base_shift, 0.0, places=6)
+        self.assertAlmostEqual(swept_shift["record_mean_shift_db"], 0.0, places=6)
+
+    def test_out_of_grid_is_flagged_not_silent(self):
+        t = self._table()
+        sw = nk.compose_fixed_gain([None] + [30.0] * 255, t, 20000)
+        self.assertEqual(sw["clamped_at"], "max")
+        self.assertEqual(sw["p_flat_row"]["between"], [16000, 16000])
+
+    def test_needs_the_per_gain_rows(self):
+        t = self._table()
+        del t["gain_flat"]
+        with self.assertRaises(nk.Refusal):
+            nk.compose_fixed_gain([None] + [30.0] * 255, t, 8000)
+
+
 class LoadTableTest(unittest.TestCase):
     def _write(self, d, payload):
         p = Path(d) / "t.json"

@@ -87,6 +87,7 @@ Keeping the minimum reduced the measured listening distance from 16.6 to 4.9 dB.
 | `--gain auto` | Use the H3 solver where available. With automatic cell selection, fall back to fixed high-cell Gain if neither cell resolves. |
 | `--gain h3` | Require the solver. An unavailable or unresolved solution causes a refusal. |
 | `--gain flat` | Use the base Gain. This bypasses per-model Gain selection. |
+| `--fixed-gain N` | Pin the fixed Gain to N and recompose the record at it. A sweep knob for the far class; refused with `--gain h3`. |
 | `--cell high` | Select the calibrated high-gain settings explicitly. |
 | `--cell clean` | Require the clean cell and its Gain solver. Skip the high-cell calibration envelope. |
 | `--h3-offset-db` | Shift the target for experiments. Negative values request less drive. |
@@ -94,6 +95,15 @@ Keeping the minimum reduced the measured listening distance from 16.6 to 4.9 dB.
 The solver supports both cabinet paths with `--drive flat` and the law's compiled `--ds` rungs.
 A different drive filter, another DistortionSense value or a supplied record
 makes automatic Gain use the fixed setting.
+
+Where the fixed Gain is what ships (a source the H3 solver cannot resolve), the
+record is composed **at that Gain** (`R(G) = p_nam - p_flat(G)`), so `--fixed-gain N`
+moves a real operating point rather than re-labelling one dial. A fixed-Gain build
+sits on the shaper's plateau, where `A` moves about 1 dB per 2000 units, so small
+trims of it are inaudible; the useful sweep is 12000/10000/8000/6000. Listening
+preferred the swept setting on 4 of 4 mid-gain sources that read as "too much gain"
+(all four shipped at 12000), so this is the deliberate fix for that class rather
+than a level trim.
 
 ### Cabinet selection
 

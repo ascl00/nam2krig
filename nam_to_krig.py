@@ -837,6 +837,34 @@ def choose_gain(law: dict, gain_flat: dict, h3_target: float, p_nam: list[float]
             "record_gain": row["gain"], "steps": len(path)}
 
 
+def compose_fixed_gain(p_nam, table: dict, gain: int,
+                       cab_add: list[float] | None = None) -> dict:
+    """Re-compose the record at a **pinned** fixed Gain (a sweep of the fallback).
+
+    The fixed path normally ships the cell's record at its compiled base Gain (12000), but the
+    record is per-Gain — `R(G) = p_nam - p_flat(G)` — and the far class is exactly the fixed-Gain
+    fallback. This moves `p_flat` to the compiled row for `gain` (the cab contribution composes on
+    as usual, `p_flat(cab, G) = p_flat(G) + C`) and shifts the guard's reference record the same
+    way, so the class envelope does not flag a level change that is the point of the sweep.
+    """
+    flat = table.get("gain_flat")
+    if flat is None:
+        raise Refusal("--fixed-gain needs the per-Gain record rows (p_flat(Gain)) in the table")
+    base_gain = int(table["params"]["1280:4"])
+    curve, prow = p_flat_at(flat, gain)
+    add = cab_add or [0.0] * 256
+    written = [0.0] + [round(curve[k] + add[k], 6) for k in range(1, 256)]
+    rec = compose_record(p_nam, {**table, "p_flat_db": written})
+    base_curve, _ = p_flat_at(flat, base_gain)
+    ref = [round(table["reference_record_db"][k] + base_curve[k] - curve[k], 6)
+           for k in range(256)]
+    rows = sorted(flat["rows"], key=lambda r: r["gain"])
+    clamped = ("min" if gain <= int(rows[0]["gain"])
+               else "max" if gain >= int(rows[-1]["gain"]) else None)
+    return {"record": rec, "p_flat_db": written, "p_flat_row": prow,
+            "reference_record_db": ref, "base_gain": base_gain, "clamped_at": clamped}
+
+
 def build_rig(record: list[float], row: dict, container: Path, out: Path,
               cab_row: dict | None = None, drive: dict | None = None,
               gain_override: int | None = None, gate: int | None = None) -> dict:
@@ -1380,6 +1408,13 @@ def _run(argv=None) -> int:
                          "where it cannot resolve), or `flat` (the fixed base Gain, the archival "
                          "reproducible build). The law requires --drive flat and is compiled at "
                          "--ds 16383 and 14336 only; other rungs fall back to the fixed Gain")
+    ap.add_argument("--fixed-gain", type=int, default=None, metavar="N",
+                    help="pin the **fixed** Gain to N and recompose the record at it (the band "
+                         "power target is per-Gain, `R(G) = p_nam - p_flat(G)`). This is the sweep "
+                         "knob for the far class: a fixed-Gain build sits on the shaper's plateau, "
+                         "so the 'too much gain' notes need a sweep of the constant "
+                         "(12000/10000/8000/6000), not a +-2 dB trim. Refused with --gain h3 "
+                         "(the law picks the Gain) and with --record-json")
     args = ap.parse_args(argv)
 
     global NAM_CORE, ASSET_ROOT
@@ -1562,6 +1597,16 @@ def _run(argv=None) -> int:
         raise Refusal(f"--cell clean needs the per-NAM Gain law (got --gain {args.gain}); the "
                       f"clean cell has no calibrated fixed Gain")
 
+    if args.fixed_gain is not None:
+        # The sweep is only meaningful where the fixed Gain is what ships: the law picks its own
+        # Gain, and a rendered record is what it composes. Refuse rather than silently ignore it.
+        if gain_mode == "h3":
+            raise Refusal("--fixed-gain pins the *fixed* Gain; --gain h3 lets the per-NAM law "
+                          "choose it. Pass --gain flat to sweep the fallback")
+        if args.record_json is not None:
+            raise Refusal("--fixed-gain composes its own record at that Gain; --record-json fixes "
+                          "one and is incompatible")
+
     if gain_mode == "h3":
         # The law's `A(Gain)` was compiled with the fixed cab-off cell, the flat drive bank and
         # the base `--ds`; anything else is a different operating point and is not validated.
@@ -1664,6 +1709,7 @@ def _run(argv=None) -> int:
 
     forced = False
     measured: dict = {}
+    fixed_sweep: dict | None = None
     guard_reasons: list[str] = []
     guards: dict = {}
     guards_enforced = False          # the record-json path never runs the class envelope
@@ -1958,7 +2004,20 @@ def _run(argv=None) -> int:
                       f"{plan['row']['A_db']:+.2f}, spread {plan['row']['spread_db']:.2f} dBc"
                       + gate_note + ")")
         else:
-            record = compose_record(p_nam, table)
+            if args.fixed_gain is not None:
+                sweep = compose_fixed_gain(p_nam, table, int(args.fixed_gain), cab_add)
+                table = dict(table)
+                table["p_flat_db"] = sweep["p_flat_db"]
+                table["reference_record_db"] = sweep["reference_record_db"]
+                record = sweep["record"]
+                fixed_sweep = {k: v for k, v in sweep.items()
+                               if k not in ("record", "p_flat_db", "reference_record_db")}
+                fixed_sweep["gain"] = int(args.fixed_gain)
+                print(f"S3 fixed Gain {sweep['base_gain']} -> {int(args.fixed_gain)}  (per-Gain "
+                      f"record, p_flat row {sweep['p_flat_row']['between']}"
+                      + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
+            else:
+                record = compose_record(p_nam, table)
         _LAW_ACTIVE["active"] = False
         if args.record_eq_json is not None:
             try:
@@ -2023,10 +2082,13 @@ def _run(argv=None) -> int:
     if gain_mode == "h3":
         gain_override = gain_prov["value"]
     else:
-        gain_override = None
-        gain_prov = {"mode": "fixed", "value": int(table["params"]["1280:4"]),
+        fixed_value = (int(args.fixed_gain) if args.fixed_gain is not None
+                       else int(table["params"]["1280:4"]))
+        gain_override = fixed_value if args.fixed_gain is not None else None
+        gain_prov = {"mode": "fixed", "value": fixed_value,
                      "cell": "high",
-                     "record_policy": "base_cell",
+                     "record_policy": ("per_gain_fixed" if args.fixed_gain is not None
+                                       else "base_cell"),
                      "requested": args.gain,
                      "fallback_reason": (os.environ.get("NAM_GAIN_FALLBACK_REASON")
                                          or ("; ".join(law_block) if law_block else None)),
@@ -2207,6 +2269,7 @@ def _run(argv=None) -> int:
             "calibration_model": table.get("model"),
         },
         "record_fit": record_offset,
+        "fixed_gain_sweep": fixed_sweep,
         "record_eq": record_eq,
         "source_metadata": source_meta,
         "instrument": instrument,
