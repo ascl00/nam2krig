@@ -2036,7 +2036,8 @@ def _run(argv=None) -> int:
                     raise Refusal("--cell clean needs a compiled clean cell in the table; "
                                   "the table must be recompiled offline with one")
                 if plan is None:
-                    plan = choose_gain_play(cc, p_nam, h3_play, args.rate)
+                    plan = choose_gain_play(cc, p_nam, h3_play, args.rate,
+                                            cab_add=cab_add)
                 record = plan["record"]
                 table = dict(table)
                 table["param_units"] = cc["param_units"]
