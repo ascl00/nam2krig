@@ -1489,7 +1489,7 @@ def cab_class_from(hf_ratio_db: float, gain: float) -> dict:
 def _same_file(a, b) -> bool:
     """True when two paths resolve to the same file (a missing target still resolves)."""
     try:
-        return Path(a).resolve() == Path(b).resolve()
+        return Path(a).resolve() == Path(b).resolve() or Path(a).samefile(b)
     except OSError:
         return False
 
@@ -1763,18 +1763,21 @@ def _run(argv=None) -> int:
     if args.cab == "on" and args.cab_preset is None:
         raise Refusal("--cab on needs --cab-preset PATH (the cabinet asset to ship)")
 
-    # ---- the output must not be an input -------------------------------------------
-    # `--out` is written, and a refused build removes what it wrote, so pointing it at a source
-    # file would destroy that file. Compare resolved paths, not strings: `x.krig` and `./x.krig`
-    # are the same file.
+    # Refusals can also write reports. Check every destination before any writes.
+    outputs = (("--out", out), ("--json", json_path), ("the provenance path", prov_path))
+    for i, (label, path) in enumerate(outputs):
+        for other_label, other in outputs[:i]:
+            if _same_file(path, other):
+                raise Refusal(f"{label} {path} is the same file as {other_label} {other}. "
+                              "Choose separate output paths.")
+
     for label, value in (("--nam", args.nam), ("--di", args.di), ("--probe", args.probe),
                          ("--table", args.table), ("--container", args.container),
                          ("--cab-preset", args.cab_preset), ("--record-json", args.record_json),
                          ("--record-eq-json", args.record_eq_json)):
         if value is None:
             continue
-        for side_label, side in (("--out", out), ("the report path", json_path),
-                                 ("the provenance path", prov_path)):
+        for side_label, side in outputs:
             if _same_file(side, value):
                 raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
                               f"converter would overwrite an input. Choose another path.")

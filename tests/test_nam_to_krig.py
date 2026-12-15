@@ -1506,7 +1506,27 @@ class GainLawRungTest(unittest.TestCase):
 
 
 class OutputPathTest(unittest.TestCase):
-    """`--out` must never be an input, and a refusal must not touch an existing output."""
+    """Output paths must be distinct from each other and from inputs."""
+
+    def test_report_cannot_overwrite_rig_or_provenance(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "amp.krig"
+            prov = Path(d) / "amp.krig.provenance.txt"
+            prov.write_text("keep")
+            link = Path(d) / "alias.json"
+            link.symlink_to(out)  # Also check aliases before the target exists.
+            hard = Path(d) / "hard.json"
+            hard.hardlink_to(prov)
+            for report in (out, prov, link, hard):
+                with self.subTest(report=report):
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = nk.main(["--nam", str(NAM), "--out", str(out),
+                                      "--json", str(report)])
+                    self.assertEqual(rc, 2, buf.getvalue())
+                    self.assertIn("Choose separate output paths", buf.getvalue())
+                    self.assertFalse(out.exists())
+                    self.assertEqual(prov.read_text(), "keep")
 
     def test_refusal_leaves_an_existing_output_alone(self):
         with tempfile.TemporaryDirectory() as d:

@@ -13,6 +13,15 @@ out/
 *.kipr
 *.kpreset
 
+# Converter reports, cached audio and temporary rigs outside out/
+*.krig.json
+*.krig.provenance.txt
+*.kipr.json
+*.kipr.provenance.txt
+*_work/
+.*.krig.*.partial
+.*.kipr.*.partial
+
 # Local secrets
 .env
 .env.*
