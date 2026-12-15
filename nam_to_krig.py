@@ -101,14 +101,23 @@ GAIN_MAP_NODES = (
     (-0.30, 12000.0), (0.11, 12000.0), (0.13, 8000.0), (0.49, 8000.0), (0.647, 6906.0),
     (0.7925, 6800.0), (0.861, 6667.0), (1.054, 6571.0), (1.551, 6000.0), (2.0, 6000.0),
 )
-#: The compression-Gain curve (`--gain compression`, experimental): one logistic over the source's
-#: stepped-swell 220 Hz **compression knee** (input dBFS where dL_fund/dL_in falls to 0.5). The
-#: stepped swell is -100..-6 dBFS, 2 dB steps, 300 ms/step (last 200 ms measured); a source that
-#: never reaches slope 0.5 by -6 dBFS gets knee=0 (cleanest end of the curve).
-COMPRESSION_GAIN_LO = 3673.2
-COMPRESSION_GAIN_HI = 11661.9
-COMPRESSION_GAIN_K = 0.15440
-COMPRESSION_GAIN_C = 40.0866
+#: The compression-Gain curve (`--gain compression`): one straight line through the krig-side
+#: calibration targets of the source's stepped-swell 220 Hz **compression knee** (input dBFS where
+#: dL_fund/dL_in falls to 0.5). The stepped swell is -100..-6 dBFS, 2 dB steps, 300 ms/step (last
+#: 200 ms measured); a source that never reaches slope 0.5 by -6 dBFS gets knee=0 (cleanest end).
+#: Refit 2026-12-15 to the six krig Gain-sweep targets (the Gain whose rendered 220 Hz compression
+#: knee matches the source knee; I08 is clamped to the clean cell max 8000):
+#:   y = -knee, Gain = 179.55 * y + 736.0  (clamped by the selected cell: clean 2000-8000, high 4000-16000).
+COMPRESSION_GAIN_SLOPE = 179.55
+COMPRESSION_GAIN_INTERCEPT = 736.0
+#: A clean-cell compression build whose Gain would clamp at the clean maximum normally switches to
+#: the high cell (full-corpus check: the clamped-clean builds were 60 worse / 42 far left clean, and
+#: every switched cohort improved; high was better or equal on 6/8 spot checks). The exception is the
+#: extreme-knee snapshot family (knee below this value AND compression at -30 dBFS at or below
+#: `COMPRESSION_CLEAN_KEEP_COMP30_DB`): their linear target gain is far above 16 000 and the clean
+#: cell at its clamped 8000 measured much closer to the source.
+COMPRESSION_CLEAN_KEEP_KNEE_DB = -80.0
+COMPRESSION_CLEAN_KEEP_COMP30_DB = 25.0
 SWELL_HZ = 220.0
 SWELL_START_DBFS = -100.0
 SWELL_STOP_DBFS = -6.0
@@ -358,11 +367,29 @@ def gain_from_slope(slope: float) -> int:
 
 
 def gain_from_compression(knee_dbfs: float | None) -> int:
-    """`Gain = f(knee)` — one logistic curve over the source's 220 Hz compression knee."""
+    """`Gain = f(knee)` — one straight-line rule over the source's 220 Hz compression knee."""
     y = 0.0 if knee_dbfs is None else -float(knee_dbfs)
-    g = COMPRESSION_GAIN_LO + (COMPRESSION_GAIN_HI - COMPRESSION_GAIN_LO) / (
-        1.0 + math.exp(-COMPRESSION_GAIN_K * (y - COMPRESSION_GAIN_C)))
+    g = COMPRESSION_GAIN_SLOPE * y + COMPRESSION_GAIN_INTERCEPT
     return int(round(g))
+
+
+def compression_cell_for_auto(cell: str, cell_mode: str, raw_gain: int, cc: dict | None,
+                              knee_dbfs: float | None, comp30: float | None,
+                              table: dict | None = None) -> tuple[str, str | None]:
+    """Compression-mode `--cell auto` post-check: a clean build that would clamp at the clean max
+    switches to the high cell, except for the extreme-knee snapshot family (knee below
+    `COMPRESSION_CLEAN_KEEP_KNEE_DB` and compression at -30 dBFS at or below
+    `COMPRESSION_CLEAN_KEEP_COMP30_DB`), which stays in the clean cell at its clamped 8000 Gain.
+    Returns (cell, why)."""
+    if cell_mode != "auto" or cell != "clean" or cc is None:
+        return cell, None
+    if int(raw_gain) <= int(cc["gain_max"]):
+        return cell, None
+    if (knee_dbfs is not None and float(knee_dbfs) < COMPRESSION_CLEAN_KEEP_KNEE_DB
+            and comp30 is not None and float(comp30) <= COMPRESSION_CLEAN_KEEP_COMP30_DB):
+        return cell, None
+    return "high", "clean cell would clamp at max"
+
 
 
 def _swell_wave(levels: list[float], rate: int) -> np.ndarray:
@@ -435,10 +462,15 @@ def measure_swell_knee(nam: Path, nam_rate: int, work: Path) -> dict:
         if s0 >= 0.5 >= s1 and s0 != s1:
             knee = round(mids[i] + (s0 - 0.5) / (s0 - s1) * (mids[i + 1] - mids[i]), 3)
             break
+    comp30 = None
+    for lvl, g in zip(in_levs, gains):
+        if abs(lvl + 30.0) < 1e-6:
+            comp30 = round((gss if gss is not None else 0.0) - g, 3)
+            break
     return {"hz": SWELL_HZ, "levels_dbfs": [levels[0], levels[-1]], "step_db": SWELL_STEP_DB,
             "small_signal_gain_db": gss, "knee_dbfs": knee,
-            "formula": {"lo": COMPRESSION_GAIN_LO, "hi": COMPRESSION_GAIN_HI,
-                        "k": COMPRESSION_GAIN_K, "c": COMPRESSION_GAIN_C}}
+            "compression_at_30_db": comp30,
+            "formula": {"slope": COMPRESSION_GAIN_SLOPE, "intercept": COMPRESSION_GAIN_INTERCEPT}}
 
 
 def gain_from_h3(law: dict, h3_target: float, offset: float,
@@ -1358,7 +1390,7 @@ def build_trace(report: dict) -> list[dict]:
         add("gain", "Gain", str(g.get("value")),
             ("law A^-1(target) + fixed point" if g.get("mode") == "h3"
              else "H3 growth slope map" if g.get("mode") == "map"
-             else "220 Hz compression knee logistic" if g.get("mode") == "compression"
+             else "220 Hz compression knee straight line" if g.get("mode") == "compression"
              else "fixed base Gain"),
             g.get("mode", "?"))
         if g.get("h3_slope_db_per_db") is not None:
@@ -1579,6 +1611,7 @@ def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> b
 
 def _run(argv=None) -> int:
     _LAW_ACTIVE["active"] = False
+    os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--nam", type=Path, required=True)
@@ -1690,8 +1723,9 @@ def _run(argv=None) -> int:
                          "it does not, the **Gain map** `Gain = f(source H3 growth slope)`), "
                          "`h3` (force the law; refuses where it cannot resolve), `map` (the Gain "
                          "map, per-Gain record composed at the mapped Gain), `compression` "
-                         "(experimental single rule from the source's 220 Hz stepped-swell "
-                         "compression knee), or `flat` (the fixed base Gain, the archival "
+                         "(single rule from the source's 220 Hz stepped-swell compression "
+                         "knee: Gain = 179.55*y + 736, y = -knee), or `flat` (the fixed base "
+                         "Gain, the archival "
                          "reproducible build). The law/map require --drive flat; compression needs "
                          "the per-Gain rows in the selected cell and --ds where they exist")
     ap.add_argument("--fixed-gain", type=int, default=None, metavar="N",
@@ -2156,6 +2190,16 @@ def _run(argv=None) -> int:
                       + (f"@{float(cg_gate['level_dbfs']):+.0f} {h3_play:+.2f} dBc)" if cg_gate and h3_play is not None else " unavailable)"))
             swell = measure_swell_knee(args.nam, nam_rate, work)
             raw_gain = gain_from_compression(swell["knee_dbfs"])
+            new_cell, switch_why = compression_cell_for_auto(
+                cell, cell_mode, raw_gain, cc, swell.get("knee_dbfs"),
+                swell.get("compression_at_30_db"), table)
+            if new_cell != cell:
+                print(f"   cell    clean Gain {raw_gain} clamps at {int(cc['gain_max'])} "
+                      f"(H3@-30 {h3_play if h3_play is None else round(h3_play, 2)} dBc, "
+                      f"comp@-30 {swell.get('compression_at_30_db')} dB; {switch_why}) "
+                      f"-> switching to high cell")
+                os.environ["NAM_COMPRESSION_SWITCHED"] = "1"
+                cell = new_cell
             if cell == "clean":
                 if cc is None:
                     raise Refusal("--gain compression --cell clean needs a compiled clean cell")
@@ -2186,13 +2230,13 @@ def _run(argv=None) -> int:
                     "metric": "220 Hz stepped-swell compression knee (input where dL_fund/dL_in = 0.5)",
                     "knee_dbfs": swell["knee_dbfs"],
                     "small_signal_gain_db": swell["small_signal_gain_db"],
+                    "compression_at_30_db": swell.get("compression_at_30_db"),
                     "levels_dbfs": swell["levels_dbfs"], "step_db": swell["step_db"],
-                    "formula": {"lo": COMPRESSION_GAIN_LO, "hi": COMPRESSION_GAIN_HI,
-                                "k": COMPRESSION_GAIN_K, "c": COMPRESSION_GAIN_C,
+                    "formula": {"slope": COMPRESSION_GAIN_SLOPE, "intercept": COMPRESSION_GAIN_INTERCEPT,
                                 "y": 0.0 if swell["knee_dbfs"] is None else -swell["knee_dbfs"]}},
                 "p_flat_row": comp.get("p_flat_row"),
                 "why": ("single source-only rule: Gain = f(220 Hz stepped-swell compression knee); "
-                        "one logistic curve across clean/high Gain range"),
+                        "one straight-line curve over the whole clean/high Gain range"),
             }
             print(f"S3 compression gain  knee {swell['knee_dbfs']} dBFS  ->  Gain {raw_gain}"
                   + ("  (clamped to %d)" % comp["gain"] if comp.get("clamped_at") else "")
@@ -2960,6 +3004,13 @@ def main(argv=None) -> int:
     except Refusal as exc:
         gain = _argv_value(args_list, "--gain")
         cell = _argv_value(args_list, "--cell")
+        if (gain == "compression" and cell in (None, "auto")
+                and os.environ.get("NAM_COMPRESSION_SWITCHED") == "1"):
+            os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
+            print(f"note: the switched high-cell compression build refused ({exc}); "
+                  f"retrying the clean cell at its clamped Gain")
+            child = _argv_without(args_list, "--cell") + ["--cell", "clean"]
+            return _run(child)
         auto_gain = gain is None or gain == "auto"
         if auto_gain and _LAW_ACTIVE["active"] and cell in (None, "auto"):
             print(f"note: the per-NAM Gain law cannot resolve this source ({exc}); falling back "

@@ -1652,9 +1652,9 @@ class CompressionGainTest(unittest.TestCase):
         self.assertLess(nk.gain_from_compression(0.0), g_late)
         self.assertLess(g_late, g_mid)
         self.assertLess(g_mid, g_early)
-        # the fitted curve's cross-checked values (20-source listening pilot)
-        self.assertEqual(nk.gain_from_compression(-14.02), 3813)
-        self.assertEqual(nk.gain_from_compression(-44.78), 9055)
+        # the krig-sweep refit's cross-checked values (linear rule over the compression knee)
+        self.assertEqual(nk.gain_from_compression(-14.02), 3253)
+        self.assertEqual(nk.gain_from_compression(-44.78), 8776)
 
     def test_measure_swell_knee_tracks_a_synthetic_compressor(self):
         rate = 8000
@@ -1676,6 +1676,26 @@ class CompressionGainTest(unittest.TestCase):
         self.assertIsNotNone(got["knee_dbfs"])
         self.assertGreater(got["knee_dbfs"], -41.0)
         self.assertLess(got["knee_dbfs"], -36.0)
+
+    def test_compression_cell_switch_rule(self):
+        cc = {"gain_max": 8000}
+        # no clamp -> stays clean
+        self.assertEqual(nk.compression_cell_for_auto("clean", "auto", 6000, cc, -50.0, 20.0),
+                         ("clean", None))
+        # clamped clean, ordinary knee -> switches to high
+        cell, why = nk.compression_cell_for_auto("clean", "auto", 10311, cc, -53.0, 24.0)
+        self.assertEqual(cell, "high")
+        # extreme-knee snapshot family (knee < -80 and comp@-30 <= 25) stays clean
+        self.assertEqual(nk.compression_cell_for_auto("clean", "auto", 16590, cc, -88.0, 15.0),
+                         ("clean", None))
+        self.assertEqual(nk.compression_cell_for_auto("clean", "auto", 16590, cc, -88.0, 25.0),
+                         ("clean", None))
+        # extreme knee but hard compression at -30 -> switches to high
+        self.assertEqual(nk.compression_cell_for_auto("clean", "auto", 15180, cc, -88.0, 26.0)[0],
+                         "high")
+        # explicit --cell clean never switches
+        self.assertEqual(nk.compression_cell_for_auto("clean", "clean", 16590, cc, -50.0, 15.0),
+                         ("clean", None))
 
     def test_clean_cell_composition_clamps_and_reports(self):
         cc = {"rows": [{"gain": 2000, "p_flat_db": [0.0] * 256},
