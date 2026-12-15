@@ -32,11 +32,12 @@ NAM = ROOT / "fixtures/Mesa 1.nam"
 DI = ROOT / "fixtures/di441.wav"
 PROBE = ROOT / "fixtures/probe.wav"
 NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
-# Re-baselined 2026-12-15 with the compression Gain rule as the default (`--gain auto`): Mesa 1
-# measures knee -50.581 dBFS -> Gain 9818 (high cell), cabinet asset `5b882221` composed to 14336.
-# Previous oracle (H3 law default) was b977f382...; the `--gain flat --cell high` archival build is
-# covered by the fixed-gain tests.
-ORACLE_SHA = "bb7e222e41e528a5e482cbe07e54d23253a4dc2df373b5e57b4ebd1104ffc2f2"
+# Re-baselined 2026-12-15 with the fine band-power record fit (`record_fine`): Mesa 1
+# knee -50.581 dBFS -> Gain 9818 (high cell), cabinet asset `5b882221` composed to 14336; the
+# 256-bin record is fitted to the fine target through the player's minimum-phase response model.
+# Previous oracle (point-sampled record) was bb7e222e...; `--no-record-fit --no-metadata`
+# reproduces the pre-fit no-metadata record, covered by the research pin.
+ORACLE_SHA = "94a8f2c4b9d9f7ae2e36ae4be4eb2133ea4a8dacc04204a487d004e457eff687"
 
 EFFECT_UNITS = {6400, 6528, 6656, 6784, 7168, 7424, 7680, 7808}
 DEFAULT_CAB = ROOT / "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"

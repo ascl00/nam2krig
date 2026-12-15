@@ -30,6 +30,7 @@ from nam2krig.dsp_utils import shelf  # noqa: E402
 from nam2krig.dsp_utils import decay_rate  # noqa: E402
 from tonekemper.formats import inspect_file  # noqa: E402
 from nam2krig import far_score as fs
+from nam2krig import record_fit as rf
 from nam2krig import krig_meta as km
 from nam2krig import nam_source_check as nsc  # noqa: E402
 from nam2krig import gen_container  # noqa: E402
@@ -73,6 +74,11 @@ DEFAULT_CAB_ASSET = "Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
 #: below ~-85 dBFS (gate 4096 ~-98, 8192 ~-92, 10100 ~-85), which is the analogue noise range.
 #: `--gate 0` restores the neutral-cell build.
 DEFAULT_GATE = 10100
+#: Fine-record fit: the reference DI has little energy in the 60-86 Hz band, so the fit uses
+#: a +10 dB weight floor below 90 Hz to avoid trading that band away for the 100-160 Hz region.
+RECORD_FIT_LOW_HZ = 90.0
+RECORD_FIT_LOW_BOOST_DB = 10.0
+
 #: `--hot-clean` needs a source hot enough to under-drive; the hot row is a fixed ~-10 dBc point.
 HOT_CLEAN_MIN_H3_DBC = -27.0
 #: `--hot-clean`'s fixed row (`Gain` 12000 at `DS` 12288) delivers ~-9.1 dBc; when that is this far
@@ -243,6 +249,8 @@ def load_table(path: Path, rate: int, ds: int = DEFAULT_DS) -> dict:
     row["clean_cell"] = table.get("clean_cell")
     row["clean_ds"] = table.get("clean_ds")
     row["hot_row"] = table.get("hot_row")
+    row["fine"] = table.get("fine")
+    row["cab_response_fine_db"] = table.get("cab_response_fine_db")
     return row
 
 
@@ -822,6 +830,54 @@ def measure_nam_power(nam_out: Path) -> list[float]:
     return _held(curve)
 
 
+def measure_nam_fine_power(nam_out: Path, fine: dict) -> list[float] | None:
+    """The NAM output's fine band powers at the table's fine band centres (same estimator as
+    the compiler: Hann-windowed 2-15 s periodogram band powers). Returns None if the fine
+    specification is absent or unusable."""
+    try:
+        bands = fine.get("bands") or []
+        centres = fine.get("centres_hz") or []
+        rate = int(fine.get("rate", 44100))
+        if not bands or len(bands) != len(centres) or rate != 44100:
+            return None
+        x = m.rd(nam_out, rate)
+    except Exception:
+        return None
+    a = np.asarray(x, float)
+    lo, hi = int(2.0 * rate), min(int(15.0 * rate), len(a))
+    a = a[lo:hi]
+    if len(a) < 64:
+        return None
+    S = np.abs(np.fft.rfft(a * np.hanning(len(a)))) ** 2
+    f = np.fft.rfftfreq(len(a), 1.0 / rate)
+    out = []
+    for pair in bands:
+        b0, b1 = float(pair[0]), float(pair[1])
+        mo = (f >= b0) & (f < b1)
+        out.append(round(10 * math.log10(max(float(S[mo].sum()), 1e-30)), 4))
+    return out
+
+
+def fine_at_rows(rows: list[dict], gain: float) -> list[float] | None:
+    """Linearly interpolate `p_flat_fine_db` between compiled rows at `gain` (None if absent)."""
+    rows = sorted(rows, key=lambda r: r["gain"])
+    if not rows or any(not isinstance(r.get("p_flat_fine_db"), list) for r in rows):
+        return None
+    n = len(rows[0]["p_flat_fine_db"])
+    if n == 0 or any(len(r["p_flat_fine_db"]) != n for r in rows):
+        return None
+    if gain <= rows[0]["gain"]:
+        return list(rows[0]["p_flat_fine_db"])
+    if gain >= rows[-1]["gain"]:
+        return list(rows[-1]["p_flat_fine_db"])
+    for a, b in zip(rows, rows[1:]):
+        if a["gain"] <= gain <= b["gain"]:
+            t = (gain - a["gain"]) / float(b["gain"] - a["gain"])
+            return [round(float(x) + t * (float(y) - float(x)), 6)
+                    for x, y in zip(a["p_flat_fine_db"], b["p_flat_fine_db"])]
+    return None
+
+
 def compose_record(p_nam, row: dict) -> list[float]:
     """R[k] = p_nam[k] - p_flat[k] + level_offset + shelf; bin 0 flat. Band-power target."""
     p_flat = row["p_flat_db"]
@@ -1125,6 +1181,7 @@ def compose_fixed_gain(p_nam, table: dict, gain: int,
     clamped = ("min" if gain <= int(rows[0]["gain"])
                else "max" if gain >= int(rows[-1]["gain"]) else None)
     return {"record": rec, "p_flat_db": written, "p_flat_row": prow,
+            "p_flat_fine_db": fine_at_rows(rows, gain),
             "reference_record_db": ref, "base_gain": base_gain, "clamped_at": clamped}
 
 
@@ -1151,6 +1208,7 @@ def compose_cell_gain(p_nam, table: dict, cell: str, cc: dict | None, gain: int,
             "level_offset_db": float(cc.get("level_offset_db", 0.0)),
             "shelf_db": float(cc.get("shelf_db", 0.0))})
         return {"cell": "clean", "gain": g, "record": record, "p_flat_db": written,
+                "p_flat_fine_db": fine_at_rows(rows, g),
                 "p_flat_row": prow, "reference_record_db": None,
                 "clamped_at": ("min" if g <= lo else "max" if g >= hi else None),
                 "requested_gain": int(round(gain))}
@@ -1730,6 +1788,9 @@ def _run(argv=None) -> int:
                          "`flat` (the fixed base Gain, the archival reproducible build). The "
                          "law/map require --drive flat; compression needs the per-Gain rows in "
                          "the selected cell and --ds where they exist")
+    ap.add_argument("--no-record-fit", action="store_true",
+                    help="disable the fine band-power record fit and keep the point-sampled "
+                         "86 Hz bin target (A/B testing / reproducing the pre-fit record)")
     ap.add_argument("--fixed-gain", type=int, default=None, metavar="N",
                     help="pin the **fixed** Gain to N and recompose the record at it (the band "
                          "power target is per-Gain, `R(G) = p_nam - p_flat(G)`). This is the sweep "
@@ -1754,6 +1815,7 @@ def _run(argv=None) -> int:
     prov_path = out.with_suffix(out.suffix + ".provenance.txt")
     work = args.work if args.work else out.parent / (out.stem + "_work")
     record_eq = None          # set by `--record-eq-json`; None on every other path
+    record_fine = {"applied": False}
     # The rig is written to a sibling temp file and renamed only after verification, so a failed
     # build never truncates a rig that is already at `out` (same directory => atomic replace).
     build_path = out.with_name(f".{out.name}.{os.getpid()}.partial")
@@ -1997,6 +2059,14 @@ def _run(argv=None) -> int:
     cab_add = None
     if cab_row is not None:
         cab_add = [round(cab_row["p_flat_db"][k] - off_p_flat[k], 6) for k in range(256)]
+    cab_add_fine = None
+    if cab_row is not None and isinstance(table.get("cab_response_fine_db"), dict):
+        by_asset = table["cab_response_fine_db"].get(
+            (cab_row.get("asset") or {}).get("sha256"))
+        if isinstance(by_asset, dict):
+            resp = by_asset.get(str(args.ds))
+            if isinstance(resp, list) and resp:
+                cab_add_fine = resp
     if cab_row is not None:
         # The cab-on path is a different realisation with its own flat measurement: the record
         # target, the level rule (fixed 0 dB) and the cabinet switches come from the cab row,
@@ -2147,11 +2217,15 @@ def _run(argv=None) -> int:
         # ---- S2: measure ---------------------------------------------------------
         h_nam = measure_nam(paths["nam_out"], args.di)
         p_nam = measure_nam_power(paths["nam_out"])
+        fine_spec = table.get("fine")
+        p_nam_fine = (measure_nam_fine_power(paths["nam_out"], fine_spec)
+                      if isinstance(fine_spec, dict) else None)
         print(f"S2 measured  {sum(1 for v in h_nam if v is not None)} H1 bins; band power "
               f"(record target) {min(p_nam[1:]):+.1f}..{max(p_nam[1:]):+.1f} dB")
         # ---- S3: compose (band power, no per-model correction) -------------------
         guards_enforced = True
         _LAW_ACTIVE["active"] = gain_mode == "h3"
+        p_flat_fine_target = None
         if gain_mode == "compression":
             # One source-only Gain curve: Gain = f(220 Hz stepped-swell compression knee).
             # The cell is still chosen by the physical cell rule (existing H3 gate/cascade), then
@@ -2218,6 +2292,7 @@ def _run(argv=None) -> int:
                     raise Refusal("--gain compression --cell clean needs a compiled clean cell")
                 comp = compose_cell_gain(p_nam, table, "clean", cc, raw_gain, cab_add)
                 record = comp["record"]
+                p_flat_fine_target = comp.get("p_flat_fine_db")
                 table = dict(table)
                 table["param_units"] = cc["param_units"]
                 table["cabinet"] = cc["cabinet"]
@@ -2228,6 +2303,7 @@ def _run(argv=None) -> int:
             else:
                 comp = compose_cell_gain(p_nam, table, "high", None, raw_gain, cab_add)
                 record = comp["record"]
+                p_flat_fine_target = comp.get("p_flat_fine_db")
                 table = dict(table)
                 table["p_flat_db"] = comp["p_flat_db"]
                 table["reference_record_db"] = comp["reference_record_db"]
@@ -2510,6 +2586,39 @@ def _run(argv=None) -> int:
             else:
                 record = compose_record(p_nam, table)
         _LAW_ACTIVE["active"] = False
+        if (gain_mode == "compression" and not args.no_record_fit
+                and isinstance(fine_spec, dict)
+                and p_nam_fine is not None and p_flat_fine_target is not None
+                and args.record_eq_json is None
+                and args.record_json is None):
+            centres = fine_spec.get("centres_hz") or []
+            pf = list(p_flat_fine_target)
+            if cab_row is not None:
+                if (cab_add_fine is not None and len(cab_add_fine) == len(pf)):
+                    pf = [a + b for a, b in zip(pf, cab_add_fine)]
+                else:
+                    pf = None
+            if (pf is not None and len(centres) == len(pf) == len(p_nam_fine)
+                    and abs(float(table.get("shelf_db", 0.0))) <= 1e-9):
+                level = float(table.get("level_offset_db", 0.0))
+                target_fine = [p_nam_fine[i] - pf[i] + level for i in range(len(centres))]
+                # The reference DI carries little energy below ~86 Hz, so pure power weighting
+                # lets the fit trade the sub-first-bin band (60-86 Hz) away to fit 100-160 Hz.
+                # A +10 dB weight floor for bands below 90 Hz keeps that band's residual near
+                # the old point-sampled record's while retaining most of the 86-8000 gain.
+                fit_weights = [v + RECORD_FIT_LOW_BOOST_DB if c < RECORD_FIT_LOW_HZ else v
+                               for v, c in zip(p_nam_fine, centres)]
+                rec2, info = rf.refine_record(
+                    record, target_fine, fit_weights, centres,
+                    int(fine_spec.get("rate", args.rate)),
+                    fine_spec.get("bin1_response_db"))
+                record_fine = info
+                if info.get("applied"):
+                    record = rec2
+                    print(f"   record fine  {info['n_bands']} bands 86-8000 Hz: predicted residual "
+                          f"{info['fit_rms_before_db']:.2f} -> {info['fit_rms_after_db']:.2f} dB; "
+                          f"record change rms {info['rms_change_db']:.2f} dB "
+                          f"(max {info['max_change_db']:.2f})")
         if args.record_eq_json is not None:
             try:
                 spec = json.loads(Path(args.record_eq_json).read_text())
@@ -2774,6 +2883,7 @@ def _run(argv=None) -> int:
             "calibration_model": table.get("model"),
         },
         "record_fit": record_offset,
+        "record_fine": record_fine,
         "fixed_gain_sweep": fixed_sweep,
         "record_eq": record_eq,
         "source_metadata": source_meta,

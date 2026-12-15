@@ -53,6 +53,16 @@ The estimator uses seconds 2–15 of available audio. The 256 bins are spaced
 44,100 / 512 ≈ 86.13 Hz apart. Bin zero stays at 0 dB. Above 15.5 kHz the
 estimator holds the last measured value.
 
+The player does not interpolate those 256 bins linearly: it synthesises a
+minimum-phase FIR from the log-magnitude curve. On the compression/Gain path the
+converter therefore fits the 256 record values against a finer target (1/12
+octave, 60 Hz–15 kHz) through that response model, using the table's compiled
+fine flat response (`p_flat_fine_db`) and the measured lowest-bin response.
+A small ridge keeps bins above 8 kHz near the point-sampled record, and the
+sub-86 Hz band receives extra weight so the fit does not trade it away. Use
+`--no-record-fit` to keep the point-sampled record (reproduces the pre-fit
+builds byte-for-byte).
+
 Changing `--di` changes the numerator while the table’s reference stays fixed.
 In a comparison of three performances across three models, the record changed
 by 0.5–1.1 dB for driven sources and 1.6–2.8 dB for a clean source.
@@ -102,6 +112,7 @@ Keeping the minimum reduced the measured listening distance from 16.6 to 4.9 dB.
 | `--gain map` | Legacy Gain from the source's H3 growth slope (one continuous map, see below). |
 | `--gain flat` | Use the base Gain. This bypasses per-model Gain selection. |
 | `--fixed-gain N` | Pin the fixed Gain to N and recompose the record at it. A sweep knob for the far class; refused with `--gain h3` / `map`. |
+| `--no-record-fit` | Disable the fine band-power record fit and use the point-sampled 86 Hz-bin record (A/B testing; reproduces pre-fit builds). |
 | `--cell high` | Select the calibrated high-gain settings explicitly. |
 | `--cell clean` | Require the clean cell and its Gain solver. Skip the high-cell calibration envelope. |
 | `--h3-offset-db` | Shift the target for experiments. Negative values request less drive. |
