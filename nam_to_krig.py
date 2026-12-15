@@ -1788,9 +1788,10 @@ def _run(argv=None) -> int:
                          "`flat` (the fixed base Gain, the archival reproducible build). The "
                          "law/map require --drive flat; compression needs the per-Gain rows in "
                          "the selected cell and --ds where they exist")
-    ap.add_argument("--no-record-fit", action="store_true",
-                    help="disable the fine band-power record fit and keep the point-sampled "
-                         "86 Hz bin target (A/B testing / reproducing the pre-fit record)")
+    ap.add_argument("--record-fit", action="store_true",
+                    help="opt-in experiment: fit the 256-bin record to the fine band target "
+                         "through the player's minimum-phase response model (default: the "
+                         "point-sampled 86 Hz-bin record)")
     ap.add_argument("--fixed-gain", type=int, default=None, metavar="N",
                     help="pin the **fixed** Gain to N and recompose the record at it (the band "
                          "power target is per-Gain, `R(G) = p_nam - p_flat(G)`). This is the sweep "
@@ -2586,7 +2587,7 @@ def _run(argv=None) -> int:
             else:
                 record = compose_record(p_nam, table)
         _LAW_ACTIVE["active"] = False
-        if (gain_mode == "compression" and not args.no_record_fit
+        if (gain_mode == "compression" and args.record_fit
                 and isinstance(fine_spec, dict)
                 and p_nam_fine is not None and p_flat_fine_target is not None
                 and args.record_eq_json is None
