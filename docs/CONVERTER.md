@@ -91,6 +91,7 @@ Keeping the minimum reduced the measured listening distance from 16.6 to 4.9 dB.
 | `--gain h3` | Require the solver. An unavailable or unresolved solution causes a refusal. |
 | `--gain flat` | Use the base Gain. This bypasses per-model Gain selection. |
 | `--gain map` | Gain from the source's H3 growth slope (one continuous map, see below). |
+| `--gain compression` | Experimental single rule over the whole range: Gain from the source's 220 Hz stepped-swell compression knee (one logistic curve, see below). |
 | `--fixed-gain N` | Pin the fixed Gain to N and recompose the record at it. A sweep knob for the far class; refused with `--gain h3` / `map`. |
 | `--cell high` | Select the calibrated high-gain settings explicitly. |
 | `--cell clean` | Require the clean cell and its Gain solver. Skip the high-cell calibration envelope. |
@@ -115,6 +116,25 @@ A linear interpolation between the nodes is used, clamped at the ends. The map n
 16383, 14336, 12288); on a rung without them the converter falls back to the fixed
 base Gain and says so. `--fixed-gain N` remains the explicit override and composes the
 record at N.
+A linear interpolation between the nodes is used, clamped at the ends. The map needs the per-Gain record rows at the selected DS rung (compiled for
+16383, 14336, 12288); on a rung without them the converter falls back to the fixed
+base Gain and says so. `--fixed-gain N` remains the explicit override and composes the
+record at N.
+
+**`--gain compression` (experimental, one curve for the whole range).** Measures the source's
+220 Hz compression knee from a stepped rising swell (−100…−6 dBFS, 2 dB steps, 300 ms/step; the
+input level where the output fundamental slope `dL_fund/dL_in` falls through 0.5; a source that
+never compresses by −6 dBFS is placed at the clean end). One monotone logistic maps it to Gain:
+
+```
+Gain = 3673.2 + 7888.7 / (1 + exp(-0.15440 * (-knee - 40.0866)))
+```
+
+The physical cell is still chosen by the usual `--cell auto` rule, and the record is composed at
+the compression Gain in that cell (clamped to clean 2000–8000 / high 4000–16000). In a 20-source
+ear test the compression-mapped Gain won all three audible comparisons (I08, I04, I12); 15 were
+indistinguishable and 2 were near-ties for the current Gain. Requires `--drive flat`, a table with
+per-Gain rows in the chosen cell, and is incompatible with `--record-json` / `--fixed-gain`.
 
 The map came from the metric's own per-source choice on the 215 fallback builds (44
 far at the best of a 12000/10000/8000/6000 sweep, 171 near from 12000-vs-8000), and was

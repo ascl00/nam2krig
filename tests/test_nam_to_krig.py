@@ -1641,6 +1641,51 @@ class FloorClampTest(unittest.TestCase):
         self.assertAlmostEqual(got["p_flat_db"][1], 1.5, places=3)
 
 
+class CompressionGainTest(unittest.TestCase):
+    """`--gain compression`: one logistic curve over the 220 Hz swell compression knee."""
+
+    def test_gain_from_compression_is_monotone_and_handles_no_knee(self):
+        self.assertEqual(nk.gain_from_compression(None), nk.gain_from_compression(0.0))
+        g_late = nk.gain_from_compression(-14.0)
+        g_mid = nk.gain_from_compression(-40.0)
+        g_early = nk.gain_from_compression(-70.0)
+        self.assertLess(nk.gain_from_compression(0.0), g_late)
+        self.assertLess(g_late, g_mid)
+        self.assertLess(g_mid, g_early)
+        # the fitted curve's cross-checked values (20-source listening pilot)
+        self.assertEqual(nk.gain_from_compression(-14.02), 3813)
+        self.assertEqual(nk.gain_from_compression(-44.78), 9055)
+
+    def test_measure_swell_knee_tracks_a_synthetic_compressor(self):
+        rate = 8000
+        levels = [-100.0 + 2.0 * k for k in range(48)]
+        t = np.arange(int(round(0.3 * rate * len(levels)))) / rate
+        # phase is arbitrary here; per-step amplitude is all the measurement reads
+        x = np.zeros_like(t)
+        for k, lvl in enumerate(levels):
+            out_db = lvl + 10.0 if lvl <= -40.0 else -30.0 + 0.2 * (lvl + 40.0)
+            a = 10.0 ** (out_db / 20.0)
+            i0 = int(round(k * 0.3 * rate)); i1 = i0 + int(round(0.3 * rate))
+            x[i0:i1] = a * np.sin(2 * np.pi * nk.SWELL_HZ * t[i0:i1])
+        with tempfile.TemporaryDirectory() as d:
+            nam = Path(d) / "x.nam"
+            nam.write_bytes(b"dummy")
+            with mock.patch.object(nk, "run"), mock.patch.object(nk, "_read_wav", return_value=x):
+                got = nk.measure_swell_knee(nam, rate, Path(d) / "w")
+        self.assertAlmostEqual(got["small_signal_gain_db"], 10.0, places=1)
+        self.assertIsNotNone(got["knee_dbfs"])
+        self.assertGreater(got["knee_dbfs"], -41.0)
+        self.assertLess(got["knee_dbfs"], -36.0)
+
+    def test_clean_cell_composition_clamps_and_reports(self):
+        cc = {"rows": [{"gain": 2000, "p_flat_db": [0.0] * 256},
+                       {"gain": 8000, "p_flat_db": [0.0] * 256}],
+              "gain_min": 2000, "gain_max": 8000, "level_offset_db": 0.0, "shelf_db": 0.0}
+        got = nk.compose_cell_gain([0.0] * 256, {"ds": 14336}, "clean", cc, 9055)
+        self.assertEqual(got["gain"], 8000)
+        self.assertEqual(got["clamped_at"], "max")
+
+
 class HotRowDriveErrorTest(unittest.TestCase):
     """`--hot-clean`'s fixed row is fitted only when its operating point is far from the source.
 

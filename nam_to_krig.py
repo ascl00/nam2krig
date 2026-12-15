@@ -101,6 +101,22 @@ GAIN_MAP_NODES = (
     (-0.30, 12000.0), (0.11, 12000.0), (0.13, 8000.0), (0.49, 8000.0), (0.647, 6906.0),
     (0.7925, 6800.0), (0.861, 6667.0), (1.054, 6571.0), (1.551, 6000.0), (2.0, 6000.0),
 )
+#: The compression-Gain curve (`--gain compression`, experimental): one logistic over the source's
+#: stepped-swell 220 Hz **compression knee** (input dBFS where dL_fund/dL_in falls to 0.5). The
+#: stepped swell is -100..-6 dBFS, 2 dB steps, 300 ms/step (last 200 ms measured); a source that
+#: never reaches slope 0.5 by -6 dBFS gets knee=0 (cleanest end of the curve).
+COMPRESSION_GAIN_LO = 3673.2
+COMPRESSION_GAIN_HI = 11661.9
+COMPRESSION_GAIN_K = 0.15440
+COMPRESSION_GAIN_C = 40.0866
+SWELL_HZ = 220.0
+SWELL_START_DBFS = -100.0
+SWELL_STOP_DBFS = -6.0
+SWELL_STEP_DB = 2.0
+SWELL_STEP_S = 0.3
+SWELL_RAMP_S = 0.02
+SWELL_DISCARD_S = 0.1
+SWELL_MEASURE_S = 0.2
 
 
 class HotCleanSwitch(Exception):
@@ -339,6 +355,90 @@ def gain_from_slope(slope: float) -> int:
             t = (slope - xs[k]) / (xs[k + 1] - xs[k])
             return int(round(ys[k] + t * (ys[k + 1] - ys[k])))
     return int(round(ys[-1]))
+
+
+def gain_from_compression(knee_dbfs: float | None) -> int:
+    """`Gain = f(knee)` — one logistic curve over the source's 220 Hz compression knee."""
+    y = 0.0 if knee_dbfs is None else -float(knee_dbfs)
+    g = COMPRESSION_GAIN_LO + (COMPRESSION_GAIN_HI - COMPRESSION_GAIN_LO) / (
+        1.0 + math.exp(-COMPRESSION_GAIN_K * (y - COMPRESSION_GAIN_C)))
+    return int(round(g))
+
+
+def _swell_wave(levels: list[float], rate: int) -> np.ndarray:
+    """Phase-continuous 220 Hz sine with a stepped amplitude staircase and smooth transitions."""
+    step_n = int(round(SWELL_STEP_S * rate))
+    ramp_n = max(2, int(round(SWELL_RAMP_S * rate)))
+    n = step_n * len(levels)
+    t = np.arange(n) / rate
+    x = np.sin(2 * np.pi * SWELL_HZ * t)
+    env = np.zeros(n)
+    prev = 0.0
+    for k, lvl in enumerate(levels):
+        i0 = k * step_n
+        i1 = i0 + step_n
+        target = 10.0 ** (lvl / 20.0)
+        m = min(ramp_n, step_n)
+        w = 0.5 - 0.5 * np.cos(np.pi * np.arange(m) / max(m - 1, 1))
+        env[i0:i0 + m] = prev + (target - prev) * w
+        env[i0 + m:i1] = target
+        prev = target
+    return x * env
+
+
+def _swell_amp(seg: np.ndarray, rate: int, hz: float) -> float:
+    n = len(seg)
+    k = np.arange(n)
+    c = np.sum(seg * np.exp(-2j * np.pi * hz * k / rate))
+    return float(2.0 * abs(c) / max(n, 1))
+
+
+def measure_swell_knee(nam: Path, nam_rate: int, work: Path) -> dict:
+    """Measure the source's 220 Hz compression knee from a stepped rising swell (NAM core only).
+
+    Levels -100..-6 dBFS, 2 dB steps, 300 ms/step. The last 200 ms of each step is measured:
+    fundamental output amplitude vs input level -> small-signal gain (median at <= -90 dBFS) and
+    local slope dL_fund/dL_in; the knee is the interpolated input level where that slope first
+    falls through 0.5 (None if it never does by -6 dBFS).
+    """
+    work.mkdir(parents=True, exist_ok=True)
+    levels = [round(SWELL_START_DBFS + SWELL_STEP_DB * k, 3)
+              for k in range(int(round((SWELL_STOP_DBFS - SWELL_START_DBFS)
+                                       / SWELL_STEP_DB)) + 1)]
+    tag = f"{abs(int(round(SWELL_START_DBFS)))}-{abs(int(round(SWELL_STOP_DBFS)))}"
+    src = work / f"swell_in_{tag}_{SWELL_HZ:g}.wav"
+    out = work / f"swell_out_{tag}_{SWELL_HZ:g}_{nam_rate}_{sha256_file(nam)[:12]}.wav"
+    wav32(src, _swell_wave(levels, nam_rate), nam_rate)
+    if not out.is_file():
+        run([str(NAM_CORE), str(nam), str(src), str(out)])
+    y = _read_wav(out, nam_rate)
+    out_db, in_levs = [], []
+    for k, lvl in enumerate(levels):
+        a = int(round((k * SWELL_STEP_S + SWELL_DISCARD_S) * nam_rate))
+        b = a + int(round(SWELL_MEASURE_S * nam_rate))
+        seg = np.asarray(y[a:b], float)
+        if len(seg) < 256:
+            raise Refusal("the stepped-swell output is shorter than expected")
+        seg = seg - float(seg.mean())
+        fund = max(_swell_amp(seg, nam_rate, SWELL_HZ), 1e-30)
+        out_db.append(20 * math.log10(fund))
+        in_levs.append(lvl)
+    gains = [o - l for o, l in zip(out_db, in_levs)]
+    low = [g for l, g in zip(in_levs, gains) if l <= -90.0]
+    gss = round(float(np.median(low)), 3) if low else None
+    slopes = [(out_db[i + 1] - out_db[i]) / (in_levs[i + 1] - in_levs[i])
+              for i in range(len(levels) - 1)]
+    mids = [(in_levs[i] + in_levs[i + 1]) / 2.0 for i in range(len(levels) - 1)]
+    knee = None
+    for i in range(len(slopes) - 1):
+        s0, s1 = slopes[i], slopes[i + 1]
+        if s0 >= 0.5 >= s1 and s0 != s1:
+            knee = round(mids[i] + (s0 - 0.5) / (s0 - s1) * (mids[i + 1] - mids[i]), 3)
+            break
+    return {"hz": SWELL_HZ, "levels_dbfs": [levels[0], levels[-1]], "step_db": SWELL_STEP_DB,
+            "small_signal_gain_db": gss, "knee_dbfs": knee,
+            "formula": {"lo": COMPRESSION_GAIN_LO, "hi": COMPRESSION_GAIN_HI,
+                        "k": COMPRESSION_GAIN_K, "c": COMPRESSION_GAIN_C}}
 
 
 def gain_from_h3(law: dict, h3_target: float, offset: float,
@@ -996,6 +1096,52 @@ def compose_fixed_gain(p_nam, table: dict, gain: int,
             "reference_record_db": ref, "base_gain": base_gain, "clamped_at": clamped}
 
 
+def compose_cell_gain(p_nam, table: dict, cell: str, cc: dict | None, gain: int,
+                      cab_add: list[float] | None = None) -> dict:
+    """Compose the per-Gain record at `gain` in the selected physical cell (compression rule).
+
+    High cell uses the compiled per-rung `p_flat(Gain)` rows via `compose_fixed_gain`; clean cell
+    uses the clean block's own rows.  The gain is clamped to the cell's usable range and the clamp
+    is reported (never silently borrowed from another cell/rung).
+    """
+    add = cab_add or [0.0] * 256
+    gain = int(round(gain))
+    if cell == "clean":
+        if cc is None:
+            raise Refusal("--gain compression selected the clean cell but no clean block is compiled")
+        rows = sorted(cc["rows"], key=lambda r: r["gain"])
+        lo, hi = int(cc["gain_min"]), int(cc["gain_max"])
+        g = max(lo, min(hi, gain))
+        curve, prow = p_flat_at({"rows": rows}, g)
+        written = [0.0] + [round(curve[k] + add[k], 6) for k in range(1, 256)]
+        record = compose_record(p_nam, {
+            "p_flat_db": written,
+            "level_offset_db": float(cc.get("level_offset_db", 0.0)),
+            "shelf_db": float(cc.get("shelf_db", 0.0))})
+        return {"cell": "clean", "gain": g, "record": record, "p_flat_db": written,
+                "p_flat_row": prow, "reference_record_db": None,
+                "clamped_at": ("min" if g <= lo else "max" if g >= hi else None),
+                "requested_gain": int(round(gain))}
+    flat = table.get("gain_flat_for_ds")
+    if flat is None:
+        gf = table.get("gain_flat")
+        if gf is not None and (gf.get("ds") is None or str(gf.get("ds")) == str(table.get("ds"))):
+            flat = gf
+    if flat is None:
+        raise Refusal(
+            f"--gain compression needs per-Gain `p_flat(Gain)` rows at --ds {table.get('ds')} "
+            f"for the high cell; the table has them at {sorted(table.get('gain_flat_rungs') or [])}")
+    rows = sorted(flat["rows"], key=lambda r: r["gain"])
+    lo = max(4000, int(rows[0]["gain"]))
+    hi = min(16000, int(rows[-1]["gain"]))
+    g = max(lo, min(hi, gain))
+    sweep = compose_fixed_gain(p_nam, table, g, add)
+    sweep.update({"cell": "high", "gain": g, "requested_gain": int(round(gain)),
+                  "clamped_at": ("min" if g <= lo else "max" if g >= hi else None)})
+    sweep["p_flat_row"] = sweep.get("p_flat_row")
+    return sweep
+
+
 def build_rig(record: list[float], row: dict, container: Path, out: Path,
               cab_row: dict | None = None, drive: dict | None = None,
               gain_override: int | None = None, gate: int | None = None) -> dict:
@@ -1211,7 +1357,9 @@ def build_trace(report: dict) -> list[dict]:
             f"clamped at {g.get('clamped_at')}" if g.get("clamped_at") else "resolved")
         add("gain", "Gain", str(g.get("value")),
             ("law A^-1(target) + fixed point" if g.get("mode") == "h3"
-             else "H3 growth slope map" if g.get("mode") == "map" else "fixed base Gain"),
+             else "H3 growth slope map" if g.get("mode") == "map"
+             else "220 Hz compression knee logistic" if g.get("mode") == "compression"
+             else "fixed base Gain"),
             g.get("mode", "?"))
         if g.get("h3_slope_db_per_db") is not None:
             add("gain", "H3 growth slope", f"{float(g['h3_slope_db_per_db']):+.3f} dB/dB",
@@ -1537,14 +1685,15 @@ def _run(argv=None) -> int:
                          "high cell for a driven source, the clean cell for a clean one), `high` "
                          "(the calibrated high-gain cell), or `clean` (the owner's clean rig's "
                          "ordinary parameters). The clean cell bypasses the high-cell class gate.")
-    ap.add_argument("--gain", choices=("auto", "h3", "map", "flat"), default="auto",
+    ap.add_argument("--gain", choices=("auto", "h3", "map", "compression", "flat"), default="auto",
                     help="amp Gain: `auto` (default — the per-NAM H3 law where it applies; where "
                          "it does not, the **Gain map** `Gain = f(source H3 growth slope)`), "
                          "`h3` (force the law; refuses where it cannot resolve), `map` (the Gain "
-                         "map, per-Gain record composed at the mapped Gain), or `flat` (the fixed "
-                         "base Gain, the archival reproducible build). The law requires --drive "
-                         "flat and is compiled at --ds 16383 and 14336 only; the map needs the "
-                         "per-Gain record rows at the rung (compiled at 16383/14336/12288)")
+                         "map, per-Gain record composed at the mapped Gain), `compression` "
+                         "(experimental single rule from the source's 220 Hz stepped-swell "
+                         "compression knee), or `flat` (the fixed base Gain, the archival "
+                         "reproducible build). The law/map require --drive flat; compression needs "
+                         "the per-Gain rows in the selected cell and --ds where they exist")
     ap.add_argument("--fixed-gain", type=int, default=None, metavar="N",
                     help="pin the **fixed** Gain to N and recompose the record at it (the band "
                          "power target is per-Gain, `R(G) = p_nam - p_flat(G)`). This is the sweep "
@@ -1734,6 +1883,8 @@ def _run(argv=None) -> int:
         if map_block:
             raise Refusal(f"--gain map is not applicable here ({'; '.join(map_block)})")
         gain_mode = "map"
+    elif args.gain == "compression":
+        gain_mode = "compression"
     else:
         if not law_block:
             gain_mode = "h3"
@@ -1747,19 +1898,19 @@ def _run(argv=None) -> int:
                   f"fixed base Gain")
 
     cell_mode = args.cell
-    if cell_mode == "auto" and gain_mode != "h3":
+    if cell_mode == "auto" and gain_mode not in ("h3", "compression"):
         cell_mode = "high"
         print("note: the clean cell needs the per-NAM Gain law; auto resolves to the high cell")
-    if cell_mode == "clean" and gain_mode != "h3":
+    if cell_mode == "clean" and gain_mode not in ("h3", "compression"):
         raise Refusal(f"--cell clean needs the per-NAM Gain law (got --gain {args.gain}); the "
                       f"clean cell has no calibrated fixed Gain")
 
     if args.fixed_gain is not None:
         # The sweep is only meaningful where the fixed Gain is what ships: the law (or the map)
         # picks its own Gain. Refuse rather than silently ignore it.
-        if gain_mode in ("h3", "map"):
-            raise Refusal("--fixed-gain pins the *fixed* Gain; the per-NAM law / the Gain map "
-                          "chooses it. Pass --gain flat to sweep the fallback")
+        if gain_mode in ("h3", "map", "compression"):
+            raise Refusal("--fixed-gain pins the *fixed* Gain; the per-NAM law / the Gain map / "
+                          "the compression rule chooses it. Pass --gain flat to sweep the fallback")
         if args.record_json is not None:
             raise Refusal("--fixed-gain composes its own record at that Gain; --record-json fixes "
                           "one and is incompatible")
@@ -1783,6 +1934,13 @@ def _run(argv=None) -> int:
             raise Refusal(f"--gain h3 is compiled at --ds {', '.join(map(str, have))} "
                           f"(got --ds {table['ds']}); other rungs use the Gain map or the fixed "
                           f"base Gain (--gain auto, map or flat)")
+    if gain_mode == "compression":
+        if args.drive != DRIVE_FLAT:
+            raise Refusal(f"--gain compression is composed with --drive {DRIVE_FLAT} "
+                          f"(got {args.drive})")
+        if args.record_json is not None:
+            raise Refusal("--gain compression composes its own per-Gain record; "
+                          "--record-json fixes one and is incompatible")
     off_p_flat = list(table["p_flat_db"])
     cab_row = load_cab_row(args.table, args.rate, args.ds, args.cab, args.cab_preset)
     # `C = p_flat(cab) - p_flat(cab off)`: the asset's contribution, which composes onto the
@@ -1947,7 +2105,99 @@ def _run(argv=None) -> int:
         # ---- S3: compose (band power, no per-model correction) -------------------
         guards_enforced = True
         _LAW_ACTIVE["active"] = gain_mode == "h3"
-        if gain_mode == "h3":
+        if gain_mode == "compression":
+            # One source-only Gain curve: Gain = f(220 Hz stepped-swell compression knee).
+            # The cell is still chosen by the physical cell rule (existing H3 gate/cascade), then
+            # the record is composed at the compression Gain in that cell.
+            cg_gate = (gain_law or {}).get("class_gate") or {}
+            cc = (table.get("clean_ds") or {}).get(str(args.clean_ds)) \
+                if getattr(args, "clean_ds", None) is not None else table.get("clean_cell")
+            if cc is None and getattr(args, "clean_ds", None) is not None:
+                raise Refusal(f"no clean cell compiled at --clean-ds {args.clean_ds}")
+            cell = cell_mode
+            h3_play = h3_target = None
+            if cell == "auto":
+                try:
+                    h3_target = measure_h3_target(args.nam, nam_rate, work)
+                    play = (measure_h3_target(args.nam, nam_rate, work, float(cg_gate["level_dbfs"]))
+                            if cg_gate else {"h3_dbc": None})
+                    h3_play = play["h3_dbc"]
+                except Refusal:
+                    pass
+                if cg_gate and h3_play is not None and h3_play >= float(cg_gate["threshold_dbc"]):
+                    order = ["high", "clean"]
+                else:
+                    order = ["clean", "high"]
+                chosen = None
+                for cand in order:
+                    try:
+                        if cand == "clean":
+                            if cc is None or h3_play is None:
+                                raise Refusal("no clean cell / playing H3")
+                            p0 = choose_gain_play(cc, p_nam, h3_play, args.rate, cab_add=cab_add)
+                            if p0.get("clamped_at") == "max":
+                                raise Refusal("clean clamps at max")
+                        else:
+                            if gain_law is None or table.get("gain_flat") is None:
+                                raise Refusal("no high-cell law for cell selection")
+                            if h3_target is None or h3_target.get("h3_dbc") is None:
+                                raise Refusal("no H3 target")
+                            p0 = choose_gain(gain_law, table["gain_flat"], h3_target["h3_dbc"],
+                                             p_nam, table, args.rate, cab_add=cab_add,
+                                             clamp_out_of_range=True)
+                            if p0["row"].get("clamped_at"):
+                                raise Refusal("high law clamps")
+                        chosen = cand
+                        break
+                    except Refusal:
+                        continue
+                cell = chosen or "high"
+                print(f"   cell    auto -> {cell}  (compression Gain; H3"
+                      + (f"@{float(cg_gate['level_dbfs']):+.0f} {h3_play:+.2f} dBc)" if cg_gate and h3_play is not None else " unavailable)"))
+            swell = measure_swell_knee(args.nam, nam_rate, work)
+            raw_gain = gain_from_compression(swell["knee_dbfs"])
+            if cell == "clean":
+                if cc is None:
+                    raise Refusal("--gain compression --cell clean needs a compiled clean cell")
+                comp = compose_cell_gain(p_nam, table, "clean", cc, raw_gain, cab_add)
+                record = comp["record"]
+                table = dict(table)
+                table["param_units"] = cc["param_units"]
+                table["cabinet"] = cc["cabinet"]
+                table["level_offset_db"] = float(cc.get("level_offset_db", 0.0))
+                table["shelf_db"] = float(cc.get("shelf_db", 0.0))
+                table["p_flat_db"] = comp["p_flat_db"]
+                guards_enforced = False
+            else:
+                comp = compose_cell_gain(p_nam, table, "high", None, raw_gain, cab_add)
+                record = comp["record"]
+                table = dict(table)
+                table["p_flat_db"] = comp["p_flat_db"]
+                table["reference_record_db"] = comp["reference_record_db"]
+            gain_prov = {
+                "mode": "compression", "cell": comp["cell"],
+                "value": comp["gain"], "raw_gain": raw_gain,
+                "record_gain": comp["gain"], "record_policy": "per_gain_compression",
+                "requested_gain": comp.get("requested_gain", raw_gain),
+                "clamped_at": comp.get("clamped_at"),
+                "clean_ds": getattr(args, "clean_ds", None),
+                "h3_playing_level": h3_play,
+                "compression": {
+                    "metric": "220 Hz stepped-swell compression knee (input where dL_fund/dL_in = 0.5)",
+                    "knee_dbfs": swell["knee_dbfs"],
+                    "small_signal_gain_db": swell["small_signal_gain_db"],
+                    "levels_dbfs": swell["levels_dbfs"], "step_db": swell["step_db"],
+                    "formula": {"lo": COMPRESSION_GAIN_LO, "hi": COMPRESSION_GAIN_HI,
+                                "k": COMPRESSION_GAIN_K, "c": COMPRESSION_GAIN_C,
+                                "y": 0.0 if swell["knee_dbfs"] is None else -swell["knee_dbfs"]}},
+                "p_flat_row": comp.get("p_flat_row"),
+                "why": ("single source-only rule: Gain = f(220 Hz stepped-swell compression knee); "
+                        "one logistic curve across clean/high Gain range"),
+            }
+            print(f"S3 compression gain  knee {swell['knee_dbfs']} dBFS  ->  Gain {raw_gain}"
+                  + ("  (clamped to %d)" % comp["gain"] if comp.get("clamped_at") else "")
+                  + f"  cell {comp['cell']}  (small-signal gain {swell['small_signal_gain_db']} dB)")
+        elif gain_mode == "h3":
             # The record is per-Gain: it is derived **at the Gain the law picks**
             # (`R(G) = p_nam - p_flat(G)`), which is what removes the fixed record's FR cost.
             cg = gain_law.get("class_gate") or {}
@@ -2265,6 +2515,8 @@ def _run(argv=None) -> int:
     # ---- the per-NAM Gain law (opt-in; `--gain h3`) / the Gain map --------------------
     if gain_mode == "h3":
         gain_override = gain_prov["value"]
+    elif gain_mode == "compression":
+        gain_override = gain_prov["value"]
     elif gain_mode == "map":
         gain_override = map_gain
         gain_prov = {"mode": "map", "value": map_gain, "cell": "high",
@@ -2558,6 +2810,10 @@ def _run(argv=None) -> int:
     elif gain_prov["mode"] == "map":
         gain_line = (f" gain=map gain_row={gain_prov['value']} "
                      f"slope={gain_prov['h3_slope_db_per_db']:+.3f}")
+    elif gain_prov["mode"] == "compression":
+        comp = gain_prov.get("compression") or {}
+        gain_line = (f" gain=compression gain_row={gain_prov['value']} cell={gain_prov['cell']} "
+                     f"knee={comp.get('knee_dbfs')} raw={gain_prov.get('raw_gain')}")
     else:
         gain_line = f" gain=fixed gain_row={gain_prov['value']}"
     overridden = (" overridden=" + " | ".join(rail_reasons + guard_reasons)) if forced else ""
