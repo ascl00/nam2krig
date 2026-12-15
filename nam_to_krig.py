@@ -1612,6 +1612,7 @@ def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> b
 def _run(argv=None) -> int:
     _LAW_ACTIVE["active"] = False
     os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
+    os.environ.pop("NAM_GAIN_AUTO_COMPRESSION", None)
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--nam", type=Path, required=True)
@@ -1719,15 +1720,16 @@ def _run(argv=None) -> int:
                          "(the calibrated high-gain cell), or `clean` (the owner's clean rig's "
                          "ordinary parameters). The clean cell bypasses the high-cell class gate.")
     ap.add_argument("--gain", choices=("auto", "h3", "map", "compression", "flat"), default="auto",
-                    help="amp Gain: `auto` (default — the per-NAM H3 law where it applies; where "
-                         "it does not, the **Gain map** `Gain = f(source H3 growth slope)`), "
-                         "`h3` (force the law; refuses where it cannot resolve), `map` (the Gain "
-                         "map, per-Gain record composed at the mapped Gain), `compression` "
-                         "(single rule from the source's 220 Hz stepped-swell compression "
-                         "knee: Gain = 179.55*y + 736, y = -knee), or `flat` (the fixed base "
-                         "Gain, the archival "
-                         "reproducible build). The law/map require --drive flat; compression needs "
-                         "the per-Gain rows in the selected cell and --ds where they exist")
+                    help="amp Gain: `auto` (default — the **compression rule**: one source-only "
+                         "straight line `Gain = 179.55*(-knee) + 736` from the 220 Hz stepped-swell "
+                         "compression knee; falls back to the legacy H3 law / Gain map / fixed "
+                         "base on paths or rungs where compression cannot compose), `compression` "
+                         "(force the compression rule), `h3` (force the legacy per-NAM H3 law; "
+                         "refuses where it cannot resolve), `map` (the legacy Gain map `Gain = "
+                         "f(source H3 growth slope)`, per-Gain record at the mapped Gain), or "
+                         "`flat` (the fixed base Gain, the archival reproducible build). The "
+                         "law/map require --drive flat; compression needs the per-Gain rows in "
+                         "the selected cell and --ds where they exist")
     ap.add_argument("--fixed-gain", type=int, default=None, metavar="N",
                     help="pin the **fixed** Gain to N and recompose the record at it (the band "
                          "power target is per-Gain, `R(G) = p_nam - p_flat(G)`). This is the sweep "
@@ -1920,7 +1922,15 @@ def _run(argv=None) -> int:
     elif args.gain == "compression":
         gain_mode = "compression"
     else:
-        if not law_block:
+        # Default `--gain auto` is the compression rule where it can compose (flat drive, no
+        # fixed record, no --fixed-gain). Elsewhere — or if a compression build is refused — it
+        # falls back to the legacy H3 law / Gain map / fixed-base chain in main().
+        legacy_auto = os.environ.get("NAM_GAIN_LEGACY_AUTO") == "1"
+        if (not legacy_auto and args.drive == DRIVE_FLAT and args.record_json is None
+                and args.fixed_gain is None):
+            gain_mode = "compression"
+            os.environ["NAM_GAIN_AUTO_COMPRESSION"] = "1"
+        elif not law_block:
             gain_mode = "h3"
         elif not map_block:
             gain_mode = "map"
@@ -3004,7 +3014,7 @@ def main(argv=None) -> int:
     except Refusal as exc:
         gain = _argv_value(args_list, "--gain")
         cell = _argv_value(args_list, "--cell")
-        if (gain == "compression" and cell in (None, "auto")
+        if (gain in (None, "auto", "compression") and cell in (None, "auto")
                 and os.environ.get("NAM_COMPRESSION_SWITCHED") == "1"):
             os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
             print(f"note: the switched high-cell compression build refused ({exc}); "
@@ -3012,6 +3022,15 @@ def main(argv=None) -> int:
             child = _argv_without(args_list, "--cell") + ["--cell", "clean"]
             return _run(child)
         auto_gain = gain is None or gain == "auto"
+        if auto_gain and os.environ.get("NAM_GAIN_AUTO_COMPRESSION") == "1":
+            os.environ.pop("NAM_GAIN_AUTO_COMPRESSION", None)
+            print(f"note: compression Gain cannot build this source ({exc}); falling back to the "
+                  f"legacy Gain law / map / fixed-base chain")
+            os.environ["NAM_GAIN_LEGACY_AUTO"] = "1"
+            try:
+                return main(args_list)
+            finally:
+                os.environ.pop("NAM_GAIN_LEGACY_AUTO", None)
         if auto_gain and _LAW_ACTIVE["active"] and cell in (None, "auto"):
             print(f"note: the per-NAM Gain law cannot resolve this source ({exc}); falling back "
                   f"to the source's Gain map (H3 growth slope -> Gain) in the high cell")

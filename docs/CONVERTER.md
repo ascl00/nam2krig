@@ -70,7 +70,16 @@ in dBc. The converter probes the model with a 1,102.5 Hz tone at two levels.
 - At −64 dBFS, the high cell uses H3 to solve for Gain. The clean cell uses
   the playing-level measurement instead.
 
-`--gain auto` uses the table’s relationship between Gain and H3. The record
+**Default `--gain auto` is the compression rule** (below): one source-only straight line
+`Gain = 179.55 * (-knee) + 736.0` measured from the source's own 220 Hz stepped-swell
+compression knee. It has no per-cell law branch: the physical cell is still chosen by the
+`--cell auto` H3 cascade above, and the record is composed at the compression Gain in that cell.
+On paths where compression cannot compose (a non-flat `--drive`, `--record-json`, `--fixed-gain`),
+or if a compression build is refused, `--gain auto` falls back to the legacy chain: the per-NAM
+H3 law where available, else the Gain map, else the fixed base Gain. `--gain compression`
+forces the compression rule (refuses where it cannot compose); `--gain h3` forces the legacy law.
+
+The legacy H3 solver uses the table’s relationship between Gain and H3. The record
 itself changes the harmonic balance by `R[3f] − R[f]`. The solver accounts
 for that difference, interpolates the flat response at the chosen Gain and
 recomputes the record until the settings agree. Both cells solve Gain
@@ -78,7 +87,7 @@ continuously between the compiled rows (the clean cell interpolates its
 `A_30` curve and `p_flat(Gain)`, solves the target, and rounds Gain only at
 the stored integer field) — Gain is not snapped to discrete steps.
 
-With automatic selection, an unresolved first choice leads to a trial of the
+With automatic legacy selection, an unresolved first choice leads to a trial of the
 other cell. A high-cell boundary clamp or a clean-cell maximum clamp counts
 as unresolved. A clean target below the available range keeps the minimum
 Gain. Look for `clamped_at: min` and `shortfall_dbc` in the Gain details.
@@ -87,11 +96,11 @@ Keeping the minimum reduced the measured listening distance from 16.6 to 4.9 dB.
 
 | Option | Effect |
 |---|---|
-| `--gain auto` | Use the H3 solver where available. Where the solver cannot apply (a rung with no law, neither cell resolves), use the Gain map; fall back to the fixed base Gain only if the map has no rows at this rung. |
-| `--gain h3` | Require the solver. An unavailable or unresolved solution causes a refusal. |
+| `--gain auto` | **Default: compression rule** where it can compose, with fallback to the legacy H3 law / Gain map / fixed base Gain. |
+| `--gain compression` | Force the single rule over the whole range: Gain from the source's 220 Hz stepped-swell compression knee (one straight-line curve, see below). |
+| `--gain h3` | Legacy per-NAM H3 solver. An unavailable or unresolved solution causes a refusal. |
+| `--gain map` | Legacy Gain from the source's H3 growth slope (one continuous map, see below). |
 | `--gain flat` | Use the base Gain. This bypasses per-model Gain selection. |
-| `--gain map` | Gain from the source's H3 growth slope (one continuous map, see below). |
-| `--gain compression` | Single rule over the whole range: Gain from the source's 220 Hz stepped-swell compression knee (one straight-line curve, see below). |
 | `--fixed-gain N` | Pin the fixed Gain to N and recompose the record at it. A sweep knob for the far class; refused with `--gain h3` / `map`. |
 | `--cell high` | Select the calibrated high-gain settings explicitly. |
 | `--cell clean` | Require the clean cell and its Gain solver. Skip the high-cell calibration envelope. |
@@ -101,8 +110,8 @@ The solver supports both cabinet paths with `--drive flat` and the law's compile
 A different drive filter, another DistortionSense value or a supplied record
 makes automatic Gain use the fixed setting.
 
-Where the H3 solver cannot apply (a DS rung with no law, or neither cell resolves the
-source), `--gain auto` now uses the **Gain map**: one continuous function of the
+Where the legacy H3 solver cannot apply (a DS rung with no law, or neither cell resolves the
+source), the fallback chain uses the **Gain map**: one continuous function of the
 source's own H3 growth slope, measured over 220 Hz tones from -40 to -12 dBFS.
 
 | H3 growth slope (dB/dB) | <=0.11 | 0.13-0.49 | 0.56-0.74 | 0.76-0.88 | 0.92-1.18 | >=1.55 |
@@ -117,7 +126,7 @@ A linear interpolation between the nodes is used, clamped at the ends. The map n
 base Gain and says so. `--fixed-gain N` remains the explicit override and composes the
 record at N.
 
-**`--gain compression` (one curve for the whole range).** Measures the source's
+**The compression rule (`--gain auto` default / `--gain compression`).** Measures the source's
 220 Hz compression knee from a stepped rising swell (−100…−6 dBFS, 2 dB steps, 300 ms/step; the
 input level where the output fundamental slope `dL_fund/dL_in` falls through 0.5; a source that
 never compresses by −6 dBFS is placed at the clean end). One monotone straight line maps it to

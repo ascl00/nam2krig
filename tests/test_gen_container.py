@@ -32,11 +32,11 @@ NAM = ROOT / "fixtures/Mesa 1.nam"
 DI = ROOT / "fixtures/di441.wav"
 PROBE = ROOT / "fixtures/probe.wav"
 NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
-# Re-baselined 2026-12-13 with the two deliberate default changes: `--ds` 16383 -> 14336 and the
-# amp `Compressor` 16383 -> 0 (all cells recompiled, so the delivered p_flat and the derived record
-# move with it). Verified against the built rig's report: `ds` 14336, `1280:10` (Compressor) 0,
-# `1152:5` 14336, `Gain` from the per-rung law, cabinet asset `5b882221` composed to 14336.
-ORACLE_SHA = "b977f382b6451083fc6883866e1dcb27de6b1d7c8d9984d435204c25a85a1f9e"
+# Re-baselined 2026-12-15 with the compression Gain rule as the default (`--gain auto`): Mesa 1
+# measures knee -50.581 dBFS -> Gain 9818 (high cell), cabinet asset `5b882221` composed to 14336.
+# Previous oracle (H3 law default) was b977f382...; the `--gain flat --cell high` archival build is
+# covered by the fixed-gain tests.
+ORACLE_SHA = "bb7e222e41e528a5e482cbe07e54d23253a4dc2df373b5e57b4ebd1104ffc2f2"
 
 EFFECT_UNITS = {6400, 6528, 6656, 6784, 7168, 7424, 7680, 7808}
 DEFAULT_CAB = ROOT / "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
