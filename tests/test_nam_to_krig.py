@@ -7,6 +7,7 @@ NAM core `render` and `ffmpeg`. Nothing else may be spawned or imported.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import importlib.util
 import io
@@ -27,6 +28,9 @@ def _load():
     spec = importlib.util.spec_from_file_location(
         "nam_to_krig", ROOT / "nam_to_krig.py")
     module = importlib.util.module_from_spec(spec)
+    # Register before exec: `from __future__ import annotations` + frozen/kw_only
+    # dataclasses resolve their annotations through sys.modules[cls.__module__].
+    sys.modules.setdefault("nam_to_krig", module)
     spec.loader.exec_module(module)
     return module
 
@@ -522,9 +526,9 @@ class CabFlagTest(unittest.TestCase):
         seen = []
         real = nk.load_cab_row
 
-        def spy(path, rate, ds, cab, preset=None):
+        def spy(path, rate, ds, cab, preset=None, asset_root=None):
             seen.append(cab)
-            return real(path, rate, ds, cab, preset)
+            return real(path, rate, ds, cab, preset, asset_root=asset_root)
 
         with tempfile.TemporaryDirectory() as d:
             rec_json = Path(d) / "rec.json"
@@ -1265,30 +1269,33 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("--probe not found", text)
 
     def test_missing_nam_core_is_a_clean_refusal(self):
+        # The override is a requested value, so the CLI option is the injection
+        # point: no module global is touched (task 03: no sticky overrides).
         with tempfile.TemporaryDirectory() as d:
             di = Path(d) / "di.wav"; di.write_bytes(b"x" * 16)
             con = Path(d) / "c.kipr"; con.write_bytes(b"x" * 16)
             probe = Path(d) / "p.wav"; probe.write_bytes(b"x" * 16)
-            with mock.patch("shutil.which", return_value="/fake/ffmpeg"), \
-                    mock.patch.object(nk, "NAM_CORE", Path(d) / "no_render"):
+            with mock.patch("shutil.which", return_value="/fake/ffmpeg"):
                 rc, text = self._main(d, "--di", str(di), "--container", str(con),
-                                      "--probe", str(probe))
+                                      "--probe", str(probe),
+                                      "--nam-core", str(Path(d) / "no_render"))
         self.assertEqual(rc, 2)
         self.assertIn("NAM core render binary not found", text)
 
     def test_record_json_skips_render_preflight(self):
         # a supplied record never renders: the probe and the NAM core are not required,
-        # so the run proceeds to S0 and stops at the (dummy) NAM instead.
+        # so the run proceeds to S0 and stops at the (dummy) NAM instead. The missing
+        # --nam-core proves the render preflight really was skipped.
         with tempfile.TemporaryDirectory() as d:
             di = Path(d) / "di.wav"; di.write_bytes(b"x" * 16)
             con = Path(d) / "c.kipr"; con.write_bytes(b"x" * 16)
             rec = Path(d) / "rec.json"
             rec.write_text(json.dumps({"record_db": [0.0] * 256}))
-            with mock.patch("shutil.which", return_value="/fake/ffmpeg"), \
-                    mock.patch.object(nk, "NAM_CORE", Path(d) / "no_render"):
+            with mock.patch("shutil.which", return_value="/fake/ffmpeg"):
                 rc, text = self._main(d, "--di", str(di), "--container", str(con),
                                       "--probe", str(Path(d) / "nope.wav"),
-                                      "--record-json", str(rec))
+                                      "--record-json", str(rec),
+                                      "--nam-core", str(Path(d) / "no_render"))
         self.assertEqual(rc, 2)
         self.assertIn("NAM not found", text)
 
@@ -1433,17 +1440,17 @@ class EdgeCaseRobustnessTest(unittest.TestCase):
 
 
 class RendererOverrideTest(unittest.TestCase):
-    """`--nam-core` must reach every module that renders, not just this one's global.
+    """`--nam-core` is a requested value that reaches every render explicitly.
 
-    The rail check runs through `nam_source_check`, which keeps its own module-level renderer
-    path. An override that only set `nam_to_krig.NAM_CORE` passed the first render and then failed
-    the rail check with the default binary.
+    Task 03 replaced the sticky module-global override with an explicit
+    parameter: `_run` resolves the renderer once and passes it to the render
+    helpers, the rail check (`nam_source_check`) and the preflight. Nothing is
+    written back to a global, so consecutive runs in one process each see their
+    own defaults.
     """
 
     @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
-    def test_nam_core_override_reaches_the_rail_check(self):
-        # `_run` replaces both module globals, so both must be restored or later tests inherit
-        # a temp path
+    def test_nam_core_override_is_honoured_and_never_sticks(self):
         saved = (nk.NAM_CORE, nk.nsc.NAM_CORE)
         try:
             with tempfile.TemporaryDirectory() as d:
@@ -1455,9 +1462,132 @@ class RendererOverrideTest(unittest.TestCase):
                 # `main` turns a Refusal into status 2 (it is the CLI wrapper)
                 self.assertEqual(rc, 2, buf.getvalue())
                 self.assertIn("NAM core render binary not found", buf.getvalue())
-                self.assertEqual(Path(nk.nsc.NAM_CORE), core)
+                # the refusal names the *requested* renderer, not the default one
+                self.assertIn(str(core), buf.getvalue())
+            # neither module global was touched: a second run in this process
+            # sees its own (repository) default
+            self.assertEqual(nk.NAM_CORE, saved[0])
+            self.assertEqual(nk.nsc.NAM_CORE, saved[1])
         finally:
             nk.NAM_CORE, nk.nsc.NAM_CORE = saved
+
+    @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
+    def test_override_reaches_the_rail_check_as_a_parameter(self):
+        """The rail check receives the resolved renderer as an argument."""
+        sentinel = RuntimeError("stop-here")
+        with tempfile.TemporaryDirectory() as d:
+            core = Path(d) / "render"
+            core.write_bytes(b"#!/bin/sh\nexit 0\n")  # preflight only checks existence
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf), \
+                    mock.patch.object(nk, "render_nam", return_value={"nam_out": Path(d) / "n.wav"}), \
+                    mock.patch.object(nk.nsc, "check", side_effect=sentinel) as spy:
+                with self.assertRaises(RuntimeError):
+                    nk.main(["--nam", str(NAM), "--cab", "off", "--gain", "flat",
+                             "--cell", "high", "--out", str(Path(d) / "x.krig"),
+                             "--nam-core", str(core)])
+        self.assertTrue(spy.called)
+        self.assertEqual(spy.call_args.kwargs.get("nam_core"), core)
+
+
+class RequestStateTest(unittest.TestCase):
+    """Task 03: parsing is separated from per-run state.
+
+    `parse_request` yields a frozen typed request; `_run` derives effective
+    settings without mutating it; consecutive `main()` calls in one process
+    each see their own defaults (no sticky module-global overrides).
+    """
+
+    def test_parse_request_is_frozen_and_keeps_omitted_values(self):
+        with tempfile.TemporaryDirectory() as d:
+            req = nk.parse_request(["--nam", str(Path(d) / "a.nam"),
+                                    "--out", str(Path(d) / "a.krig")])
+        self.assertIsNone(req.instrument)      # a custom container may supply it later
+        self.assertIsNone(req.container)
+        self.assertIsNone(req.nam_core)        # None means: the repository default
+        self.assertIsNone(req.report_json)
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            req.cab = "off"                    # frozen: effective settings are never
+                                                # written back onto the request
+
+    def test_equals_style_and_spaced_forms_parse_identically(self):
+        base = ["--nam", "a.nam", "--out", "a.krig", "--gain", "flat", "--ds", "12288"]
+        spaced = nk.parse_request(base)
+        equals = nk.parse_request(["--nam=a.nam", "--out=a.krig", "--gain=flat",
+                                   "--ds=12288"])
+        self.assertEqual(spaced, equals)
+
+    def test_resolve_paths_derives_once_and_honours_overrides(self):
+        with tempfile.TemporaryDirectory() as d:
+            req = nk.parse_request(["--nam", str(Path(d) / "a.nam"),
+                                    "--out", str(Path(d) / "a.krig")])
+            paths = nk.resolve_paths(req)
+            self.assertEqual(paths.out, Path(d) / "a.krig")
+            self.assertEqual(paths.report_json, Path(d) / "a.krig.json")
+            self.assertEqual(paths.provenance, Path(d) / "a.krig.provenance.txt")
+            self.assertEqual(paths.work, Path(d) / "a_work")
+            self.assertTrue(paths.build.name.startswith(".a.krig."))
+
+            req2 = nk.parse_request(["--nam", str(Path(d) / "a.nam"),
+                                     "--out", str(Path(d) / "a.krig"),
+                                     "--json", str(Path(d) / "report.json"),
+                                     "--work", str(Path(d) / "w")])
+            paths2 = nk.resolve_paths(req2)
+            self.assertEqual(paths2.report_json, Path(d) / "report.json")
+            self.assertEqual(paths2.work, Path(d) / "w")
+
+    @unittest.skipUnless(nk.NAM_CORE.is_file(), "the NAM core renderer is absent")
+    def test_consecutive_calls_do_not_leak_an_override(self):
+        # Call 1 overrides the renderer with a missing path and fails cleanly.
+        # Call 2 (same process, no override) must see its own defaults: the
+        # render preflight passes and the run stops at the dummy NAM instead.
+        with tempfile.TemporaryDirectory() as d:
+            di = Path(d) / "di.wav"; di.write_bytes(b"x" * 16)
+            con = Path(d) / "c.kipr"; con.write_bytes(b"x" * 16)
+            probe = Path(d) / "p.wav"; probe.write_bytes(b"x" * 16)
+
+            def run(*extra):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), mock.patch("shutil.which",
+                                                                 return_value="/fake/ffmpeg"):
+                    rc = nk.main(["--nam", str(Path(d) / "x.nam"),
+                                  "--out", str(Path(d) / "x.krig"),
+                                  "--di", str(di), "--container", str(con),
+                                  "--probe", str(probe), *extra])
+                return rc, buf.getvalue()
+
+            rc1, text1 = run("--nam-core", str(Path(d) / "missing_render"))
+            self.assertEqual(rc1, 2)
+            self.assertIn("NAM core render binary not found", text1)
+
+            rc2, text2 = run()
+            self.assertEqual(rc2, 2)
+            self.assertIn("NAM not found", text2)
+            self.assertNotIn("render binary not found", text2)
+
+    @unittest.skipUnless(NAM.is_file() and TABLE.is_file(), "fixtures absent")
+    def test_custom_report_path_lands_where_asked(self):
+        if not (DI.is_file() and PROBE.is_file()):
+            self.skipTest("DI/probe absent")
+        with tempfile.TemporaryDirectory() as d:
+            rec = Path(d) / "rec.json"
+            rec.write_text(json.dumps(
+                {"record_db": nk.load_table(TABLE, 44100)["reference_record_db"]}))
+            out = Path(d) / "rig.krig"
+            custom = Path(d) / "nested" / "report.json"
+            custom.parent.mkdir()
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = nk.main(["--nam", str(NAM), "--out", str(out),
+                              "--di", str(DI), "--record-json", str(rec),
+                              "--json", str(custom)])
+            self.assertEqual(rc, 0, buf.getvalue()[-500:])
+            self.assertTrue(custom.is_file())
+            report = json.loads(custom.read_text())
+            self.assertEqual(report["output"]["path"], str(out))
+            self.assertTrue(out.is_file())
+            # the default sibling name was not used
+            self.assertFalse((Path(d) / "rig.krig.json").exists())
 
 
 class CabAssetFallbackTest(unittest.TestCase):

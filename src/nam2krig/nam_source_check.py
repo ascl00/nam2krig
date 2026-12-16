@@ -134,10 +134,15 @@ def _stats(x: np.ndarray, rate: int) -> tuple[float, float, float]:
 
 
 def measure_pair(nam: Path, di: Path, drop_db: float, level_db: float,
-                 work: Path | None = None) -> dict:
-    """Render twice and return the raw measurements (no decision, no cache)."""
-    if not Path(NAM_CORE).is_file():
-        raise SystemExit(f"NAM core not found: {NAM_CORE}")
+                 work: Path | None = None, nam_core: Path | None = None) -> dict:
+    """Render twice and return the raw measurements (no decision, no cache).
+
+    `nam_core` is the renderer to use; None keeps this module's default. The
+    converter passes its own resolved path so an override reaches every render.
+    """
+    core = NAM_CORE if nam_core is None else Path(nam_core)
+    if not Path(core).is_file():
+        raise SystemExit(f"NAM core not found: {core}")
     rate = _nam_rate(nam)
     work = Path(work) if work is not None else (CACHE_DIR / "_tmp")
     work.mkdir(parents=True, exist_ok=True)
@@ -148,7 +153,7 @@ def measure_pair(nam: Path, di: Path, drop_db: float, level_db: float,
         src = work / f"in_{tag}.wav"
         dst = work / f"out_{tag}.wav"
         wav32(src, di_x * gain, rate)
-        _run([NAM_CORE, nam, src, dst])
+        _run([core, nam, src, dst])
         y = _read_wav(dst, rate)
         rms_db, peak_db, crest = _stats(y, rate)
         out[f"rms_{tag}_db"] = round(rms_db, 6)
@@ -223,7 +228,8 @@ def cached(nam: Path, di: Path | None = None, drop_db: float = 6.0,
 
 def check(nam: Path, di: Path | None = None, drop_db: float = 6.0,
           threshold_db: float = 1.0, level_db: float = REFERENCE_LEVEL_DB,
-          force: bool = False, cache_dir: Path | None = None) -> dict:
+          force: bool = False, cache_dir: Path | None = None,
+          nam_core: Path | None = None) -> dict:
     """Render at `level_db` and `level_db - drop_db`; decide whether the source is railed."""
     nam = Path(nam)
     di = DEFAULT_DI if di is None else Path(di)
@@ -246,7 +252,7 @@ def check(nam: Path, di: Path | None = None, drop_db: float = 6.0,
         return out
     p.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="rail_", dir=p.parent) as tmp:
-        raw = measure_pair(nam, di, drop_db, level_db, Path(tmp))
+        raw = measure_pair(nam, di, drop_db, level_db, Path(tmp), nam_core=nam_core)
     out = _result(nam, di, drop_db, threshold_db, level_db, raw)
     out["created_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["cached"] = False

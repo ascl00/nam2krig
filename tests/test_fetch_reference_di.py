@@ -106,6 +106,9 @@ class ConverterHintTest(unittest.TestCase):
 
         spec = importlib.util.spec_from_file_location("nam_to_krig", ROOT / "nam_to_krig.py")
         nk = importlib.util.module_from_spec(spec)
+        # Register before exec: the converter's frozen dataclasses resolve
+        # annotations through sys.modules[cls.__module__].
+        sys.modules.setdefault("nam_to_krig", nk)
         spec.loader.exec_module(nk)
 
         d = pathlib.Path(tempfile.mkdtemp())

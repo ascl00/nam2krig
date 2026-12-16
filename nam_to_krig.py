@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -301,8 +302,10 @@ def _read_wav(path: Path, rate: int) -> np.ndarray:
 
 
 def measure_h3_target(nam: Path, nam_rate: int, work: Path,
-                      level_dbfs: float = GAIN_REF_LEVEL_DBFS) -> dict:
+                      level_dbfs: float = GAIN_REF_LEVEL_DBFS,
+                      nam_core: Path | None = None) -> dict:
     """The source's own H3 at a stated tone level — NAM core and ffmpeg only."""
+    core = NAM_CORE if nam_core is None else Path(nam_core)
     work.mkdir(parents=True, exist_ok=True)
     tag = f"{abs(int(round(level_dbfs)))}"
     src = work / f"h3_tone_in_{tag}.wav"
@@ -310,7 +313,7 @@ def measure_h3_target(nam: Path, nam_rate: int, work: Path,
     out = work / f"h3_tone_out_{tag}_{nam_rate}_{sha256_file(nam)[:12]}.wav"
     wav32(src, _tone(nam_rate, GAIN_REF_HZ, level_dbfs), nam_rate)
     if not out.is_file():
-        run([str(NAM_CORE), str(nam), str(src), str(out)])
+        run([str(core), str(nam), str(src), str(out)])
     y = _read_wav(out, nam_rate)
     a, b = GAIN_TONE_WINDOW
     seg = np.asarray(y[int(a * nam_rate):int(b * nam_rate)], float)
@@ -325,13 +328,15 @@ def measure_h3_target(nam: Path, nam_rate: int, work: Path,
             "window_s": list(GAIN_TONE_WINDOW), "tone_s": GAIN_TONE_S}
 
 
-def measure_h3_growth(nam: Path, nam_rate: int, work: Path) -> dict:
+def measure_h3_growth(nam: Path, nam_rate: int, work: Path,
+                      nam_core: Path | None = None) -> dict:
     """The source's own H3 growth slope (dB/dB) at 220 Hz over -40..-12 dBFS — NAM core only.
 
     Four short tone renders, the same coordinate the Gain map was fitted on (`GAIN_MAP_NODES`):
     steep = the source stays clean until it breaks; flat = its H3 is already compressed at this DI.
     Cached per model and level (the same content-keyed convention as `measure_h3_target`).
     """
+    core = NAM_CORE if nam_core is None else Path(nam_core)
     work.mkdir(parents=True, exist_ok=True)
     sha = sha256_file(nam)[:12]
     h3: dict[str, float | None] = {}
@@ -341,7 +346,7 @@ def measure_h3_growth(nam: Path, nam_rate: int, work: Path) -> dict:
         out = work / f"grow_tone_out_{tag}_{nam_rate}_{sha}.wav"
         if not out.is_file():
             wav32(src, _tone(nam_rate, GAIN_MAP_HZ, lvl), nam_rate)
-            run([str(NAM_CORE), str(nam), str(src), str(out)])
+            run([str(core), str(nam), str(src), str(out)])
         y = _read_wav(out, nam_rate)
         a, b = GAIN_TONE_WINDOW
         seg = np.asarray(y[int(a * nam_rate):int(b * nam_rate)], float)
@@ -428,7 +433,8 @@ def _swell_amp(seg: np.ndarray, rate: int, hz: float) -> float:
     return float(2.0 * abs(c) / max(n, 1))
 
 
-def measure_swell_knee(nam: Path, nam_rate: int, work: Path) -> dict:
+def measure_swell_knee(nam: Path, nam_rate: int, work: Path,
+                       nam_core: Path | None = None) -> dict:
     """Measure the source's 220 Hz compression knee from a stepped rising swell (NAM core only).
 
     Levels -100..-6 dBFS, 2 dB steps, 300 ms/step. The last 200 ms of each step is measured:
@@ -436,6 +442,7 @@ def measure_swell_knee(nam: Path, nam_rate: int, work: Path) -> dict:
     local slope dL_fund/dL_in; the knee is the interpolated input level where that slope first
     falls through 0.5 (None if it never does by -6 dBFS).
     """
+    core = NAM_CORE if nam_core is None else Path(nam_core)
     work.mkdir(parents=True, exist_ok=True)
     levels = [round(SWELL_START_DBFS + SWELL_STEP_DB * k, 3)
               for k in range(int(round((SWELL_STOP_DBFS - SWELL_START_DBFS)
@@ -445,7 +452,7 @@ def measure_swell_knee(nam: Path, nam_rate: int, work: Path) -> dict:
     out = work / f"swell_out_{tag}_{SWELL_HZ:g}_{nam_rate}_{sha256_file(nam)[:12]}.wav"
     wav32(src, _swell_wave(levels, nam_rate), nam_rate)
     if not out.is_file():
-        run([str(NAM_CORE), str(nam), str(src), str(out)])
+        run([str(core), str(nam), str(src), str(out)])
     y = _read_wav(out, nam_rate)
     out_db, in_levs = [], []
     for k, lvl in enumerate(levels):
@@ -566,9 +573,10 @@ def _invert_segment(rows: list[dict], target: float):
 ASSET_ROOT = ROOT
 
 
-def _resolve(path) -> Path:
+def _resolve(path, asset_root: Path | None = None) -> Path:
+    """Resolve a table-relative path against the explicit asset root (None: the repo)."""
     p = Path(path)
-    return p if p.is_absolute() else ASSET_ROOT / p
+    return p if p.is_absolute() else (ASSET_ROOT if asset_root is None else Path(asset_root)) / p
 
 
 def _compose_cab_row(table: dict, candidates: list[dict], ds: int) -> dict | None:
@@ -606,7 +614,8 @@ def _compose_cab_row(table: dict, candidates: list[dict], ds: int) -> dict | Non
 
 
 def load_cab_row(path: Path, rate: int, ds: int, cab: str,
-                 preset: Path | None = None) -> dict | None:
+                 preset: Path | None = None,
+                 asset_root: Path | None = None) -> dict | None:
     """The compiled cab row for this (`--cab`, asset, `--ds`) triple.
 
     A cab row is keyed by the **asset's sha256** and the `--ds` cell, because a cab-enabled
@@ -677,7 +686,7 @@ def load_cab_row(path: Path, rate: int, ds: int, cab: str,
     if not asset.get("sha256") or not asset.get("path"):
         raise Refusal(f"cab row {row.get('id')} does not name its asset")
     row["preset_path"] = str(preset) if cab == "on" else (
-        str(_resolve(asset["path"])) if cab == "flat" else None)
+        str(_resolve(asset["path"], asset_root)) if cab == "flat" else None)
     # the asset file must be the one the row was compiled from, block for block
     if row["preset_path"] is not None and not Path(row["preset_path"]).is_file():
         raise Refusal(f"the cab row's asset is missing: {row['preset_path']}")
@@ -747,7 +756,8 @@ def load_drive_row(table_path: Path, rate: int, ds: int, drive: str,
 
 # --------------------------------------------------------------------------- S1 render
 def render_nam(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
-               work: Path) -> dict:
+               work: Path, nam_core: Path | None = None) -> dict:
+    core = NAM_CORE if nam_core is None else Path(nam_core)
     work.mkdir(parents=True, exist_ok=True)
     di_nam = work / f"di_{nam_rate}.wav"
     nam_48 = work / f"nam_{nam_rate}.wav"
@@ -779,7 +789,7 @@ def render_nam(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
     run(["ffmpeg", "-v", "error", "-y", "-i", str(di),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(nam_rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(di_nam)])
-    run([str(NAM_CORE), str(nam), str(di_nam), str(nam_48)])
+    run([str(core), str(nam), str(di_nam), str(nam_48)])
     run(["ffmpeg", "-v", "error", "-y", "-i", str(nam_48),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(nam_out)])
@@ -793,7 +803,7 @@ def render_nam(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
     run(["ffmpeg", "-v", "error", "-y", "-i", str(probe44),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(nam_rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(probe_nam)])
-    run([str(NAM_CORE), str(nam), str(probe_nam), str(probe_out)])
+    run([str(core), str(nam), str(probe_nam), str(probe_out)])
     if all(identity[k] is not None for k in ("nam", "di", "probe")):
         (work / "renders.json").write_text(json.dumps(identity, indent=1, sort_keys=True) + "\n")
     return {"nam_out": nam_out, "nam_native": nam_48, "probe_out": probe_out}
@@ -1334,7 +1344,7 @@ RAIL_WARNING = ("at this stimulus drive the model's output does not respond to i
                 "railed; a linear record cannot be its transfer function, so expect a poor transfer")
 
 
-def write_refusal(out: Path, json_path: Path, prov_path: Path, args, rail, reasons,
+def write_refusal(out: Path, json_path: Path, prov_path: Path, req, rail, reasons,
                   guards=None, measured=None, reason=None, cab=None, drive=None,
                   extra=None) -> None:
     """Record a refusal so the reason survives the exit status (rail and/or guards)."""
@@ -1351,11 +1361,11 @@ def write_refusal(out: Path, json_path: Path, prov_path: Path, args, rail, reaso
         "measured": measured,
         "cab": cab,
         "drive": drive,
-        "nam": ({"path": str(args.nam), "sha256": sha256_file(args.nam)}
-                if Path(args.nam).is_file() else None),
-        "di": ({"path": str(args.di), "sha256": sha256_file(args.di)}
-               if Path(args.di).is_file() else None),
-        "rate": args.rate,
+        "nam": ({"path": str(req.nam), "sha256": sha256_file(req.nam)}
+                if Path(req.nam).is_file() else None),
+        "di": ({"path": str(req.di), "sha256": sha256_file(req.di)}
+               if Path(req.di).is_file() else None),
+        "rate": req.rate,
         "output": str(out),
     }
     if extra:
@@ -1370,7 +1380,7 @@ def write_refusal(out: Path, json_path: Path, prov_path: Path, args, rail, reaso
     cab_line = f" cab={cab.get('mode')} row={cab.get('row', {}).get('id')} " if cab else ""
     prov_path.write_text(
         f"nam_to_krig: REFUSED nam={payload['nam']['sha256'] if payload['nam'] else '?'} "
-        f"rate={args.rate} {rail_line}{cab_line}reasons={' | '.join(reasons)} "
+        f"rate={req.rate} {rail_line}{cab_line}reasons={' | '.join(reasons)} "
         f"out={Path(out).name}\n")
 
 
@@ -1561,7 +1571,8 @@ def suppress_far_advice(far: dict) -> dict:
     return dict(far, far_advised=False, refine_advised=False, cab_on_uncalibrated=True)
 
 
-def default_cab_preset(table_path: Path, ds: int) -> Path | None:
+def default_cab_preset(table_path: Path, ds: int,
+                       asset_root: Path | None = None) -> Path | None:
     """The compiled cab asset `--cab auto` ships: `DEFAULT_CAB_ASSET`, else the first preset row.
 
     Returns None when the asset file is **not on disk** (a public checkout does not carry the
@@ -1577,7 +1588,7 @@ def default_cab_preset(table_path: Path, ds: int) -> Path | None:
     named = [r for r in rows if (r.get("asset") or {}).get("name") == DEFAULT_CAB_ASSET]
     pick = (named or rows)[0]
     path = (pick.get("asset") or {}).get("path")
-    resolved = _resolve(path) if path else None
+    resolved = _resolve(path, asset_root) if path else None
     return resolved if resolved is not None and resolved.is_file() else None
 
 
@@ -1667,10 +1678,143 @@ def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> b
                 and not os.environ.get("NAM_HOT_CLEAN_OFF"))
 
 
-def _run(argv=None) -> int:
-    _LAW_ACTIVE["active"] = False
-    os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
-    os.environ.pop("NAM_GAIN_AUTO_COMPRESSION", None)
+# ---------------------------------------------------------------------------
+# The request: what the CLI asked for, typed and frozen.
+#
+# `Request` holds *requested* values only -- omitted options stay None (for
+# example `instrument`, which a custom container may later supply). Effective
+# settings (the cabinet `auto` resolves to, the cell a cascade picks, retry
+# chains) are derived locals or `dataclasses.replace` results; the original
+# request is never mutated. Field defaults would duplicate the parser's, so
+# every field is keyword-required and `parse_request` fills it from the
+# namespace in one place.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class Request:
+    """One conversion as requested on the command line."""
+
+    # inputs and assets
+    nam: Path
+    di: Path
+    probe: Path
+    table: Path
+    container: Path | None
+    cab_preset: Path | None
+    record_json: Path | None
+    record_eq_json: Path | None
+    # outputs
+    out: Path
+    report_json: Path | None
+    work: Path | None
+    # runtime paths (None = the repository default, resolved once per run)
+    nam_core: Path | None
+    asset_root: Path | None
+    # signal chain and cell/gain policy
+    rate: int
+    ds: int
+    cab: str
+    drive: str
+    cell: str
+    gain: str
+    fixed_gain: int | None
+    h3_offset_db: float
+    volume_db: float
+    gate: int | None
+    clean_ds: int | None
+    hot_clean: bool
+    hot_clean_cut: float
+    record_fit: bool
+    fit_record: bool
+    # policy switches and report knobs
+    force: bool
+    strict_record: bool
+    strict_envelope: bool
+    strict_rail: bool
+    verbose: bool
+    instrument: str | None
+    no_metadata: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class ResolvedPaths:
+    """Every path the run touches, derived once from the request."""
+
+    out: Path
+    report_json: Path
+    provenance: Path
+    work: Path
+    build: Path  # sibling temp file; renamed over `out` only after verification
+
+
+def parse_request(argv=None) -> Request:
+    """Parse the command line into a frozen `Request`.
+
+    Spaced and equals-style arguments are both argparse-native. Omitted values
+    stay None here; they are resolved to effective settings by `_run` (or by
+    `dataclasses.replace` when an automatic switch applies), never by mutating
+    this object.
+    """
+    ns = build_parser().parse_args(argv)
+    return Request(
+        nam=ns.nam, di=ns.di, probe=ns.probe, table=ns.table,
+        container=ns.container, cab_preset=ns.cab_preset,
+        record_json=ns.record_json, record_eq_json=ns.record_eq_json,
+        out=ns.out, report_json=ns.json, work=ns.work,
+        nam_core=ns.nam_core, asset_root=ns.asset_root,
+        rate=ns.rate, ds=ns.ds, cab=ns.cab, drive=ns.drive, cell=ns.cell,
+        gain=ns.gain, fixed_gain=ns.fixed_gain, h3_offset_db=ns.h3_offset_db,
+        volume_db=ns.volume_db, gate=ns.gate, clean_ds=ns.clean_ds,
+        hot_clean=ns.hot_clean, hot_clean_cut=ns.hot_clean_cut,
+        record_fit=ns.record_fit, fit_record=ns.fit_record,
+        force=ns.force, strict_record=ns.strict_record,
+        strict_envelope=ns.strict_envelope, strict_rail=ns.strict_rail,
+        verbose=ns.verbose, instrument=ns.instrument, no_metadata=ns.no_metadata,
+    )
+
+
+def resolve_paths(req: Request) -> ResolvedPaths:
+    """Derive out/report/provenance/work/build once and check every collision.
+
+    Refusals can also write reports, so the collision checks must run before
+    any write. Symlink and hard-link aliases are detected (`_same_file`), and
+    an output may never alias an input.
+    """
+    out = req.out
+    paths = ResolvedPaths(
+        out=out,
+        report_json=req.report_json if req.report_json is not None
+        else out.with_suffix(out.suffix + ".json"),
+        provenance=out.with_suffix(out.suffix + ".provenance.txt"),
+        work=req.work if req.work is not None else out.parent / (out.stem + "_work"),
+        build=out.with_name(f".{out.name}.{os.getpid()}.partial"),
+    )
+    outputs = (("--out", paths.out), ("--json", paths.report_json),
+               ("the provenance path", paths.provenance))
+    for i, (label, path) in enumerate(outputs):
+        for other_label, other in outputs[:i]:
+            if _same_file(path, other):
+                raise Refusal(f"{label} {path} is the same file as {other_label} {other}. "
+                              "Choose separate output paths.")
+
+    for label, value in (("--nam", req.nam), ("--di", req.di), ("--probe", req.probe),
+                         ("--table", req.table), ("--container", req.container),
+                         ("--cab-preset", req.cab_preset), ("--record-json", req.record_json),
+                         ("--record-eq-json", req.record_eq_json)):
+        if value is None:
+            continue
+        for side_label, side in outputs:
+            if _same_file(side, value):
+                raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
+                              f"converter would overwrite an input. Choose another path.")
+    return paths
+def build_parser() -> argparse.ArgumentParser:
+    """The CLI surface: every accepted command, option and default is preserved here.
+
+    Parsing is separated from per-run state: `parse_request` turns the namespace into a
+    frozen `Request`, and `_run` derives effective settings from it without mutating it.
+    """
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--nam", type=Path, required=True)
@@ -1799,31 +1943,41 @@ def _run(argv=None) -> int:
                          "so the 'too much gain' notes need a sweep of the constant "
                          "(12000/10000/8000/6000), not a +-2 dB trim. Refused with --gain h3/map "
                          "and with --record-json")
-    args = ap.parse_args(argv)
+    return ap
 
-    global NAM_CORE, ASSET_ROOT
-    if args.nam_core is not None:
-        NAM_CORE = Path(args.nam_core)
-        # `nam_source_check` keeps its own module-level renderer path; the rail check runs
-        # through it, so an override that only reached this module's global passed the first
-        # render and then failed the rail check with the default binary.
-        nsc.NAM_CORE = NAM_CORE
-    if args.asset_root is not None:
-        ASSET_ROOT = Path(args.asset_root)
+def _run(argv=None) -> int:
+    _LAW_ACTIVE["active"] = False
+    os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
+    os.environ.pop("NAM_GAIN_AUTO_COMPRESSION", None)
+    req = parse_request(argv)
 
-    out = args.out
-    json_path = args.json or out.with_suffix(out.suffix + ".json")
-    prov_path = out.with_suffix(out.suffix + ".provenance.txt")
-    work = args.work if args.work else out.parent / (out.stem + "_work")
+    # Static option validation (no measurement, no writes): an explicit preset is only
+    # meaningful for --cab on|auto, and --cab on must name the asset to ship.
+    if req.cab in ("off", "flat") and req.cab_preset is not None:
+        raise Refusal(f"--cab-preset is only used with --cab on|auto (got --cab {req.cab})")
+    if req.cab == "on" and req.cab_preset is None:
+        raise Refusal("--cab on needs --cab-preset PATH (the cabinet asset to ship)")
+
+    # Output, JSON, provenance and work paths are derived once here; the collision
+    # checks inside run before any write, including a refusal report.
+    resolved = resolve_paths(req)
+    out = resolved.out
+    json_path = resolved.report_json
+    prov_path = resolved.provenance
+    work = resolved.work
+    # The rig is written to a sibling temp file and renamed only after verification, so a
+    # failed build never truncates a rig that is already at `out` (atomic replace).
+    build_path = resolved.build
+    # Effective runtime paths: an explicit request wins; nothing is written back to a
+    # module global, so consecutive runs in one process each see their own defaults.
+    nam_core = NAM_CORE if req.nam_core is None else Path(req.nam_core)
+    asset_root = ROOT if req.asset_root is None else Path(req.asset_root)
     record_eq = None          # set by `--record-eq-json`; None on every other path
     record_fine = {"applied": False}
-    # The rig is written to a sibling temp file and renamed only after verification, so a failed
-    # build never truncates a rig that is already at `out` (same directory => atomic replace).
-    build_path = out.with_name(f".{out.name}.{os.getpid()}.partial")
 
-    if args.cab in ("off", "flat") and args.cab_preset is not None:
-        raise Refusal(f"--cab-preset is only used with --cab on|auto (got --cab {args.cab})")
-    if args.cab == "on" and args.cab_preset is None:
+    if req.cab in ("off", "flat") and req.cab_preset is not None:
+        raise Refusal(f"--cab-preset is only used with --cab on|auto (got --cab {req.cab})")
+    if req.cab == "on" and req.cab_preset is None:
         raise Refusal("--cab on needs --cab-preset PATH (the cabinet asset to ship)")
 
     # Refusals can also write reports. Check every destination before any writes.
@@ -1834,10 +1988,10 @@ def _run(argv=None) -> int:
                 raise Refusal(f"{label} {path} is the same file as {other_label} {other}. "
                               "Choose separate output paths.")
 
-    for label, value in (("--nam", args.nam), ("--di", args.di), ("--probe", args.probe),
-                         ("--table", args.table), ("--container", args.container),
-                         ("--cab-preset", args.cab_preset), ("--record-json", args.record_json),
-                         ("--record-eq-json", args.record_eq_json)):
+    for label, value in (("--nam", req.nam), ("--di", req.di), ("--probe", req.probe),
+                         ("--table", req.table), ("--container", req.container),
+                         ("--cab-preset", req.cab_preset), ("--record-json", req.record_json),
+                         ("--record-eq-json", req.record_eq_json)):
         if value is None:
             continue
         for side_label, side in outputs:
@@ -1853,8 +2007,8 @@ def _run(argv=None) -> int:
     # ---- container: generated from first-party defaults unless one is given -------
     _container_tmp = None
     container_sha_generated = None
-    if args.container is not None:
-        container_path = Path(args.container)
+    if req.container is not None:
+        container_path = Path(req.container)
     else:
         try:
             generated = gen_container.generate()
@@ -1866,7 +2020,7 @@ def _run(argv=None) -> int:
         container_sha_generated = hashlib.sha256(generated).hexdigest()
     container_generated = container_sha_generated is not None
 
-    for p, label in ([(args.di, "--di")] + ([(args.container, "--container")]
+    for p, label in ([(req.di, "--di")] + ([(req.container, "--container")]
                                              if not container_generated else [])):
         if not Path(p).is_file():
             hint = ""
@@ -1876,25 +2030,25 @@ def _run(argv=None) -> int:
                         "  or pass --di with any DI you have. It is not bundled: see "
                         "README.md (Get the reference recording).")
             raise Refusal(f"{label} not found: {p}{hint}")
-    if args.record_json is None:
+    if req.record_json is None:
         # the probe and the NAM core are only needed by a real render pass
-        if not Path(args.probe).is_file():
-            raise Refusal(f"--probe not found: {args.probe}")
-        if not Path(NAM_CORE).is_file():
-            raise Refusal(f"NAM core render binary not found: {NAM_CORE} — build it from the "
+        if not Path(req.probe).is_file():
+            raise Refusal(f"--probe not found: {req.probe}")
+        if not Path(nam_core).is_file():
+            raise Refusal(f"NAM core render binary not found: {nam_core} — build it from the "
                           f"vendor/NeuralAmpModelerPlugin submodule (see README)")
 
     # ---- S0: validate -------------------------------------------------------------
-    if not args.nam.is_file():
-        raise Refusal(f"NAM not found: {args.nam}")
-    nam_info = inspect_file(args.nam)
+    if not req.nam.is_file():
+        raise Refusal(f"NAM not found: {req.nam}")
+    nam_info = inspect_file(req.nam)
     if not nam_info.get("valid"):
         raise Refusal(f"NAM is not valid: {nam_info.get('errors')}")
     nam_rate = int(nam_info["nam"]["sample_rate"] or 48000)
     if nam_rate not in (44100, 48000):
         raise Refusal(f"NAM sample rate {nam_rate} is not supported (44.1/48 k only)")
     # a NAM of a different rate is out of the calibrated class unless forced
-    table = load_table(args.table, args.rate, args.ds)
+    table = load_table(req.table, req.rate, req.ds)
     gain_law = table.get("gain_law")
 
     # ---- resolve --cab auto from the source's *measured* class ---------------------
@@ -1903,20 +2057,21 @@ def _run(argv=None) -> int:
     # render (5-10 k / 1-3 k against the gain trend), which is the corpus rule — `gear_type` is
     # only 93 % right. An explicit --cab-preset with auto forces cab-on with that asset.
     cab_auto = None
-    if args.cab == "auto":
+    if req.cab == "auto":
         cab_auto = {"chosen": None, "class": None}
-        if args.record_json is not None:
+        if req.record_json is not None:
             # a supplied record is a Direct-Amp artifact: there is no source to split and no
             # reason to render one, so `auto` stays off (and the no-process guarantees hold)
-            args.cab = "off"
+            req = replace(req, cab="off")
             cab_auto.update({"chosen": "off", "class": "n/a (a supplied record is Direct-Amp)"})
-        elif args.cab_preset is not None:
-            args.cab = "on"
+        elif req.cab_preset is not None:
+            req = replace(req, cab="on")
             cab_auto.update({"chosen": "on", "class": "explicit (--cab-preset)", "explicit": True})
         else:
-            paths = render_nam(args.nam, args.di, args.probe, nam_rate, args.rate, work)
+            paths = render_nam(req.nam, req.di, req.probe, nam_rate, req.rate, work,
+               nam_core=nam_core)
             meta = (nam_info.get("nam") or {}).get("metadata") or {}
-            cls = cab_class_of(paths["nam_out"], args.rate, meta)
+            cls = cab_class_of(paths["nam_out"], req.rate, meta)
             cab_auto.update(cls)
             # The measured rule alone misclassifies ~7 % (it calls a clean DI amp "cab_in": the
             # owner's `Clean 19 DI` reads -8.3 dB). `gear_type: amp` is a *hard* cab-off: a DI
@@ -1930,21 +2085,21 @@ def _run(argv=None) -> int:
             else:
                 cab_in = cls.get("class") == "cab_in"
             if cab_in:
-                preset = default_cab_preset(args.table, args.ds)
+                preset = default_cab_preset(req.table, req.ds, asset_root=asset_root)
                 if preset is None:
-                    args.cab = "off"
+                    req = replace(req, cab="off")
                     cab_auto["chosen"] = "off (no compiled cab asset)"
                     cab_auto["why"] = ("cabinet detected, but the calibrated preset is not "
                                        "available; building a Direct-Amp rig with the cabinet "
                                        "baked into the record")
                 else:
-                    args.cab, args.cab_preset = "on", preset
+                    req = replace(req, cab="on", cab_preset=preset)
                     cab_auto["chosen"] = "on"
                     cab_auto["asset"] = preset.name
             else:
-                args.cab = "off"
+                req = replace(req, cab="off")
                 cab_auto["chosen"] = "off"
-        print(f"   cab     auto -> {args.cab}  (class {cab_auto.get('class')}"
+        print(f"   cab     auto -> {req.cab}  (class {cab_auto.get('class')}"
               + (f", residual {cab_auto.get('residual_db'):+.2f} dB" if cab_auto.get("residual_db") is not None else "")
               + (f"; asset {cab_auto.get('asset')}" if cab_auto.get("asset") else "") + ")")
         if cab_auto.get("why"):
@@ -1960,11 +2115,11 @@ def _run(argv=None) -> int:
         law_block.append("no compiled gain law")
     if table.get("gain_flat") is None:
         law_block.append("no per-Gain record rows")
-    if args.drive != DRIVE_FLAT:
-        law_block.append(f"--drive {args.drive} (the law is flat)")
+    if req.drive != DRIVE_FLAT:
+        law_block.append(f"--drive {req.drive} (the law is flat)")
     if gain_law is not None and int(table["ds"]) != int(gain_law.get("ds", DEFAULT_DS)):
         law_block.append(f"--ds {table['ds']} (the law is compiled at {gain_law.get('ds')})")
-    if args.record_json is not None:
+    if req.record_json is not None:
         law_block.append("--record-json fixes the record")
 
     # The Gain map needs the per-Gain record rows AT THIS RUNG (a record composed at another rung
@@ -1972,28 +2127,28 @@ def _run(argv=None) -> int:
     map_block = []
     if table.get("gain_flat_for_ds") is None:
         map_block.append(f"no p_flat(Gain) rows at --ds {table['ds']}")
-    if args.drive != DRIVE_FLAT:
-        map_block.append(f"--drive {args.drive}")
-    if args.record_json is not None:
+    if req.drive != DRIVE_FLAT:
+        map_block.append(f"--drive {req.drive}")
+    if req.record_json is not None:
         map_block.append("--record-json fixes the record")
 
-    if args.gain == "h3":
+    if req.gain == "h3":
         gain_mode = "h3"
-    elif args.gain == "flat":
+    elif req.gain == "flat":
         gain_mode = "flat"
-    elif args.gain == "map":
+    elif req.gain == "map":
         if map_block:
             raise Refusal(f"--gain map is not applicable here ({'; '.join(map_block)})")
         gain_mode = "map"
-    elif args.gain == "compression":
+    elif req.gain == "compression":
         gain_mode = "compression"
     else:
         # Default `--gain auto` is the compression rule where it can compose (flat drive, no
         # fixed record, no --fixed-gain). Elsewhere — or if a compression build is refused — it
         # falls back to the legacy H3 law / Gain map / fixed-base chain in main().
         legacy_auto = os.environ.get("NAM_GAIN_LEGACY_AUTO") == "1"
-        if (not legacy_auto and args.drive == DRIVE_FLAT and args.record_json is None
-                and args.fixed_gain is None):
+        if (not legacy_auto and req.drive == DRIVE_FLAT and req.record_json is None
+                and req.fixed_gain is None):
             gain_mode = "compression"
             os.environ["NAM_GAIN_AUTO_COMPRESSION"] = "1"
         elif not law_block:
@@ -2007,21 +2162,21 @@ def _run(argv=None) -> int:
             print(f"note: per-NAM Gain law not applicable ({'; '.join(law_block)}); using the "
                   f"fixed base Gain")
 
-    cell_mode = args.cell
+    cell_mode = req.cell
     if cell_mode == "auto" and gain_mode not in ("h3", "compression"):
         cell_mode = "high"
         print("note: the clean cell needs the per-NAM Gain law; auto resolves to the high cell")
     if cell_mode == "clean" and gain_mode not in ("h3", "compression"):
-        raise Refusal(f"--cell clean needs the per-NAM Gain law (got --gain {args.gain}); the "
+        raise Refusal(f"--cell clean needs the per-NAM Gain law (got --gain {req.gain}); the "
                       f"clean cell has no calibrated fixed Gain")
 
-    if args.fixed_gain is not None:
+    if req.fixed_gain is not None:
         # The sweep is only meaningful where the fixed Gain is what ships: the law (or the map)
         # picks its own Gain. Refuse rather than silently ignore it.
         if gain_mode in ("h3", "map", "compression"):
             raise Refusal("--fixed-gain pins the *fixed* Gain; the per-NAM law / the Gain map / "
                           "the compression rule chooses it. Pass --gain flat to sweep the fallback")
-        if args.record_json is not None:
+        if req.record_json is not None:
             raise Refusal("--fixed-gain composes its own record at that Gain; --record-json fixes "
                           "one and is incompatible")
 
@@ -2029,30 +2184,31 @@ def _run(argv=None) -> int:
         # The law's `A(Gain)` was compiled with the fixed cab-off cell, the flat drive bank and
         # the base `--ds`; anything else is a different operating point and is not validated.
         if gain_law is None:
-            raise Refusal(f"--gain h3 needs a compiled gain law in {args.table}; the table must be "
+            raise Refusal(f"--gain h3 needs a compiled gain law in {req.table}; the table must be "
                           f"recompiled offline with a gain table")
         if table.get("gain_flat") is None:
             raise Refusal(f"--gain h3 needs the per-Gain record rows (p_flat(Gain)) in "
-                          f"{args.table}; the table must be recompiled offline with per-Gain rows")
-        if args.record_json is not None:
+                          f"{req.table}; the table must be recompiled offline with per-Gain rows")
+        if req.record_json is not None:
             raise Refusal("--gain h3 composes its own record at the chosen Gain; "
                           "--record-json fixes one and is incompatible")
-        if args.drive != DRIVE_FLAT:
-            raise Refusal(f"--gain h3 is compiled with --drive {DRIVE_FLAT} (got {args.drive})")
+        if req.drive != DRIVE_FLAT:
+            raise Refusal(f"--gain h3 is compiled with --drive {DRIVE_FLAT} (got {req.drive})")
         if int(table["ds"]) != int(gain_law.get("ds", DEFAULT_DS)):
             have = list(table.get("gain_law_rungs") or [gain_law.get("ds", DEFAULT_DS)])
             raise Refusal(f"--gain h3 is compiled at --ds {', '.join(map(str, have))} "
                           f"(got --ds {table['ds']}); other rungs use the Gain map or the fixed "
                           f"base Gain (--gain auto, map or flat)")
     if gain_mode == "compression":
-        if args.drive != DRIVE_FLAT:
+        if req.drive != DRIVE_FLAT:
             raise Refusal(f"--gain compression is composed with --drive {DRIVE_FLAT} "
-                          f"(got {args.drive})")
-        if args.record_json is not None:
+                          f"(got {req.drive})")
+        if req.record_json is not None:
             raise Refusal("--gain compression composes its own per-Gain record; "
                           "--record-json fixes one and is incompatible")
     off_p_flat = list(table["p_flat_db"])
-    cab_row = load_cab_row(args.table, args.rate, args.ds, args.cab, args.cab_preset)
+    cab_row = load_cab_row(req.table, req.rate, req.ds, req.cab, req.cab_preset,
+                           asset_root=asset_root)
     # `C = p_flat(cab) - p_flat(cab off)`: the asset's contribution, which composes onto the
     # per-Gain curve (`p_flat(cab, G) = p_flat(G) + C`). Measured to be Gain-independent to
     # 0.5 dB over 0.34-8.6 kHz (four Gains) and `--ds`-independent to
@@ -2065,7 +2221,7 @@ def _run(argv=None) -> int:
         by_asset = table["cab_response_fine_db"].get(
             (cab_row.get("asset") or {}).get("sha256"))
         if isinstance(by_asset, dict):
-            resp = by_asset.get(str(args.ds))
+            resp = by_asset.get(str(req.ds))
             if isinstance(resp, list) and resp:
                 cab_add_fine = resp
     if cab_row is not None:
@@ -2080,7 +2236,7 @@ def _run(argv=None) -> int:
                       "hf_excess_db": cab_row.get("hf_excess_db", table.get("hf_excess_db")),
                       "cabinet": cab_row["cabinet"],
                       "param_units": cab_row.get("param_units") or table["param_units"]})
-    drive_entry, drive_row = load_drive_row(args.table, args.rate, args.ds, args.drive,
+    drive_entry, drive_row = load_drive_row(req.table, req.rate, req.ds, req.drive,
                                             cab_row)
     if drive_row is not None:
         # `0x11` is a **pre-shaper** stage: its flat measurement has its own record target and
@@ -2112,7 +2268,7 @@ def _run(argv=None) -> int:
     cab_prov = None
     if cab_row is not None:
         cab_prov = {
-            "mode": args.cab,
+            "mode": req.cab,
             "cabinet": cab_row["cabinet"],
             "asset": {"name": cab_row["asset"]["name"],
                       "sha256": cab_row["asset"]["sha256"],
@@ -2133,9 +2289,9 @@ def _run(argv=None) -> int:
                      "not a profile bank); 0x41 is the cabinet's companion here, not 0x11"),
         }
     # (existence was checked in the S0 preflight, before anything rendered)
-    di_x = m.rd(args.di)
-    if len(di_x) < 10 * args.rate:
-        raise Refusal(f"DI is {len(di_x) / args.rate:.1f} s; need at least 10 s")
+    di_x = m.rd(req.di)
+    if len(di_x) < 10 * req.rate:
+        raise Refusal(f"DI is {len(di_x) / req.rate:.1f} s; need at least 10 s")
     cinfo = inspect_file(container_path)
     if not cinfo.get("valid"):
         raise Refusal(f"container is not a valid rig: {cinfo.get('errors')}")
@@ -2150,35 +2306,36 @@ def _run(argv=None) -> int:
     rail_status = "skipped"
     rail_warning = None
     rail_reasons: list[str] = []
-    if args.record_json is not None:
-        record = list(json.loads(args.record_json.read_text())["record_db"])
+    if req.record_json is not None:
+        record = list(json.loads(req.record_json.read_text())["record_db"])
         if len(record) != 256:
             raise Refusal("record-json needs 256 entries")
         guards = guard_values(None, record, table)
         guard_reasons = check_class(None, table, guards)
-        print(f"S0 ok  (record from {args.record_json}; S1-S3 skipped)")
+        print(f"S0 ok  (record from {req.record_json}; S1-S3 skipped)")
         print(f"   record mean shift {guards['record_mean_shift_db']:+.2f} dB  rms distance "
               f"{guards['record_rms_dist_db']:.2f} dB")
         if guard_reasons:
-            if not args.force:
+            if not req.force:
                 for reason in guard_reasons:
                     print(f"REFUSED: {reason}")
                 print("pass --force to convert anyway (the result will not be trustworthy).")
-                write_refusal(out, json_path, prov_path, args, rail, guard_reasons, guards,
+                write_refusal(out, json_path, prov_path, req, rail, guard_reasons, guards,
                               reason="guards", cab=cab_prov, drive=drive_prov)
                 return 2
             forced = True
             for reason in guard_reasons:
                 print(f"forced past: {reason}")
     else:
-        print(f"S0 ok  nam={args.nam.name} rate={args.rate} table={table['cell']} "
+        print(f"S0 ok  nam={req.nam.name} rate={req.rate} table={table['cell']} "
               f"ds={table['ds']}"
-              + (f" cab={args.cab} asset={cab_row['asset']['name']}" if cab_row else ""))
+              + (f" cab={req.cab} asset={cab_row['asset']['name']}" if cab_row else ""))
         # ---- S1: render ----------------------------------------------------------
-        paths = render_nam(args.nam, args.di, args.probe, nam_rate, args.rate, work)
-        print(f"S1 rendered  NAM {nam_rate}->{args.rate} Hz (soxr 28) -> {paths['nam_out'].name}")
+        paths = render_nam(req.nam, req.di, req.probe, nam_rate, req.rate, work,
+               nam_core=nam_core)
+        print(f"S1 rendered  NAM {nam_rate}->{req.rate} Hz (soxr 28) -> {paths['nam_out'].name}")
         # ---- rail: does the model's output still respond to its input? -------------
-        rail = nsc.check(args.nam, args.di)
+        rail = nsc.check(req.nam, req.di, nam_core=nam_core)
         rail_status = "warning" if rail["railed"] else "ok"
         print(f"   rail    {'RAILED' if rail['railed'] else 'ok'}  delta "
               f"{rail['delta_db']:+.2f} dB  slope {rail['slope_db_per_db']:+.4f} "
@@ -2203,20 +2360,20 @@ def _run(argv=None) -> int:
                   f"railed where a quieter one does not, on the same model (measured: the slope "
                   f"is monotone in the stimulus crest at fixed level, 0.155 -> 0.275 over crest "
                   f"5.82 -> 7.22). Quote the DI with this flag.")
-            if args.strict_rail and not args.force:
+            if req.strict_rail and not req.force:
                 print(f"REFUSED (--strict-rail): {RAIL_REFUSAL}")
                 print("pass --force to convert anyway (the result will not be trustworthy).")
-                write_refusal(out, json_path, prov_path, args, rail, [RAIL_REFUSAL],
+                write_refusal(out, json_path, prov_path, req, rail, [RAIL_REFUSAL],
                               reason="railed source", cab=cab_prov, drive=drive_prov)
                 return 2
-            if args.strict_rail:
+            if req.strict_rail:
                 rail_reasons.append(RAIL_REFUSAL)
                 forced = True
                 print(f"forced past: {RAIL_REFUSAL}")
             else:
                 print("continuing: railing is a warning (pass --strict-rail to refuse)")
         # ---- S2: measure ---------------------------------------------------------
-        h_nam = measure_nam(paths["nam_out"], args.di)
+        h_nam = measure_nam(paths["nam_out"], req.di)
         p_nam = measure_nam_power(paths["nam_out"])
         fine_spec = table.get("fine")
         p_nam_fine = (measure_nam_fine_power(paths["nam_out"], fine_spec)
@@ -2232,16 +2389,17 @@ def _run(argv=None) -> int:
             # The cell is still chosen by the physical cell rule (existing H3 gate/cascade), then
             # the record is composed at the compression Gain in that cell.
             cg_gate = (gain_law or {}).get("class_gate") or {}
-            cc = (table.get("clean_ds") or {}).get(str(args.clean_ds)) \
-                if getattr(args, "clean_ds", None) is not None else table.get("clean_cell")
-            if cc is None and getattr(args, "clean_ds", None) is not None:
-                raise Refusal(f"no clean cell compiled at --clean-ds {args.clean_ds}")
+            cc = (table.get("clean_ds") or {}).get(str(req.clean_ds)) \
+                if getattr(req, "clean_ds", None) is not None else table.get("clean_cell")
+            if cc is None and getattr(req, "clean_ds", None) is not None:
+                raise Refusal(f"no clean cell compiled at --clean-ds {req.clean_ds}")
             cell = cell_mode
             h3_play = h3_target = None
             if cell == "auto":
                 try:
-                    h3_target = measure_h3_target(args.nam, nam_rate, work)
-                    play = (measure_h3_target(args.nam, nam_rate, work, float(cg_gate["level_dbfs"]))
+                    h3_target = measure_h3_target(req.nam, nam_rate, work, nam_core=nam_core)
+                    play = (measure_h3_target(req.nam, nam_rate, work, float(cg_gate["level_dbfs"]),
+                          nam_core=nam_core)
                             if cg_gate else {"h3_dbc": None})
                     h3_play = play["h3_dbc"]
                 except Refusal:
@@ -2256,7 +2414,7 @@ def _run(argv=None) -> int:
                         if cand == "clean":
                             if cc is None or h3_play is None:
                                 raise Refusal("no clean cell / playing H3")
-                            p0 = choose_gain_play(cc, p_nam, h3_play, args.rate, cab_add=cab_add)
+                            p0 = choose_gain_play(cc, p_nam, h3_play, req.rate, cab_add=cab_add)
                             if p0.get("clamped_at") == "max":
                                 raise Refusal("clean clamps at max")
                         else:
@@ -2265,7 +2423,7 @@ def _run(argv=None) -> int:
                             if h3_target is None or h3_target.get("h3_dbc") is None:
                                 raise Refusal("no H3 target")
                             p0 = choose_gain(gain_law, table["gain_flat"], h3_target["h3_dbc"],
-                                             p_nam, table, args.rate, cab_add=cab_add,
+                                             p_nam, table, req.rate, cab_add=cab_add,
                                              clamp_out_of_range=True)
                             if p0["row"].get("clamped_at"):
                                 raise Refusal("high law clamps")
@@ -2276,7 +2434,7 @@ def _run(argv=None) -> int:
                 cell = chosen or "high"
                 print(f"   cell    auto -> {cell}  (compression Gain; H3"
                       + (f"@{float(cg_gate['level_dbfs']):+.0f} {h3_play:+.2f} dBc)" if cg_gate and h3_play is not None else " unavailable)"))
-            swell = measure_swell_knee(args.nam, nam_rate, work)
+            swell = measure_swell_knee(req.nam, nam_rate, work, nam_core=nam_core)
             raw_gain = gain_from_compression(swell["knee_dbfs"])
             new_cell, switch_why = compression_cell_for_auto(
                 cell, cell_mode, raw_gain, cc, swell.get("knee_dbfs"),
@@ -2314,7 +2472,7 @@ def _run(argv=None) -> int:
                 "record_gain": comp["gain"], "record_policy": "per_gain_compression",
                 "requested_gain": comp.get("requested_gain", raw_gain),
                 "clamped_at": comp.get("clamped_at"),
-                "clean_ds": getattr(args, "clean_ds", None),
+                "clean_ds": getattr(req, "clean_ds", None),
                 "h3_playing_level": h3_play,
                 "compression": {
                     "metric": "220 Hz stepped-swell compression knee (input where dL_fund/dL_in = 0.5)",
@@ -2335,23 +2493,24 @@ def _run(argv=None) -> int:
             # The record is per-Gain: it is derived **at the Gain the law picks**
             # (`R(G) = p_nam - p_flat(G)`), which is what removes the fixed record's FR cost.
             cg = gain_law.get("class_gate") or {}
-            cc = (table.get("clean_ds") or {}).get(str(args.clean_ds)) \
-                if getattr(args, "clean_ds", None) is not None else table.get("clean_cell")
-            if cc is None and getattr(args, "clean_ds", None) is not None:
-                raise Refusal(f"no clean cell compiled at --clean-ds {args.clean_ds}; the table has "
+            cc = (table.get("clean_ds") or {}).get(str(req.clean_ds)) \
+                if getattr(req, "clean_ds", None) is not None else table.get("clean_cell")
+            if cc is None and getattr(req, "clean_ds", None) is not None:
+                raise Refusal(f"no clean cell compiled at --clean-ds {req.clean_ds}; the table has "
                               f"{sorted((table.get('clean_ds') or {}), reverse=True)}")
-            h3_target = measure_h3_target(args.nam, nam_rate, work)
+            h3_target = measure_h3_target(req.nam, nam_rate, work, nam_core=nam_core)
             if h3_target["h3_dbc"] is None:
                 raise Refusal("the H3 target is unmeasurable (no fundamental in the tone render)")
-            play = (measure_h3_target(args.nam, nam_rate, work, float(cg["level_dbfs"]))
+            play = (measure_h3_target(req.nam, nam_rate, work, float(cg["level_dbfs"]),
+                      nam_core=nam_core)
                     if cg else {"h3_dbc": None})
             h3_play = play["h3_dbc"]
-            if args.h3_offset_db:
+            if req.h3_offset_db:
                 # a development shift of the drive target: negative = less drive in the same cell
                 h3_target = dict(h3_target)
-                h3_target["h3_dbc"] = round(float(h3_target["h3_dbc"]) + args.h3_offset_db, 3)
+                h3_target["h3_dbc"] = round(float(h3_target["h3_dbc"]) + req.h3_offset_db, 3)
                 if h3_play is not None and cell_mode != "high":
-                    h3_play = round(float(h3_play) + args.h3_offset_db, 3)
+                    h3_play = round(float(h3_play) + req.h3_offset_db, 3)
             cell = cell_mode
             plan = None
             if cell == "auto":
@@ -2371,7 +2530,7 @@ def _run(argv=None) -> int:
                         if cand == "clean":
                             if cc is None:
                                 raise Refusal("no clean cell compiled")
-                            plan = choose_gain_play(cc, p_nam, h3_play, args.rate,
+                            plan = choose_gain_play(cc, p_nam, h3_play, req.rate,
                                                     cab_add=cab_add)
                             if plan.get("clamped_at") == "max":
                                 # A clamp is not a solution: the source is beyond what this cell
@@ -2383,9 +2542,9 @@ def _run(argv=None) -> int:
                                 continue
                         else:
                             plan = choose_gain(gain_law, table["gain_flat"],
-                                               h3_target["h3_dbc"], p_nam, table, args.rate,
+                                               h3_target["h3_dbc"], p_nam, table, req.rate,
                                                cab_add=cab_add,
-                                               clamp_out_of_range=(args.gain == "auto"))
+                                               clamp_out_of_range=(req.gain == "auto"))
                             if plan["row"].get("clamped_at"):
                                 # A high-cell clamp is *unresolved*, not an answer: the source is
                                 # outside the compiled A range, so this cell's floor is arbitrarily
@@ -2420,7 +2579,7 @@ def _run(argv=None) -> int:
                     raise Refusal("--cell clean needs a compiled clean cell in the table; "
                                   "the table must be recompiled offline with one")
                 if plan is None:
-                    plan = choose_gain_play(cc, p_nam, h3_play, args.rate,
+                    plan = choose_gain_play(cc, p_nam, h3_play, req.rate,
                                             cab_add=cab_add)
                 record = plan["record"]
                 table = dict(table)
@@ -2432,7 +2591,7 @@ def _run(argv=None) -> int:
                 guards_enforced = False          # the clean cell is uncalibrated for the envelope
                 gain_prov = {
                     "mode": "h3", "cell": "clean",
-                    "clean_ds": getattr(args, "clean_ds", None),
+                    "clean_ds": getattr(req, "clean_ds", None),
                     "value": plan["gain"], "record_gain": plan["gain"],
                     "record_policy": "per_gain",
                     "law": {"kind": "playing-level", "variable": "A_30_dbc",
@@ -2472,8 +2631,8 @@ def _run(argv=None) -> int:
                     class_margin = h3_play - rail_h3
                 if plan is None:
                     plan = choose_gain(gain_law, table["gain_flat"], h3_target["h3_dbc"], p_nam,
-                                       table, args.rate, cab_add=cab_add,
-                                       clamp_out_of_range=(args.gain == "auto"))
+                                       table, req.rate, cab_add=cab_add,
+                                       clamp_out_of_range=(req.gain == "auto"))
                 if cg and h3_play is not None and h3_play < float(cg["threshold_dbc"]):
                     reason = (
                         f"this source is too clean for --gain h3 in the high-gain cell: its H3 at "
@@ -2489,11 +2648,11 @@ def _run(argv=None) -> int:
                           "class_gate": {k: cg.get(k) for k in
                                          ("variable", "hz", "level_dbfs", "threshold_dbc")},
                           "refused_reason": reason}
-                    if args.gain == "auto":
+                    if req.gain == "auto":
                         # a *default* must not refuse: let main() retry with the fixed Gain
                         raise Refusal(f"the high cell's class gate rejects this source ({reason})")
                     print(f"REFUSED (--gain h3, class gate): {reason}")
-                    write_refusal(out, json_path, prov_path, args, rail, [reason],
+                    write_refusal(out, json_path, prov_path, req, rail, [reason],
                                   measured=measured, reason="class gate (--gain h3)",
                                   cab=cab_prov, drive=drive_prov, extra={"gain": gp})
                     return 2
@@ -2548,21 +2707,21 @@ def _run(argv=None) -> int:
                       f"{plan['row']['A_db']:+.2f}, spread {plan['row']['spread_db']:.2f} dBc"
                       + gate_note + ")")
         else:
-            if args.fixed_gain is not None:
-                sweep = compose_fixed_gain(p_nam, table, int(args.fixed_gain), cab_add)
+            if req.fixed_gain is not None:
+                sweep = compose_fixed_gain(p_nam, table, int(req.fixed_gain), cab_add)
                 table = dict(table)
                 table["p_flat_db"] = sweep["p_flat_db"]
                 table["reference_record_db"] = sweep["reference_record_db"]
                 record = sweep["record"]
                 fixed_sweep = {k: v for k, v in sweep.items()
                                if k not in ("record", "p_flat_db", "reference_record_db")}
-                fixed_sweep["gain"] = int(args.fixed_gain)
-                print(f"S3 fixed Gain {sweep['base_gain']} -> {int(args.fixed_gain)}  (per-Gain "
+                fixed_sweep["gain"] = int(req.fixed_gain)
+                print(f"S3 fixed Gain {sweep['base_gain']} -> {int(req.fixed_gain)}  (per-Gain "
                       f"record, p_flat row {sweep['p_flat_row']['between']}"
                       + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
             elif gain_mode == "map":
                 # The single Gain rule: one continuous map from the source's own H3 growth slope.
-                slope_measure = measure_h3_growth(args.nam, nam_rate, work)
+                slope_measure = measure_h3_growth(req.nam, nam_rate, work, nam_core=nam_core)
                 map_slope = slope_measure["slope_db_per_db"]
                 if map_slope is None:
                     raise Refusal("the H3 growth slope is unmeasurable (no fundamental in the "
@@ -2587,11 +2746,11 @@ def _run(argv=None) -> int:
             else:
                 record = compose_record(p_nam, table)
         _LAW_ACTIVE["active"] = False
-        if (gain_mode == "compression" and args.record_fit
+        if (gain_mode == "compression" and req.record_fit
                 and isinstance(fine_spec, dict)
                 and p_nam_fine is not None and p_flat_fine_target is not None
-                and args.record_eq_json is None
-                and args.record_json is None):
+                and req.record_eq_json is None
+                and req.record_json is None):
             centres = fine_spec.get("centres_hz") or []
             pf = list(p_flat_fine_target)
             if cab_row is not None:
@@ -2611,7 +2770,7 @@ def _run(argv=None) -> int:
                                for v, c in zip(p_nam_fine, centres)]
                 rec2, info = rf.refine_record(
                     record, target_fine, fit_weights, centres,
-                    int(fine_spec.get("rate", args.rate)),
+                    int(fine_spec.get("rate", req.rate)),
                     fine_spec.get("bin1_response_db"))
                 record_fine = info
                 if info.get("applied"):
@@ -2620,20 +2779,20 @@ def _run(argv=None) -> int:
                           f"{info['fit_rms_before_db']:.2f} -> {info['fit_rms_after_db']:.2f} dB; "
                           f"record change rms {info['rms_change_db']:.2f} dB "
                           f"(max {info['max_change_db']:.2f})")
-        if args.record_eq_json is not None:
+        if req.record_eq_json is not None:
             try:
-                spec = json.loads(Path(args.record_eq_json).read_text())
+                spec = json.loads(Path(req.record_eq_json).read_text())
             except (OSError, json.JSONDecodeError) as exc:
-                raise Refusal(f"--record-eq-json: cannot read {args.record_eq_json} ({exc})")
-            record, record_eq = apply_record_eq(record, spec, args.rate)
-            record_eq["path"] = str(args.record_eq_json)
+                raise Refusal(f"--record-eq-json: cannot read {req.record_eq_json} ({exc})")
+            record, record_eq = apply_record_eq(record, spec, req.rate)
+            record_eq["path"] = str(req.record_eq_json)
             print(f"note: --record-eq-json applied ({record_eq['points']} points, "
                   f"{record_eq['min_db']:+.2f}..{record_eq['max_db']:+.2f} dB, mean removed "
                   f"{record_eq['mean_removed_db']:+.2f})")
         print(f"S3 composed  bin0=0  min {min(record[1:]):+.2f}  max {max(record[1:]):+.2f} dB "
               f"(band power, offset {float(table['level_offset_db']):+.1f}, shelf "
               f"{float(table.get('shelf_db', 0.0)):+.2f}, "
-              + (f"cabinet {args.cab}: {CAB_SPLIT}" if cab_row else "cabinet off") + ")")
+              + (f"cabinet {req.cab}: {CAB_SPLIT}" if cab_row else "cabinet off") + ")")
         # ---- guards: characteristic coverage + composed record + class ------------
         measured = nam_metrics(paths["nam_out"], paths["probe_out"], nam_rate, table)
         guards = guard_values(h_nam, record, table)
@@ -2655,17 +2814,17 @@ def _run(argv=None) -> int:
         # distance from the Mesa-1 calibration, and the listening test found 7 of 10 refused sources
         # rated 7-9 with 0 false accepts. Refusal is opt-in.
         if guard_reasons:
-            if args.strict_envelope and not args.force:
+            if req.strict_envelope and not req.force:
                 for reason in guard_reasons:
                     print(f"REFUSED: {reason}")
                 print("this source is outside the calibrated characteristic envelope/class; "
                       "pass --force to convert anyway, or drop --strict-envelope for a warning.")
-                write_refusal(out, json_path, prov_path, args, rail, guard_reasons, guards,
+                write_refusal(out, json_path, prov_path, req, rail, guard_reasons, guards,
                               measured, reason="guards", cab=cab_prov, drive=drive_prov)
                 return 2
-            guards["policy"] = "force" if args.force else "warn"
-            guards["envelope_warning"] = not args.force
-            if args.force:
+            guards["policy"] = "force" if req.force else "warn"
+            guards["envelope_warning"] = not req.force
+            if req.force:
                 forced = True
                 for reason in guard_reasons:
                     print(f"forced past: {reason}")
@@ -2687,24 +2846,24 @@ def _run(argv=None) -> int:
     elif gain_mode == "map":
         gain_override = map_gain
         gain_prov = {"mode": "map", "value": map_gain, "cell": "high",
-                     "record_policy": "per_gain_map", "requested": args.gain,
+                     "record_policy": "per_gain_map", "requested": req.gain,
                      "h3_slope_db_per_db": map_slope,
                      "h3_growth_dbc": slope_measure["h3_dbc"],
                      "hz": GAIN_MAP_HZ, "levels_dbfs": list(GAIN_MAP_LEVELS),
                      "fallback_reason": (os.environ.get("NAM_GAIN_FALLBACK_REASON")
                                          or (("; ".join(law_block) or None)
-                                             if args.gain == "auto" else None)),
+                                             if req.gain == "auto" else None)),
                      "why": ("the single Gain map: Gain = f(the source's H3 growth slope), a "
                              "continuous source-only rule ear-confirmed on far and shoulder pairs")}
     else:
-        fixed_value = (int(args.fixed_gain) if args.fixed_gain is not None
+        fixed_value = (int(req.fixed_gain) if req.fixed_gain is not None
                        else int(table["params"]["1280:4"]))
-        gain_override = fixed_value if args.fixed_gain is not None else None
+        gain_override = fixed_value if req.fixed_gain is not None else None
         gain_prov = {"mode": "fixed", "value": fixed_value,
                      "cell": "high",
-                     "record_policy": ("per_gain_fixed" if args.fixed_gain is not None
+                     "record_policy": ("per_gain_fixed" if req.fixed_gain is not None
                                        else "base_cell"),
-                     "requested": args.gain,
+                     "requested": req.gain,
                      "fallback_reason": (os.environ.get("NAM_GAIN_FALLBACK_REASON")
                                          or ("; ".join(law_block) if law_block else None)),
                      "why": ("the compiled base cell's Gain; `--gain h3` forces the per-NAM law, "
@@ -2720,7 +2879,7 @@ def _run(argv=None) -> int:
         if rmax > RECORD_CEILING_DB:
             shift = rmax - RECORD_CEILING_DB
             record_offset["shift_db"] = round(shift, 3)
-            if not args.strict_record:
+            if not req.strict_record:
                 record = [record[0]] + [round(v - shift, 6) for v in record[1:]]
                 units = int(round(shift * VOLUME_UNITS_PER_DB))
                 pu = {k: list(v) for k, v in table["param_units"].items()}
@@ -2763,23 +2922,23 @@ def _run(argv=None) -> int:
         far = suppress_far_advice(far)
 
     # ---- S3d: `--hot-clean` — the clean cell's far fix, gated on the score ---------------------
-    if hot_clean_applies(args, gain_prov, table, far):
+    if hot_clean_applies(req, gain_prov, table, far):
         err = hot_row_drive_error(table, (gain_prov or {}).get("h3_playing_level"))
         mode = ("fitted" if err is not None and abs(err) > HOT_DRIVE_ERR_DB else "hot")
-        raise HotCleanSwitch(far["score"], args.hot_clean_cut, mode=mode, drive_error_db=err)
+        raise HotCleanSwitch(far["score"], req.hot_clean_cut, mode=mode, drive_error_db=err)
 
-    if args.volume_db:
+    if req.volume_db:
         # a level-only trim on the *cell's* Volume, after the cell (and any clean block) is resolved
         pu = dict(table["param_units"])
         amp = list(pu["1280"])
-        amp[3] = max(0, min(16383, int(round(amp[3] + VOLUME_UNITS_PER_DB * args.volume_db))))
+        amp[3] = max(0, min(16383, int(round(amp[3] + VOLUME_UNITS_PER_DB * req.volume_db))))
         pu["1280"] = amp
         table = dict(table, param_units=pu)
 
     # ---- S4: build -----------------------------------------------------------------
     out.parent.mkdir(parents=True, exist_ok=True)
     report = build_rig(record, table, container_path, build_path, cab_row=cab_row,
-                       gate=(args.gate if args.gate is not None else DEFAULT_GATE),
+                       gate=(req.gate if req.gate is not None else DEFAULT_GATE),
                        drive=drive_entry, gain_override=gain_override)
     print(f"S4 built   {out}  ({report['output']['bytes']} B, "
           f"{report['params']['edits']} parameter writes)")
@@ -2788,24 +2947,24 @@ def _run(argv=None) -> int:
         checks = verify(build_path, record, table, report, cab_row=cab_row, drive=drive_entry)
     except Refusal as exc:
         build_path.unlink(missing_ok=True)       # a refused build must not leave a stale rig behind
-        write_refusal(out, json_path, prov_path, args, rail, [str(exc)], guards or None,
+        write_refusal(out, json_path, prov_path, req, rail, [str(exc)], guards or None,
                       measured or None, reason="verification", cab=cab_prov, drive=drive_prov)
         if "cannot be represented" in str(exc):
-            register_open_case(args, nam_info, record, gain_prov, str(exc))
-            print(f"open case: registered {args.nam.name} in {OPEN_REGISTER.name} "
+            register_open_case(req, nam_info, record, gain_prov, str(exc))
+            print(f"open case: registered {req.nam.name} in {OPEN_REGISTER.name} "
                   f"(a source the bank cannot represent is a task, not a lost item)")
         raise
     # ---- metadata: fill the template's string slots from the NAM -------------------------------
     source_meta, meta_written = {}, {}
-    if not args.no_metadata:
+    if not req.no_metadata:
         try:
-            source_meta = (json.loads(args.nam.read_text()).get("metadata") or {})
+            source_meta = (json.loads(req.nam.read_text()).get("metadata") or {})
         except (OSError, json.JSONDecodeError):
             source_meta = {}
         meta_written = nam_strings(
-            source_meta, args.nam, table, args.rate,
+            source_meta, req.nam, table, req.rate,
             cab_asset=(cab_prov["asset"]["name"] if cab_prov else None))
-    instrument = args.instrument or ("guitar" if container_generated else None)
+    instrument = req.instrument or ("guitar" if container_generated else None)
     if meta_written or instrument:
         try:
             km.set_strings(build_path, meta_written, instrument=instrument)
@@ -2819,7 +2978,7 @@ def _run(argv=None) -> int:
             raise Refusal(f"could not write the rig metadata: {exc}") from exc
         except Refusal as exc:
             build_path.unlink(missing_ok=True)   # a post-metadata structural failure must not leave a rig
-            write_refusal(out, json_path, prov_path, args, rail, [str(exc)], guards or None,
+            write_refusal(out, json_path, prov_path, req, rail, [str(exc)], guards or None,
                           measured or None, reason="verification", cab=cab_prov, drive=drive_prov)
             raise
     print(f"S5 verified  read-back worst {checks['worst_bin_rms_db']:.4f} dB rms; "
@@ -2848,29 +3007,29 @@ def _run(argv=None) -> int:
     provenance = {
         "tool": "nam_to_krig",
         "schema": "nam-krig-build/2",
-        "table": {"path": str(args.table), "cell": table["cell"],
-                  "ds": int(table["ds"]), "sha256": sha256_file(args.table)},
-        "nam": ({"path": str(args.nam), "sha256": sha256_file(args.nam)} if args.nam.is_file() else None),
-        "di": {"path": str(args.di), "sha256": sha256_file(args.di)},
+        "table": {"path": str(req.table), "cell": table["cell"],
+                  "ds": int(table["ds"]), "sha256": sha256_file(req.table)},
+        "nam": ({"path": str(req.nam), "sha256": sha256_file(req.nam)} if req.nam.is_file() else None),
+        "di": {"path": str(req.di), "sha256": sha256_file(req.di)},
         "container": ({"source": "generated",
                        "defaults_sha256": sha256_file(gen_container.DEFAULTS_PATH),
                        "sha256": container_sha_generated} if container_generated else
-                      {"path": str(args.container), "sha256": sha256_file(args.container)}),
-        "rate": args.rate,
+                      {"path": str(req.container), "sha256": sha256_file(req.container)}),
+        "rate": req.rate,
         "ds": int(table["ds"]),
         "cab": cab_prov,
         "cab_auto": cab_auto,
         "drive": drive_prov,
-        "gain": {**gain_prov, "h3_offset_db": args.h3_offset_db},
+        "gain": {**gain_prov, "h3_offset_db": req.h3_offset_db},
         "forced": forced,
         "rail_railed": bool(rail and rail.get("railed")),
         "rail": {"values": rail,
                  "status": rail_status,
                  "warning": rail_warning,
                  "reasons": rail_reasons,
-                 "strict": bool(args.strict_rail),
-                 "overridden": bool(rail_status == "warning" and args.strict_rail and forced),
-                 "skipped": "record-json" if args.record_json is not None else None},
+                 "strict": bool(req.strict_rail),
+                 "overridden": bool(rail_status == "warning" and req.strict_rail and forced),
+                 "skipped": "record-json" if req.record_json is not None else None},
         "measured": measured,
         "guards": {
             "values": guards,
@@ -2880,7 +3039,7 @@ def _run(argv=None) -> int:
             "reasons": guard_reasons,
             "policy": guards.get("policy"),
             "envelope_warning": bool(guards.get("envelope_warning")),
-            "overridden": bool(guard_reasons) and args.force,
+            "overridden": bool(guard_reasons) and req.force,
             "calibration_model": table.get("model"),
         },
         "record_fit": record_offset,
@@ -2933,7 +3092,7 @@ def _run(argv=None) -> int:
     json_path.parent.mkdir(parents=True, exist_ok=True)
     decisions = build_trace(provenance)
     provenance["decisions"] = decisions
-    if args.verbose:
+    if req.verbose:
         print_trace(decisions)
     json_path.write_text(json.dumps(provenance, indent=2) + "\n")
     origins = "; ".join(f"{b}={v['provenance']}" for b, v in report["banks"].items())
@@ -2943,7 +3102,7 @@ def _run(argv=None) -> int:
                   f"shelf={float(table.get('shelf_db', 0.0)):+.2f} "
                   f"d={guards.get('model_d_db')} mean={guards.get('record_mean_shift_db')} "
                   f"rms={guards.get('record_rms_dist_db')} forced={forced}")
-    cab_line = (f" cab={args.cab} asset={cab_row['asset']['name']} "
+    cab_line = (f" cab={req.cab} asset={cab_row['asset']['name']} "
                 f"sha256={cab_row['asset']['sha256'][:16]} row={cab_row['id']} "
                 f"p_flat={cab_prov['row']['p_flat_row']} split={CAB_SPLIT}" if cab_row else "")
     drive_line = (f" drive={drive_prov['id']} drive_row={drive_prov['row']['id']} "
@@ -2995,7 +3154,7 @@ def _run(argv=None) -> int:
     prov_path.write_text(
         f"nam_to_krig: nam={provenance['nam']['sha256'] if provenance['nam'] else 'record-json'} "
         f"di={provenance['di']['sha256'][:16]} container={provenance['container']['sha256'][:16]} "
-        f"table={provenance['table']['cell']} ds={int(table['ds'])} rate={args.rate} "
+        f"table={provenance['table']['cell']} ds={int(table['ds'])} rate={req.rate} "
         f"{rail_line} {guard_line}{cab_line}{drive_line}{gain_line}{overridden} "
         f"instrument={instrument or 'preserved'} {origins} out={out.name} sha256={report['output']['sha256']}\n")
     print(f"done  {out}  sha256 {report['output']['sha256'][:16]}  report {json_path.name}")
@@ -3005,7 +3164,7 @@ def _run(argv=None) -> int:
 OPEN_REGISTER = ROOT / "out" / "open" / "refused.json"
 
 
-def register_open_case(args, nam_info: dict, record: list[float], gain_prov: dict,
+def register_open_case(req, nam_info: dict, record: list[float], gain_prov: dict,
                        reason: str) -> None:
     """Keep a source the 7-bit bank cannot represent as an **open conversion task**, not a lost item.
 
@@ -3020,13 +3179,13 @@ def register_open_case(args, nam_info: dict, record: list[float], gain_prov: dic
         doc = {}
     doc.setdefault("schema", "open-case/1")
     cases = doc.setdefault("cases", {})
-    sha = sha256_file(args.nam)
+    sha = sha256_file(req.nam)
     vals = [float(v) for v in record[1:]]
     import datetime as dt
     entry = cases.get(sha, {})
     entry.update({
-        "nam": {"path": str(args.nam), "sha256": sha,
-                "name": getattr(args.nam, "name", str(args.nam)),
+        "nam": {"path": str(req.nam), "sha256": sha,
+                "name": getattr(req.nam, "name", str(req.nam)),
                 "rate": nam_info.get("nam", {}).get("sample_rate")},
         "reason": reason,
         "record_db": {"min": round(min(vals), 3), "max": round(max(vals), 3),
