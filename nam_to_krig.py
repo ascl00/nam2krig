@@ -39,6 +39,8 @@ from nam2krig import measurements  # noqa: E402
 from nam2krig import calibration  # noqa: E402  (task 05: table access)
 from nam2krig import record as record_ops  # noqa: E402  (task 05: record arithmetic)
 from nam2krig import decisions  # noqa: E402  (task 06: cabinet/cell/Gain decisions)
+from nam2krig import validation  # noqa: E402  (task 07: guard/class-envelope policy)
+from nam2krig.report import build_trace, operating_point_dict, print_trace, write_refusal  # noqa: E402  (task 07: report formatting)
 
 # Table schema/cell constants live in `nam2krig.calibration` (task 05); re-exported here.
 SCHEMA = calibration.SCHEMA
@@ -331,73 +333,14 @@ def nam_metrics(nam_out: Path, probe_out: Path, nam_rate: int, row: dict) -> dic
                                  row.get("flat_probe_rms_dbfs")).as_dict()
 
 
-BAND = range(1, 180)   # 86 Hz .. 15.5 kHz, the record's measured band
+# The guard/class-envelope policy lives in `nam2krig.validation` (task 07);
+# re-exported here so every caller and test keeps its symbol.
+BAND = validation.BAND               # 86 Hz .. 15.5 kHz, the record's measured band
+guard_values = validation.guard_values
+check_class = validation.check_class
 
 
-def guard_values(h_nam, record: list[float], row: dict) -> dict:
-    """The characteristic-coverage and composed-record guard numbers (the table's `guards` are limits).
 
-    * `model_d_db`      rms(H_nam - h_ref)               -- how far the source's transfer is
-                                                          from the calibrated model's;
-    * `record_mean_shift_db` mean(record - reference)     -- the record's level vs the
-                                                          calibrated record (drives the compressor);
-    * `record_rms_dist_db`  rms(record - reference)       -- the whole composed record vs the
-                                                          calibrated one (includes the shelf).
-    """
-    out = {}
-    if h_nam is not None:
-        h_ref = row["h_ref_db"]
-        pairs = [(h_nam[k], h_ref[k]) for k in BAND
-                 if h_nam[k] is not None and h_ref[k] is not None]
-        out["model_d_db"] = round(math.sqrt(sum((a - b) ** 2 for a, b in pairs) / len(pairs)), 3) \
-            if pairs else None
-    ref = row["reference_record_db"]
-    mean_shift = sum(record[k] - ref[k] for k in BAND) / len(BAND)
-    rms_dist = math.sqrt(sum((record[k] - ref[k]) ** 2 for k in BAND) / len(BAND))
-    out["record_mean_shift_db"] = round(mean_shift, 3)
-    out["record_rms_dist_db"] = round(rms_dist, 3)
-    return out
-
-
-def check_class(metrics: dict, row: dict, guards: dict | None = None) -> list[str]:
-    reasons = []
-    if guards is not None:
-        thresholds = row.get("guards", {})
-        d = guards.get("model_d_db")
-        if d is not None and d > float(thresholds.get("model_transfer_d_max_db", 6.0)):
-            reasons.append(
-                f"model transfer is {d:.2f} dB rms from the calibrated model's "
-                f"{row.get('model', {}).get('name', '?')} (limit "
-                f"{float(thresholds.get('model_transfer_d_max_db', 6.0)):.1f} dB) -- this NAM is "
-                f"outside the calibrated characteristic envelope, so the compiled record and "
-                f"level will not transfer reliably")
-        shift = guards.get("record_mean_shift_db")
-        if shift is not None and abs(shift) > float(thresholds.get("record_mean_shift_max_db", 4.0)):
-            reasons.append(f"composed record mean shift {shift:+.2f} dB exceeds "
-                           f"+-{float(thresholds.get('record_mean_shift_max_db', 4.0)):.1f} dB")
-        dist = guards.get("record_rms_dist_db")
-        if dist is not None and dist > float(thresholds.get("record_rms_dist_max_db", 8.0)):
-            reasons.append(f"composed record is {dist:.2f} dB rms from the calibrated record "
-                           f"(limit {float(thresholds.get('record_rms_dist_max_db', 8.0)):.1f} dB)")
-    if metrics is not None:
-        # The crest/decay reference is the **source-class** reference, not the delivering
-        # cell's own stats: otherwise the `--ds` cell would change which sources are
-        # admitted, and the class must not depend on where the tail is dialled.
-        cls = dict((guards or {}).get("class") or row.get("guards", {}).get("class") or {})
-        crest_ref = float(cls.get("crest", row["crest_flat"]))
-        decay_ref = float(cls.get("decay_2_8k_dbs", row["decay_flat_dbs"]))
-        if abs(metrics["ss_gain_db"] - float(row["ss_gain_db"])) > 8.0:
-            reasons.append(f"small-signal gain {metrics['ss_gain_db']:+.2f} dB is more than 8 dB "
-                           f"from the cell's {float(row['ss_gain_db']):+.2f} dB")
-        if abs(metrics["crest"] - crest_ref) > 1.0:
-            reasons.append(f"crest {metrics['crest']:.3f} is more than 1.0 from the class "
-                           f"reference {crest_ref:.3f}")
-        if metrics["decay_n"] < 1:
-            reasons.append("no qualifying note to measure the 2-8 kHz decay")
-        elif abs(metrics["decay_2_8k_dbs"] - decay_ref) > 35.0:
-            reasons.append(f"2-8 kHz decay {metrics['decay_2_8k_dbs']:.1f} dB/s is more than "
-                           f"35 dB/s from the class reference {decay_ref:.1f} dB/s")
-    return reasons
 
 
 # --------------------------------------------------------------------------- S4/S5
@@ -524,138 +467,7 @@ RAIL_WARNING = ("at this stimulus drive the model's output does not respond to i
                 "railed; a linear record cannot be its transfer function, so expect a poor transfer")
 
 
-def write_refusal(out: Path, json_path: Path, prov_path: Path, req, rail, reasons,
-                  guards=None, measured=None, reason=None, cab=None, drive=None,
-                  extra=None) -> None:
-    """Record a refusal so the reason survives the exit status (rail and/or guards)."""
-    rail_railed = bool(rail and rail.get("railed"))
-    payload = {
-        "tool": "nam_to_krig",
-        "schema": "nam-krig-build/2",
-        "status": "refused",
-        "reason": reason or ("railed source" if rail_railed else "guards"),
-        "reasons": list(reasons),
-        "rail": rail,
-        "rail_railed": rail_railed,
-        "guards": guards,
-        "measured": measured,
-        "cab": cab,
-        "drive": drive,
-        "nam": ({"path": str(req.nam), "sha256": sha256_file(req.nam)}
-                if Path(req.nam).is_file() else None),
-        "di": ({"path": str(req.di), "sha256": sha256_file(req.di)}
-               if Path(req.di).is_file() else None),
-        "rate": req.rate,
-        "output": str(out),
-    }
-    if extra:
-        payload.update(extra)
-    json_path.parent.mkdir(parents=True, exist_ok=True)
-    json_path.write_text(json.dumps(payload, indent=2) + "\n")
-    if not rail:
-        rail_line = "rail=skipped"
-    else:
-        rail_line = (f"rail=refused rail_railed={'true' if rail_railed else 'false'} "
-                     f"delta={rail.get('delta_db')} slope={rail.get('slope_db_per_db')}")
-    cab_line = f" cab={cab.get('mode')} row={cab.get('row', {}).get('id')} " if cab else ""
-    prov_path.write_text(
-        f"nam_to_krig: REFUSED nam={payload['nam']['sha256'] if payload['nam'] else '?'} "
-        f"rate={req.rate} {rail_line}{cab_line}reasons={' | '.join(reasons)} "
-        f"out={Path(out).name}\n")
 
-
-def build_trace(report: dict) -> list[dict]:
-    """Every metric the build decided on, and what it did with it — printed by `--verbose`."""
-    rows: list[dict] = []
-
-    def add(group: str, metric: str, value: str, rule: str, decision: str) -> None:
-        rows.append({"group": group, "metric": metric, "value": value, "rule": rule,
-                     "decision": decision})
-
-    rail = (report.get("rail") or {}).get("values") or {}
-    rail_status = (report.get("rail") or {}).get("status") or "ok"
-    if rail:
-        add("rail", "slope", f"{rail.get('slope_db_per_db', float('nan')):+.3f} dB/dB",
-            "railed if slope < 0.7", "warning" if rail_status == "warning" else "ok")
-        add("rail", "delta", f"{rail.get('delta_db', float('nan')):+.2f} dB for a "
-            f"{rail.get('drop_db', 6):.0f} dB input cut", "|delta| > 1 dB = railed",
-            "railed" if rail.get("railed") else "linear")
-    g = report.get("gain") or {}
-    gate = g.get("class_gate")
-    gate = gate if isinstance(gate, dict) else {}
-    if g:
-        h3 = g.get("h3_playing_level")
-        if h3 is not None:
-            thr = gate.get("threshold_dbc")
-            add("class", "H3@playing", f"{float(h3):+.2f} dBc",
-                f"gate {float(thr):+.1f} dBc" if thr is not None else "no gate",
-                "high first" if (thr is not None and float(h3) >= float(thr)) else "clean first")
-        add("cell", "cell", f"{g.get('cell')} ({g.get('mode')})",
-            "auto: clean/high cascade, clamp = unresolved",
-            f"clamped at {g.get('clamped_at')}" if g.get("clamped_at") else "resolved")
-        add("gain", "Gain", str(g.get("value")),
-            ("law A^-1(target) + fixed point" if g.get("mode") == "h3"
-             else "H3 growth slope map" if g.get("mode") == "map"
-             else "220 Hz compression knee straight line" if g.get("mode") == "compression"
-             else "fixed base Gain"),
-            g.get("mode", "?"))
-        if g.get("h3_slope_db_per_db") is not None:
-            add("gain", "H3 growth slope", f"{float(g['h3_slope_db_per_db']):+.3f} dB/dB",
-                "Gain map node", f"Gain {g.get('value')}")
-        if g.get("predicted_residual_dbc") is not None:
-            add("gain", "law residual", f"{float(g['predicted_residual_dbc']):+.2f} dBc",
-                "predicted delivered H3 vs target", "kept")
-        if g.get("offset_db") is not None:
-            add("gain", "record-Gain offset", f"{float(g['offset_db']):+.2f} dB",
-                "per-Gain flat level", "kept")
-    rec = report.get("record") or {}
-    if rec:
-        add("record", "range", f"{rec.get('min_db', 0):+.2f} .. {rec.get('max_db', 0):+.2f} dB "
-            f"(mean {rec.get('mean_db', 0):+.2f})", "band power p_nam - p_flat",
-            "composed")
-        if (report.get("record_eq") or {}).get("points"):
-            eq = report["record_eq"]
-            add("record", "static EQ", f"{eq['min_db']:+.2f} .. {eq['max_db']:+.2f} dB "
-                f"(mean removed {eq['mean_removed_db']:+.2f})", "--record-eq-json", "applied")
-    fit = report.get("record_fit") or {}
-    if fit.get("shift_db"):
-        add("fit", "record max", f"{fit.get('before_max_db', float('nan')):+.2f} dB",
-            "window +42 dB", f"shifted {fit['shift_db']:+.2f} dB, Volume {fit['volume_units']:+d}")
-    guards = (report.get("guards") or {}).get("values") or {}
-    if guards:
-        lim = (report.get("guards") or {}).get("thresholds") or {}
-        add("guards", "model d", f"{guards.get('model_d_db', float('nan')):+.2f} dB",
-            f"limit {lim.get('model_transfer_d_max_db', 6):.1f}", "warning only")
-        add("guards", "record mean/rms",
-            f"{guards.get('record_mean_shift_db', float('nan')):+.2f} / "
-            f"{guards.get('record_rms_dist_db', float('nan')):.2f} dB",
-            f"limits {lim.get('record_mean_shift_max_db', 4):.1f} / "
-            f"{lim.get('record_rms_dist_max_db', 8):.1f}", "warning only")
-        if (report.get("guards") or {}).get("envelope_warning"):
-            add("guards", "envelope", "outside the Mesa-1 envelope", "warning by default", "warned")
-    far = report.get("far_score") or {}
-    if far.get("score") is not None:
-        add("score", "far-build", f"{float(far['score']):.3f}",
-            f"cut {float(far['cut']):.2f} (AUC {float(far['auc']):.2f} LOO)",
-            "far score above cut" if far.get("far_advised") else "ok")
-    hot = report.get("hot_clean") or {}
-    if hot.get("applied"):
-        add("switch", "hot row", f"score {float(hot['score']):.2f} >= {float(hot['cut']):.2f}",
-            "clean cell -> hot knee row", f"applied (ds {hot.get('row_ds')})")
-    ver = report.get("verify") or {}
-    if ver.get("worst_bin_rms_db") is not None:
-        add("verify", "read-back", f"worst bin {float(ver['worst_bin_rms_db']):.4f} dB",
-            "refusal if 0x21 rms > 0.05", "encoded")
-    return rows
-
-
-def print_trace(rows: list[dict]) -> None:
-    """`--verbose`: the metrics table."""
-    print("\nmetrics (--verbose) — what the build decided on and what it did")
-    print(f"  {'group':7s} {'metric':18s} {'value':44s} {'rule':40s} decision")
-    for r in rows:
-        print(f"  {r['group']:7s} {r['metric']:18s} {r['value']:44s} {r['rule']:40s} "
-              f"{r['decision']}")
 
 
 def cab_class_of(nam_out: Path, rate: int, meta: dict) -> dict:
@@ -1158,6 +970,7 @@ def _run(argv=None) -> int:
     # 0x31/0x41 and the amp record derived subtractively). The class comes from the model's own
     # render (5-10 k / 1-3 k against the gain trend), which is the corpus rule — `gear_type` is
     # only 93 % right. An explicit --cab-preset with auto forces cab-on with that asset.
+    cab_decision = None   # task 06/07: the cabinet decision bundle (auto path only)
     cab_auto = None
     cab_class_render = None   # the cab-classification render, reused by S1 when present
     if req.cab == "auto":
@@ -1186,6 +999,11 @@ def _run(argv=None) -> int:
               + (f"; asset {cab_decision.asset.name}" if cab_decision.asset else "") + ")")
         if cab_decision.why:
             print(f"note: {cab_decision.why}")
+    else:
+        # Explicit --cab on/off/flat: capture the decision as well (task 07
+        # review) so every build shows a cabinet path in the trace, not only
+        # automatic ones.
+        cab_decision = decisions.decide_cabinet(req.cab)
 
     # ---- resolve the two defaults: --cell auto / --gain auto -----------------------
     # A good result must not need a manual choice. The clean cell has no calibrated fixed Gain, so
@@ -1230,6 +1048,16 @@ def _run(argv=None) -> int:
     if gain_mode == "compression":
         _decide(decisions.validate_compression_mode, drive=req.drive,
                 record_supplied=req.record_json is not None)
+    # Task 07: the decision bundle the trace/report renders. Filled by the S3
+    # branches below; a skipped path keeps None -- never a fabricated observation.
+    op_cab = cab_decision
+    op_cell = op_switch = op_knee = None
+    op_raw = op_applied = op_clamped = None
+    op_cell_requested = req.cell
+    # Why the cell selection is what it is, captured at the point of selection:
+    # the report layer must never infer it from the absence of a cascade object.
+    op_cell_reason = cell_note or ("explicit" if req.cell != "auto" else None)
+
     off_p_flat = list(table["p_flat_db"])
     try:
         cab_row = cal.cab_row(req.cab, req.cab_preset, asset_root=asset_root)
@@ -1344,6 +1172,10 @@ def _run(argv=None) -> int:
         guards = guard_values(None, record, table)
         guard_reasons = check_class(None, table, guards)
         print(f"S0 ok  (record from {req.record_json}; S1-S3 skipped)")
+        # Captured at the point of selection (task 07 review): this path composes
+        # nothing -- the rig ships the table's fixed Gain and no cell was selected.
+        op_applied = int(table["params"]["1280:4"])
+        op_cell_reason = "none"
         print(f"   record mean shift {guards['record_mean_shift_db']:+.2f} dB  rms distance "
               f"{guards['record_rms_dist_db']:.2f} dB")
         if guard_reasons:
@@ -1453,7 +1285,8 @@ def _run(argv=None) -> int:
                 print(f"   cell    auto -> {cell}  (compression Gain; H3"
                       + (f"@{float(cg_gate['level_dbfs']):+.0f} {h3_play:+.2f} dBc)" if cg_gate and h3_play is not None else " unavailable)"))
             swell = measure_swell_knee(req.nam, nam_rate, work, nam_core=nam_core)
-            raw_gain = gain_from_compression(swell["knee_dbfs"])
+            knee_decision = decisions.compression_knee_gain(swell["knee_dbfs"])
+            raw_gain = knee_decision.raw_gain
             switch = decisions.compression_cell_switch(
                 cell, cell_mode, raw_gain, cc, swell.get("knee_dbfs"),
                 swell.get("compression_at_30_db"))
@@ -1485,6 +1318,12 @@ def _run(argv=None) -> int:
                 table = dict(table)
                 table["p_flat_db"] = comp["p_flat_db"]
                 table["reference_record_db"] = comp["reference_record_db"]
+            op_cell = cell_decision if cell_mode == "auto" else None
+            if cell_mode == "auto":
+                op_cell_reason = "cascade"
+            op_switch = switch
+            op_knee = knee_decision
+            op_raw, op_applied, op_clamped = raw_gain, comp["gain"], comp.get("clamped_at")
             gain_prov = {
                 "mode": "compression", "cell": comp["cell"],
                 "value": comp["gain"], "raw_gain": raw_gain,
@@ -1493,6 +1332,9 @@ def _run(argv=None) -> int:
                 "clamped_at": comp.get("clamped_at"),
                 "clean_ds": getattr(req, "clean_ds", None),
                 "h3_playing_level": h3_play,
+                "class_gate": ({k: cg_gate.get(k) for k in ("variable", "hz", "level_dbfs",
+                                                             "threshold_dbc")}
+                               if cg_gate else None),
                 "compression": {
                     "metric": "220 Hz stepped-swell compression knee (input where dL_fund/dL_in = 0.5)",
                     "knee_dbfs": swell["knee_dbfs"],
@@ -1570,6 +1412,11 @@ def _run(argv=None) -> int:
                 table["shelf_db"] = float(cc.get("shelf_db", 0.0))
                 table["p_flat_db"] = plan["p_flat_db"]
                 guards_enforced = False          # the clean cell is uncalibrated for the envelope
+                op_cell = cell_decision if cell_mode == "auto" else None
+                if cell_mode == "auto":
+                    op_cell_reason = "cascade"
+                op_raw = op_applied = plan["gain"]
+                op_clamped = plan.get("clamped_at")
                 gain_prov = {
                     "mode": "h3", "cell": "clean",
                     "clean_ds": getattr(req, "clean_ds", None),
@@ -1633,6 +1480,11 @@ def _run(argv=None) -> int:
                 table = dict(table)
                 table["p_flat_db"] = plan["p_flat_db"]
                 table["reference_record_db"] = plan["reference_record_db"]
+                op_cell = cell_decision if cell_mode == "auto" else None
+                if cell_mode == "auto":
+                    op_cell_reason = "cascade"
+                op_raw = op_applied = plan["row"]["gain"]
+                op_clamped = plan["row"].get("clamped_at")
                 gain_prov = {
                     "mode": "h3", "cell": "high",
                     "value": plan["row"]["gain"],
@@ -1690,6 +1542,8 @@ def _run(argv=None) -> int:
                 fixed_sweep = {k: v for k, v in sweep.items()
                                if k not in ("record", "p_flat_db", "reference_record_db")}
                 fixed_sweep["gain"] = int(req.fixed_gain)
+                op_raw = op_applied = int(req.fixed_gain)
+                op_clamped = fixed_sweep.get("clamped_at")
                 print(f"S3 fixed Gain {sweep['base_gain']} -> {int(req.fixed_gain)}  (per-Gain "
                       f"record, p_flat row {sweep['p_flat_row']['between']}"
                       + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
@@ -1714,12 +1568,15 @@ def _run(argv=None) -> int:
                                            "h3_dbc": slope_measure["h3_dbc"],
                                            "hz": slope_measure["hz"],
                                            "levels_dbfs": slope_measure["levels_dbfs"]}
+                op_raw = op_applied = map_gain
+                op_clamped = fixed_sweep.get("clamped_at")
                 print(f"S3 gain map  H3 slope {map_slope:+.3f} dB/dB (-40..-12 dBFS @ "
                       f"{GAIN_MAP_HZ:g} Hz)  ->  Gain {map_gain}  (per-Gain record, p_flat row "
                       f"{sweep['p_flat_row']['between']}"
                       + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
             else:
                 record = compose_record(p_nam, table)
+                op_applied = int(table["params"]["1280:4"])
         _LAW_ACTIVE["active"] = False
         if (gain_mode == "compression" and req.record_fit
                 and isinstance(fine_spec, dict)
@@ -1855,6 +1712,11 @@ def _run(argv=None) -> int:
     except record_ops.RecordError as exc:
         raise Refusal(str(exc))
     record_offset = fit.as_dict()
+    # Task 07: expose the Volume bookkeeping from the result (requested vs
+    # actually stored vs saturated at the 14-bit rail) alongside the legacy
+    # report field; `as_dict()` itself stays purely legacy.
+    record_offset["volume_applied"] = fit.volume_applied
+    record_offset["volume_saturated"] = fit.volume_saturated
     if fit.applied:
         record = fit.bins
         table = dict(table)
@@ -1969,9 +1831,17 @@ def _run(argv=None) -> int:
               f"score (84 %) and the ear rates it much lower (the one ear-rated fixed-Gain case: "
               f"1/10)")
 
+    operating_point = decisions.OperatingPoint(
+        cab=op_cab, gain_mode=gain_decision, cell=op_cell, cell_switch=op_switch,
+        knee=op_knee, raw_gain=op_raw, applied_gain=op_applied, clamped_at=op_clamped,
+        cell_requested=op_cell_requested, cell_reason=op_cell_reason)
     provenance = {
         "tool": "nam_to_krig",
         "schema": "nam-krig-build/2",
+        "status": "converted",
+        "operating_point": operating_point_dict(
+            operating_point, requested_gain_mode=req.gain,
+            fallback_reason=("; ".join(law_block) or None) if gain_decision.note else None),
         "table": {"path": str(req.table), "cell": table["cell"],
                   "ds": int(table["ds"]), "sha256": sha256_file(req.table)},
         "nam": ({"path": str(req.nam), "sha256": sha256_file(req.nam)} if req.nam.is_file() else None),
@@ -2023,6 +1893,7 @@ def _run(argv=None) -> int:
                        "from_cell": "clean", "row_ds": int(table["ds"])}
                       if os.environ.get("NAM_HOT_CLEAN_SCORE") else {"applied": False}),
         "record": {"kind": "band_power",
+                   "source": ("supplied" if req.record_json is not None else "composed"),
                    "cabinet": table.get("cabinet"),
                    "cabinet_policy": (f"on (1536:0 = 1, 1536:2 = 1; asset "
                                       f"{cab_row['asset']['name']})" if cab_row
@@ -2055,7 +1926,7 @@ def _run(argv=None) -> int:
                    "bytes_changed_vs_container": report["output"]["bytes_changed_vs_container"]},
     }
     json_path.parent.mkdir(parents=True, exist_ok=True)
-    trace_rows = build_trace(provenance)
+    trace_rows = build_trace(provenance, operating_point=operating_point)
     provenance["decisions"] = trace_rows
     if req.verbose:
         print_trace(trace_rows)
