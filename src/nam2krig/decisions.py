@@ -1139,6 +1139,7 @@ class AutomaticRequest:
 
 def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
                    default_preset: Path | None = None,
+                   cab_decision=None,
                    cab_add: list[float] | None = None,
                    want_record: bool = True) -> OperatingPoint:
     """The default conversion's decision chain in one short function (reference
@@ -1154,11 +1155,15 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
     law = cal.row.get("gain_law")
     flat_rows = cal.row.get("gain_flat")
 
-    # 1. cabinet: measured class vs the gain trend, with the overrides/precedences
-    cab = decide_cabinet("auto", record_supplied=request.record_supplied,
-                         explicit_preset=request.explicit_preset,
-                         metadata_gain=request.metadata_gain, gear_type=request.gear_type,
-                         hf=obs.hf, default_preset=default_preset)
+    # 1. cabinet: the caller that already resolved the decision (the pipeline's
+    # stage 1) passes it in so one conversion classifies exactly once and the
+    # planner, composition and report agree; the standalone convenience entry
+    # point without a decision still classifies from `obs`/`default_preset`.
+    cab = cab_decision if cab_decision is not None else decide_cabinet(
+        "auto", record_supplied=request.record_supplied,
+        explicit_preset=request.explicit_preset,
+        metadata_gain=request.metadata_gain, gear_type=request.gear_type,
+        hf=obs.hf, default_preset=default_preset)
 
     # 2. gain mode: compression where it can compose, else the legacy chain
     mode = decide_gain_mode("auto", drive=request.drive, record_supplied=request.record_supplied,
@@ -1240,7 +1245,12 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
                 f"{sorted((cal.row.get('clean_ds') or {}), reverse=True)}")
         h3_target_dbc = obs.harmonics_ref.h3_dbc if obs.harmonics_ref else None
         if h3_target_dbc is None:
-            raise DecisionsError("the H3 target is unmeasurable (no fundamental in the tone render)")
+            # a completed reference whose fundamental was unmeasurable is
+            # *unavailable*, not a zero and not terminal: the bounded sequence
+            # falls through to the Gain map (task 11). Explicit --gain h3 never
+            # reaches this planner, so it still refuses on its own site.
+            raise PlanError("h3-target-unavailable",
+                            "the H3 target is unmeasurable (no fundamental in the tone render)")
         h3_play = obs.harmonics_play.h3_dbc if obs.harmonics_play else None
         cell_dec = None
         chosen_cell = cell_mode

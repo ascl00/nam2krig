@@ -29,7 +29,7 @@ def report(nam_sha=SHA_A, table_sha="t" * 64, *, mode="compression", requested=N
            cell="high", cab_mode="on", cab_chosen="on", cab_present=True, ds=14336,
            forced=False, fallback_reason=None, knee=-50.0, output_sha=None,
            hot_clean=None, record_fit=None, record_fine=None, clamped_at=None,
-           schema=ca.BUILD_SCHEMA, drop_keys=()):
+           schema=ca.BUILD_SCHEMA, drop_keys=(), op=None, attempts=None):
     data = {
         "schema": schema,
         "nam": {"sha256": nam_sha},
@@ -53,6 +53,10 @@ def report(nam_sha=SHA_A, table_sha="t" * 64, *, mode="compression", requested=N
                        ("record_fine", record_fine)):
         if value is not None:
             data[key] = value
+    if op is not None:
+        data["operating_point"] = op
+    if attempts is not None:
+        data["selection_attempts"] = attempts
     for key in drop_keys:
         data.pop(key, None)
     return data
@@ -60,6 +64,94 @@ def report(nam_sha=SHA_A, table_sha="t" * 64, *, mode="compression", requested=N
 
 def row(**kwargs):
     return ca.classify_report(report(**kwargs))
+
+
+class Task11AuditTest(unittest.TestCase):
+    """Task 11 item 3: recoveries count, cell candidates and algorithm retries
+    stay separate, and dedup can never hide a recovery."""
+
+    RECOVERY_ATTEMPTS = [
+        {"selection": {"gain": None, "cell": None, "legacy_chain": False},
+         "outcome": "unavailable:compose-rejected"},
+        {"selection": {"gain": "map", "cell": "high", "legacy_chain": True},
+         "outcome": "ok"},
+    ]
+    RECOVERY_OP = {"requested_gain_mode": "auto",
+                   "cell": {"attempts": [{"candidate": "high", "ok": True,
+                                           "reason": None}]}}
+
+    def test_a_recorded_recovery_counts_as_one_fallback(self):
+        r = row(mode="map", requested=None, attempts=self.RECOVERY_ATTEMPTS,
+                op=self.RECOVERY_OP)
+        self.assertTrue(r["fallback"])
+        self.assertEqual(r["gain_requested"], "auto")
+        self.assertEqual(r["initial_cell"], "high")
+        self.assertEqual(r["initial_cell_scope"], "cell-attempts")
+        self.assertEqual(r["first_candidate_rejection"], "unknown",
+                         "a leading success has no rejection to report")
+
+    def test_dedup_never_merges_a_recovery_with_a_direct_success(self):
+        recovery = ca.classify_report(report(mode="map", attempts=self.RECOVERY_ATTEMPTS,
+                                             op=self.RECOVERY_OP))
+        direct = ca.classify_report(report(nam_sha=SHA_A, mode="compression",
+                                           attempts=[{"selection": {}, "outcome": "ok"}],
+                                           op={"requested_gain_mode": "auto",
+                                               "cell": {"attempts": []}}))
+        # aggregate directly over the two classified rows plus an exact repeat
+        summary = ca.aggregate([recovery, direct, dict(recovery)], [])
+        self.assertEqual(summary["unique_models_configurations"], 2,
+                         "the exact repeat collapses; the direct success does not")
+        self.assertEqual(summary["fallbacks"], 1)
+
+    def test_a_single_explicit_h3_run_is_forced_and_not_a_fallback(self):
+        r = row(mode="h3", requested="h3",
+                attempts=[{"selection": {"gain": "h3"}, "outcome": "ok"}])
+        self.assertFalse(r["fallback"])
+        self.assertTrue(r["forced"])
+        self.assertEqual(r["gain_requested"], "h3")
+
+    def test_a_rejected_first_candidate_keeps_its_recorded_code(self):
+        op = {"requested_gain_mode": "auto",
+              "cell": {"attempts": [
+                  {"candidate": "clean", "ok": False, "reason": "class-gate-rejected"},
+                  {"candidate": "high", "ok": True, "reason": None}]}}
+        r = row(mode="compression", attempts=[{"selection": {}, "outcome": "ok"}], op=op)
+        self.assertEqual(r["initial_cell"], "clean")
+        self.assertEqual(r["first_candidate_rejection"], "class-gate-rejected")
+        self.assertEqual(r["final_cell"], "high")
+
+    def test_a_requested_cell_is_not_a_measured_candidate(self):
+        r = row(mode="compression", attempts=[{"selection": {}, "outcome": "ok"}],
+                op={"requested_gain_mode": "auto", "cell_requested": "high",
+                    "cell": {}})
+        self.assertEqual(r["initial_cell"], "high")
+        self.assertEqual(r["initial_cell_scope"], "requested")
+
+    def test_a_failed_alternative_is_not_attributed_to_the_original(self):
+        attempts = [{"selection": {}, "outcome": "ok"},
+                    {"selection": {"hot_alt": True}, "outcome": "unavailable:hot-target"}]
+        r = row(mode="compression", attempts=attempts, op=self.RECOVERY_OP)
+        self.assertEqual(r["first_candidate_rejection"], "unknown")
+        self.assertFalse(r["fallback"])
+
+    def test_refusals_and_incomplete_reports_stay_separate(self):
+        refusal = {"schema": ca.BUILD_SCHEMA, "status": "refused",
+                   "reason": "railed source", "nam": {"sha256": SHA_B}}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "rig.krig.json"
+            p.write_text(json.dumps(refusal))
+            q = Path(d) / "bad.krig.json"
+            q.write_text(json.dumps(report(drop_keys=("gain", "output"))))
+            rows, incomplete = ca.load_reports([Path(d)])
+        self.assertEqual([r["kind"] for r in rows], ["refusal"])
+        self.assertEqual(len(incomplete), 1)
+
+    def test_older_reports_stay_readable_and_unknown(self):
+        r = row(mode="compression", requested=None)
+        self.assertEqual(r["gain_requested"], "unknown")
+        self.assertEqual(r["initial_cell"], "unknown")
+        self.assertEqual(r["initial_cell_scope"], "unknown")
+        self.assertEqual(r["first_candidate_rejection"], "unknown")
 
 
 class ClassifyTest(unittest.TestCase):

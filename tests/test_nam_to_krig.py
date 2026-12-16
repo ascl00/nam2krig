@@ -1314,6 +1314,206 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("NAM not found", text)
 
 
+@unittest.skipUnless(NAM.is_file() and DI.is_file() and CONTAINER.is_file()
+                     and TABLE.is_file(), "Mesa NAM/DI fixtures absent")
+class SuppliedRecordValidationTest(unittest.TestCase):
+    """Task 11 item 4: the supplied record is validated as *data* before any
+    coercion or arithmetic, so malformed payloads refuse normally instead of
+    crashing downstream, and never render or touch an existing output."""
+
+    def _run(self, d, payload_text=None, payload_obj=None, preexist=None):
+        rec = Path(d) / "rec.json"
+        rec.write_text(payload_text if payload_text is not None else json.dumps(payload_obj))
+        out = Path(d) / "rig.krig"
+        if preexist is not None:
+            out.write_bytes(preexist)
+        work = Path(d) / "work"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                          "--work", str(work), "--record-json", str(rec)])
+        return rc, buf.getvalue(), out, work
+
+    def test_null_entries_refuse_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, out, work = self._run(d, payload_obj={"record_db": [None] * 256})
+            self.assertEqual(rc, 2)
+            self.assertNotIn("Traceback", text)
+            self.assertIn("REFUSED", text)
+            self.assertFalse(out.exists())
+            self.assertFalse(work.exists() and list(work.iterdir()))
+
+    def test_a_length_256_string_is_not_a_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, out, work = self._run(d, payload_obj={"record_db": "a" * 256})
+            self.assertEqual(rc, 2)
+            self.assertNotIn("Traceback", text)
+            self.assertFalse(out.exists())
+
+    def test_one_invalid_entry_refuses(self):
+        with tempfile.TemporaryDirectory() as d:
+            payload = {"record_db": [0.0] * 255 + [None]}
+            rc, text, out, work = self._run(d, payload_obj=payload)
+            self.assertEqual(rc, 2)
+            self.assertNotIn("Traceback", text)
+            self.assertFalse(out.exists())
+
+    def test_a_boolean_entry_is_not_a_number(self):
+        with tempfile.TemporaryDirectory() as d:
+            payload = {"record_db": [True] + [0.0] * 255}
+            rc, text, out, work = self._run(d, payload_obj=payload)
+            self.assertEqual(rc, 2)
+            self.assertNotIn("Traceback", text)
+            self.assertFalse(out.exists())
+
+    def test_missing_key_keeps_its_wording(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, out, work = self._run(d, payload_obj={"other": 1})
+            self.assertEqual(rc, 2)
+            self.assertIn('--record-json needs a "record_db" array of 256 entries', text)
+
+    def test_invalid_json_keeps_its_wording(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, out, work = self._run(d, payload_text="{not json")
+            self.assertEqual(rc, 2)
+            self.assertIn("not readable JSON", text)
+
+    def test_wrong_length_keeps_its_wording(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, out, work = self._run(d, payload_obj={"record_db": [0.0] * 255})
+            self.assertEqual(rc, 2)
+            self.assertIn("record-json needs 256 entries", text)
+
+    def test_mixed_int_float_zero_and_negatives_are_accepted(self):
+        base = calibration.load_table(TABLE, 44100)["reference_record_db"]
+        self.assertTrue(any(v < 0 for v in base), "reference already carries negatives")
+        mixed = [float(v) for v in base]
+        for i in range(0, 256, 16):          # JSON integers, value-preserving
+            mixed[i] = int(round(mixed[i]))
+        zi = min(range(256), key=lambda i: abs(mixed[i]))
+        mixed[zi] = 0.0                      # an explicit zero stays valid
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, out, work = self._run(d, payload_obj={"record_db": mixed})
+            self.assertEqual(rc, 0, text)
+            rep = json.loads(Path(str(out) + ".json").read_text())
+            self.assertEqual(rep["record"]["source"], "supplied")
+
+    def test_a_refusal_leaves_a_pre_existing_output_untouched(self):
+        with tempfile.TemporaryDirectory() as d:
+            sentinel = b"SENTINEL-RIG-BYTES"
+            rc, text, out, work = self._run(d, payload_obj={"record_db": [None] * 256},
+                                            preexist=sentinel)
+            self.assertEqual(rc, 2)
+            self.assertEqual(out.read_bytes(), sentinel)
+
+
+@unittest.skipUnless(NAM.is_file() and DI.is_file() and CONTAINER.is_file()
+                     and TABLE.is_file(), "Mesa NAM/DI fixtures absent")
+class CabDecisionAgreementTest(unittest.TestCase):
+    """Task 11 item 2: one resolved cabinet decision per conversion, shared by
+    the planner, the composition and the report -- no second classification."""
+
+    def _run(self, d, extra=(), payload_obj=None, nam=None):
+        argv = ["--nam", str(nam or NAM), "--di", str(DI),
+                "--out", str(Path(d) / "rig.krig"), "--work", str(Path(d) / "work")]
+        if payload_obj is not None:
+            rec = Path(d) / "rec.json"
+            rec.write_text(json.dumps(payload_obj))
+            argv += ["--record-json", str(rec)]
+        argv += list(extra)
+        buf = io.StringIO()
+        seen: list[tuple] = []
+        real = decisions.decide_cabinet
+
+        def spy(*a, **k):
+            seen.append((a, k))
+            return real(*a, **k)
+
+        with mock.patch.object(decisions, "decide_cabinet", side_effect=spy), \
+             contextlib.redirect_stdout(buf):
+            rc = nk.main(argv)
+        rep = json.loads(Path(str(Path(d) / "rig.krig") + ".json").read_text()) \
+            if Path(str(Path(d) / "rig.krig") + ".json").is_file() else None
+        return rc, buf.getvalue(), rep, seen
+
+    def test_auto_classifies_once_and_planner_report_agree(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, rep, seen = self._run(d)
+            self.assertEqual(rc, 0, text)
+            self.assertEqual(len(seen), 1, "one classification per conversion")
+            op_cab = rep["operating_point"]["cab"]
+            self.assertEqual(op_cab["chosen"], rep["cab"]["mode"])
+            self.assertIsNotNone(op_cab["measured_class"],
+                                 "the planner must use the actual HF observation")
+
+    def test_a_di_source_agrees_between_planner_and_report(self):
+        fortin = Path(__file__).resolve().parents[1] / "fixtures" \
+            / "01__fortin-cali-di-10.nam"
+        if not fortin.is_file():
+            self.skipTest("fortin fixture absent")
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, rep, seen = self._run(d, nam=fortin)
+            self.assertEqual(rc, 0, text)
+            self.assertEqual(len(seen), 1)
+            # a cab-out source resolves off and the report shows the same path
+            op_cab = rep["operating_point"]["cab"]
+            self.assertEqual(op_cab["effective"], "off")
+            self.assertIsNone(rep.get("cab"), "a Direct-Amp rig carries no cab block")
+
+    def test_forced_off_and_flat_agree(self):
+        for mode in ("off", "flat"):
+            with tempfile.TemporaryDirectory() as d:
+                rc, text, rep, seen = self._run(d, extra=["--cab", mode])
+                self.assertEqual(rc, 0, text)
+                self.assertEqual(len(seen), 1)
+                op_cab = rep["operating_point"]["cab"]
+                self.assertEqual(op_cab["effective"], mode)
+                cab_block = rep.get("cab")
+                if mode == "off":
+                    self.assertIsNone(cab_block,
+                                      "a Direct-Amp rig carries no cab block")
+                else:
+                    self.assertEqual((cab_block or {}).get("mode"), mode)
+
+    def test_an_explicit_preset_agrees_with_the_report(self):
+        asset = Path(__file__).resolve().parents[1] / "fixtures" / "cabs" \
+            / calibration.DEFAULT_CAB_ASSET
+        if not asset.is_file():
+            self.skipTest("default cabinet asset absent")
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, rep, seen = self._run(d, extra=["--cab", "on",
+                                                      "--cab-preset", str(asset)])
+            self.assertEqual(rc, 0, text)
+            self.assertEqual(len(seen), 1)
+            op_cab = rep["operating_point"]["cab"]
+            self.assertEqual(op_cab["effective"], "on")
+            self.assertEqual(rep["cab"]["mode"], "on")
+            self.assertIn(calibration.DEFAULT_CAB_ASSET, json.dumps(rep["cab"]))
+
+    def test_a_missing_asset_falls_back_and_says_so_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            empty = Path(d) / "empty-assets"
+            empty.mkdir()
+            rc, text, rep, seen = self._run(d, extra=["--cab", "auto",
+                                                      "--asset-root", str(empty)])
+            self.assertEqual(rc, 0, text)
+            self.assertEqual(len(seen), 1)
+            self.assertIn("the calibrated preset is not available", text)
+            op_cab = rep["operating_point"]["cab"]
+            self.assertEqual(op_cab["effective"], "off")
+            self.assertIsNone(rep.get("cab"), "a Direct-Amp rig carries no cab block")
+
+    def test_a_supplied_record_classifies_once_without_acquisition(self):
+        base = calibration.load_table(TABLE, 44100)["reference_record_db"]
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, rep, seen = self._run(d, payload_obj={"record_db": list(base)})
+            self.assertEqual(rc, 0, text)
+            self.assertEqual(len(seen), 1)
+            self.assertTrue(seen[0][1].get("record_supplied"))
+            self.assertEqual(rep["record"]["source"], "supplied")
+            self.assertEqual(rep["operating_point"]["cab"]["effective"], "off")
+
+
 class WorkCacheManifestTest(unittest.TestCase):
     """The render work-dir cache is keyed by file name, so it must prove it was warmed for
     **these** inputs: `renders.json` carries the digests, and a missing or stale manifest

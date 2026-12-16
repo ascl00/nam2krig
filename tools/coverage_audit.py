@@ -37,6 +37,13 @@ Evidence rules
   read from there first, with the pre-task-07 keys kept as a fallback so old
   reports still audit. Converter revision stays ``unknown`` (never recorded).
   Human-readable logs are never parsed as an interface.
+* A recovery counts as a fallback when ``selection_attempts`` records an
+  ``unavailable:*`` outcome before the winning ``ok`` -- even when the legacy
+  Gain block carries no fallback text (task 11: compression -> map recovery).
+* Cell candidates live in ``operating_point.cell.attempts``, algorithm retries
+  in ``selection_attempts``; only the *leading* attempt rejections are attributed
+  to the initial candidate, so a later failed hot alternative never mislabels it.
+  When only the winning cascade was retained the scope is labelled honestly.
 * A report whose ``status`` is ``refused`` is a refusal, not an incomplete
   build: its ``reason`` lands in the refusal rows.
 * Results are keyed by model digest; names and private paths never reach the
@@ -111,7 +118,19 @@ def classify_report(data: dict, *, source: str = "") -> dict:
     fallback_reason = gain.get("fallback_reason")
 
     # A fallback needs evidence; a bare final mode (even h3) is not enough.
-    if fallback_reason:
+    # A recorded algorithm recovery counts even when the legacy Gain block is
+    # silent about it (task 11: compression -> H3/map recovery): evidence is a
+    # failure *before* the winning ok, so a later failed alternative never
+    # turns a direct success into a fallback.
+    recovered = False
+    for attempt in attempts:
+        outcome = str(attempt.get("outcome") or "")
+        if outcome == "ok":
+            break
+        if outcome.startswith("unavailable:"):
+            recovered = True
+            break
+    if fallback_reason or recovered:
         fallback = True
     elif requested == "auto" and final_mode in ("map", "fixed"):
         fallback = True
@@ -148,22 +167,42 @@ def classify_report(data: dict, *, source: str = "") -> dict:
     nam = _as_dict(data.get("nam"))
     table = _as_dict(data.get("table"))
 
-    # initial cell and the first candidate's rejection: structured fields first,
-    # legacy markers kept for pre-task-07 reports.
+    # initial cell and the first candidate's rejection: the recorded cell
+    # candidates come first (task 11), then the algorithm attempts' leading
+    # rejections, then legacy markers; `initial_cell_scope` labels where the
+    # value came from so a requested cell is never read as a measured candidate.
+    op_cell = _as_dict(op.get("cell"))
+    cell_attempts = [a for a in (op_cell.get("attempts") or []) if isinstance(a, dict)]
     initial_cell = None
-    if attempts and isinstance(_as_dict(attempts[0].get("selection")).get("cell"), str):
+    initial_scope = "unknown"
+    if cell_attempts and isinstance(cell_attempts[0].get("candidate"), str):
+        initial_cell = cell_attempts[0]["candidate"]
+        initial_scope = "cell-attempts"
+    elif attempts and isinstance(_as_dict(attempts[0].get("selection")).get("cell"), str):
         initial_cell = _as_dict(attempts[0]["selection"])["cell"]
+        initial_scope = "algorithm-attempt"
     elif isinstance(op.get("cell_requested"), str):
         initial_cell = op["cell_requested"]
+        initial_scope = "requested"
     elif hot.get("applied") and hot.get("from_cell"):
         initial_cell = hot["from_cell"]
+        initial_scope = "hot-clean"
     rejection = None
     for attempt in attempts:
         outcome = str(attempt.get("outcome") or "")
-        if outcome and outcome not in ("ok", "attempted"):
+        if outcome == "ok":
+            break                      # only leading rejections belong to candidate 1
+        if outcome and outcome not in ("attempted",):
             rejection = outcome
             break
-    first_rejection = rejection or fallback_reason
+    if cell_attempts:
+        # the recorded candidates own their rejection code; algorithm retries
+        # are a separate dimension and never relabel a winning first candidate
+        first_rejection = ((cell_attempts[0].get("reason")
+                            if cell_attempts[0].get("ok") is False else None)
+                           or fallback_reason)
+    else:
+        first_rejection = rejection or fallback_reason
 
     return {
         "kind": "report",
@@ -179,6 +218,7 @@ def classify_report(data: dict, *, source: str = "") -> dict:
         "fallback": fallback,
         "forced": forced,
         "initial_cell": initial_cell or "unknown",
+        "initial_cell_scope": initial_scope,
         "final_cell": gain.get("cell") if isinstance(gain.get("cell"), str) else "unknown",
         "first_candidate_rejection": first_rejection or "unknown",
         "knee_dbfs": knee if isinstance(knee, (int, float)) else None,
@@ -262,9 +302,12 @@ def config_key(row: dict) -> tuple:
     reports would otherwise collapse onto the default row of the same model
     (task 02 regression: --record-fit dropped as a duplicate of the default).
     """
+    # the fallback flag is part of the configuration: a recorded recovery must
+    # never dedup-merge with an otherwise similar direct success (task 11).
     return (row.get("gain_requested"), row.get("gain_mode_final"),
             row.get("cab_path"), row.get("ds"), bool(row.get("forced")),
-            bool(row.get("fine_fit_applied")), bool(row.get("range_fit_applied")))
+            bool(row.get("fine_fit_applied")), bool(row.get("range_fit_applied")),
+            bool(row.get("fallback")))
 
 
 def aggregate(rows: list[dict], incomplete: list[dict]) -> dict:

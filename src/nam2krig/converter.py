@@ -798,15 +798,14 @@ def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
     supplied_record = None
     if req.record_json is not None:
         try:
-            supplied_record = list(json.loads(req.record_json.read_text())["record_db"])
+            payload = json.loads(req.record_json.read_text())
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise Refusal(f"--record-json is not readable JSON ({exc})") from exc
         except OSError as exc:
             raise Refusal(f"--record-json cannot be read ({exc})") from exc
-        except (KeyError, TypeError) as exc:
-            raise Refusal('--record-json needs a "record_db" array of 256 entries') from exc
-        if len(supplied_record) != 256:
-            raise Refusal("record-json needs 256 entries")
+        if not isinstance(payload, dict) or "record_db" not in payload:
+            raise Refusal('--record-json needs a "record_db" array of 256 entries')
+        supplied_record = validate_supplied_record(payload["record_db"])
     cinfo = inspect_file(container_path)
     if not cinfo.get("valid"):
         raise Refusal(f"container is not a valid rig: {cinfo.get('errors')}")
@@ -934,6 +933,35 @@ def acquire_source_signals(loaded: LoadedInputs) -> AcquiredSignals:
             except measurements.MeasurementError:
                 pass
     return AcquiredSignals(paths=paths, obs=obs, rail=rail)
+
+
+def validate_supplied_record(values):
+    """Task 11 item 4: the supplied record is data, validated before any coercion.
+
+    Exactly 256 finite JSON numbers -- int or float, never bool, null, string,
+    object or nested array -- each convertible to float without overflow. Zero
+    and negatives are ordinary values; an unusable entry refuses here as a
+    normal refusal instead of crashing later arithmetic with a bare TypeError.
+    """
+    if isinstance(values, (str, bytes, dict)) or not isinstance(values, list):
+        raise Refusal('--record-json needs a "record_db" array of 256 entries')
+    if len(values) != 256:
+        raise Refusal("record-json needs 256 entries")
+    out: list[float] = []
+    for v in values:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise Refusal('--record-json record_db must contain only finite numbers '
+                          '(no nulls, strings, objects, booleans or nested arrays)')
+        try:
+            f = float(v)
+        except OverflowError as exc:
+            raise Refusal("--record-json record_db contains a number too large to "
+                          "convert") from exc
+        if not math.isfinite(f):
+            raise Refusal('--record-json record_db must contain only finite numbers '
+                          '(no NaN or infinity)')
+        out.append(f)
+    return out
 
 
 def ensure_growth_measurement(measured, a_req, nam_rate, work, nam_core):
@@ -1655,6 +1683,7 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
     drive_prov = loaded.drive_prov
     law_block = list(loaded.law_block)
     gain_decision = loaded.gain_decision
+    cab_decision = loaded.cab_decision
     cell_reason_initial = loaded.cell_reason_initial
     prelude_gain_mode = loaded.prelude_gain_mode
     prelude_cell_mode = loaded.prelude_cell_mode
@@ -1831,7 +1860,7 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
                         clean_ds=spec.clean_ds or req.clean_ds,
                         legacy_auto_fallback=spec.legacy_chain),
                     a_cal, obs_eff,
-                    default_preset=a_cal.default_cab_preset(asset_root=asset_root),
+                    cab_decision=cab_decision,
                     cab_add=a_cab_add, want_record=False)
             except decisions.PlanError as exc:
                 raise GainUnavailable(exc.code, str(exc)) from exc

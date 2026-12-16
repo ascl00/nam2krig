@@ -559,6 +559,151 @@ class SingleExecutionTest(FallbackCase):
         self.assertEqual(counts["growth"], 1,
                          "the fallback must measure the slope exactly once")
 
+    def test_automatic_h3_unavailable_recovers_to_the_gain_map(self):
+        # Task 11 item 1: compression composes nowhere (owner refusal), the H3 target
+        # is a completed-but-unmeasurable reference level; the bounded sequence must
+        # reach the Gain map instead of refusing on a terminal planner error.
+        import dataclasses as _dc
+        from nam2krig import decisions as dec, measurements as ms, record as rec
+
+        counts = {"harmonics": 0, "growth": 0, "compose": 0, "cascade": 0, "swell": 0}
+        real_harm, real_growth = ms.harmonics, ms.h3_growth
+        real_compose, real_cascade = rec.compose_cell_gain, dec.decide_cell_compression_auto
+        real_swell = ms.acquire_swell
+
+        def harm(*a, **k):
+            counts["harmonics"] += 1
+            level = k.get("level_dbfs", a[3] if len(a) > 3 else None)
+            out = real_harm(*a, **k)
+            if level is not None and abs(float(level) - ms.GAIN_REF_LEVEL_DBFS) < 1e-9:
+                return _dc.replace(out, h3_dbc=None)   # completed, fundamental unmeasurable
+            return out
+
+        def growth(*a, **k):
+            counts["growth"] += 1
+            return real_growth(*a, **k)
+
+        def compose(*a, **k):
+            counts["compose"] += 1
+            raise rec.RecordError("synthetic owner-level compose refusal")
+
+        def cascade(*a, **k):
+            counts["cascade"] += 1
+            return real_cascade(*a, **k)
+
+        def swell(*a, **k):
+            counts["swell"] += 1
+            return real_swell(*a, **k)
+
+        out = Path(self._shared.name) / f"h3unav{self.runs['n']}.krig"
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(ms, "harmonics", side_effect=harm), \
+             mock.patch.object(ms, "h3_growth", side_effect=growth), \
+             mock.patch.object(rec, "compose_cell_gain", side_effect=compose), \
+             mock.patch.object(dec, "decide_cell_compression_auto", side_effect=cascade), \
+             mock.patch.object(ms, "acquire_swell", side_effect=swell), \
+             contextlib.redirect_stdout(buf):
+            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                          "--work", work])
+        text = buf.getvalue()
+        self.assertEqual(rc, 0, text)
+        self.assertIn("falling back to the legacy", text)
+        self.assertIn("falling back to the source's Gain map", text)
+        self.assertNotIn("Traceback", text)
+        # one acquisition per thing, one publication
+        self.assertEqual(counts, {"harmonics": 2, "growth": 1, "compose": 1,
+                                  "cascade": 1, "swell": 1})
+        rep = json.loads(out.with_suffix(".krig.json").read_text())
+        outcomes = [a["outcome"] for a in rep["selection_attempts"]]
+        self.assertEqual(outcomes, ["unavailable:compose-rejected",
+                                    "unavailable:h3-target-unavailable", "ok"])
+        self.assertEqual(rep["gain"]["mode"], "map")
+        self.assertEqual(rep["operating_point"]["requested_gain_mode"], "auto")
+
+        # explicit --gain h3 still refuses, and never measures the growth slope
+        out2 = Path(self._shared.name) / f"h3unav-exp{self.runs['n']}.krig"
+        buf2 = io.StringIO()
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(ms, "harmonics", side_effect=harm), \
+             mock.patch.object(ms, "h3_growth", side_effect=growth), \
+             mock.patch.object(rec, "compose_cell_gain", side_effect=compose), \
+             contextlib.redirect_stdout(buf2):
+            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--gain", "h3",
+                          "--out", str(out2), "--work", work])
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", buf2.getvalue())
+        self.assertNotIn("Traceback", buf2.getvalue())
+
+    def test_a_measured_zero_h3_target_is_not_the_unavailable_code(self):
+        # task 11 keeps unavailable (None) and measured (0.0 dBc) distinct: with
+        # a completed zero the sequence never reports h3-target-unavailable.
+        import dataclasses as _dc
+        from nam2krig import measurements as ms, record as rec
+
+        real_harm = ms.harmonics
+
+        def harm_zero(*a, **k):
+            out = real_harm(*a, **k)
+            level = k.get("level_dbfs", a[3] if len(a) > 3 else None)
+            if level is not None and abs(float(level) - ms.GAIN_REF_LEVEL_DBFS) < 1e-9:
+                return _dc.replace(out, h3_dbc=0.0)   # measured zero, usable
+            return out
+
+        def compose(*a, **k):
+            raise rec.RecordError("synthetic owner-level compose refusal")
+
+        out = Path(self._shared.name) / f"h3zero{self.runs['n']}.krig"
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(ms, "harmonics", side_effect=harm_zero), \
+             mock.patch.object(rec, "compose_cell_gain", side_effect=compose), \
+             contextlib.redirect_stdout(buf):
+            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                          "--work", work])
+        rep = json.loads(out.with_suffix(".krig.json").read_text())
+        outcomes = [a["outcome"] for a in rep["selection_attempts"]]
+        self.assertNotIn("unavailable:h3-target-unavailable", outcomes)
+        self.assertEqual(rc, 0, buf.getvalue())
+
+    def test_map_also_unavailable_refuses_once_without_falling_through_to_fixed(self):
+        import dataclasses as _dc
+        from nam2krig import measurements as ms, record as rec
+
+        real_harm, real_growth = ms.harmonics, ms.h3_growth
+
+        def harm(*a, **k):
+            out = real_harm(*a, **k)
+            level = k.get("level_dbfs", a[3] if len(a) > 3 else None)
+            if level is not None and abs(float(level) - ms.GAIN_REF_LEVEL_DBFS) < 1e-9:
+                return _dc.replace(out, h3_dbc=None)
+            return out
+
+        def growth(*a, **k):
+            return _dc.replace(real_growth(*a, **k), slope_db_per_db=None)
+
+        def compose(*a, **k):
+            raise rec.RecordError("synthetic owner-level compose refusal")
+
+        out = Path(self._shared.name) / f"h3unav-flat{self.runs['n']}.krig"
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(ms, "harmonics", side_effect=harm), \
+             mock.patch.object(ms, "h3_growth", side_effect=growth), \
+             mock.patch.object(rec, "compose_cell_gain", side_effect=compose), \
+             contextlib.redirect_stdout(buf):
+            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                          "--work", work])
+        self.assertEqual(rc, 2)
+        text = buf.getvalue()
+        self.assertNotIn("Traceback", text)
+        self.assertIn("H3 growth slope is unmeasurable", text)
+        # exactly one fall-through note (compression -> legacy chain) and one
+        # (law -> map); the map refusal stands alone, no fixed-base attempt
+        self.assertEqual(len([l for l in text.splitlines()
+                              if l.startswith("note: the per-NAM Gain law")]), 1)
+        self.assertNotIn("S3 fixed Gain", text)
+
     def test_an_unavailable_h3_target_is_a_normal_refusal_not_a_traceback(self):
         from dataclasses import replace as rp
         from nam2krig import measurements as ms
