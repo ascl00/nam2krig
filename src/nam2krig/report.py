@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report formatting: the decisions rows, the refusal payload and the trace table (task 07).
+"""Report formatting: the decisions rows, the refusal payload and the trace table.
 
 The contract this module holds to:
 
@@ -20,8 +20,8 @@ The contract this module holds to:
   observation exists. A score that was not measured is "unavailable", never a
   low score; a cell that was chosen explicitly has no cascade attempts.
 
-Moved from the CLI root in task 07 (the trace/rail/class-gate contradictions
-are fixed here: the actual ordered attempts render instead of an inferred
+The report layer owns the rendered trace; the contradictions that lived in the CLI are
+fixed here: the actual ordered attempts render instead of an inferred
 "no gate / clean first"; the rail rule states the signed pre-registered rule
 instead of the invented slope/|delta| ones; passing is "passed", not
 "linear"). The root keeps calling these names.
@@ -150,7 +150,7 @@ def build_trace(report: dict, *, operating_point=None) -> list[dict]:
         rows.append({"group": group, "metric": metric, "value": value, "rule": rule,
                      "decision": decision})
 
-    # --- cabinet: measured classification vs the effective path (task 06) ------
+    # --- cabinet: measured classification vs the effective path ------
     op_cab = getattr(operating_point, "cab", None)
     if op_cab is not None:
         if op_cab.measured_class is not None or op_cab.legacy_class is not None:
@@ -192,7 +192,7 @@ def build_trace(report: dict, *, operating_point=None) -> list[dict]:
     gate = g.get("class_gate")
     gate = gate if isinstance(gate, dict) else {}
     if op_cell is not None:
-        # The actual ordered attempts (task 06), rejected candidates included.
+        # The actual ordered attempts, rejected candidates included.
         h3 = op_cell.h3_play_dbc
         thr = op_cell.gate_threshold_dbc
         add("class", "H3@playing", f"{h3:+.2f} dBc" if h3 is not None else "unavailable",

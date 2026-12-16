@@ -389,7 +389,7 @@ gain_from_compression = decisions.gain_from_compression
 
 @dataclass(frozen=True, kw_only=True)
 class SelectionSpec:
-    """One bounded selection attempt: local overlays on the request (task 08).
+    """One bounded selection attempt: local overlays on the request.
 
     The selection sequence applies these to *copies* of the request and table --
     never by rewriting argv or recursing. `legacy_chain` skips compression in the
@@ -447,7 +447,7 @@ class AttemptResult:
     op_clamped: str | None = None
     op_cell_requested: str | None = None
     op_cell_reason: str | None = None
-    # the winning attempt's *effective* decision (task 08 review): the report renders
+    # the winning attempt's *effective* decision: the report renders
     # these, never the prelude's proposal nor a failed alternative's.
     gain_decision: object = None
     law_block: tuple = ()
@@ -529,7 +529,7 @@ class RenderedSource:
 
 @dataclass
 class ComposeScratch:
-    """What one composition attempt produces (task 09b split)."""
+    """What one composition attempt produces."""
 
     record: list | None = None
     table: dict | None = None
@@ -552,7 +552,7 @@ class ComposeScratch:
 class Selected:
     """Stage 4-7: the winning attempt plus everything the build and report read.
 
-    The values are the *winning* attempt's effective decision (task 08 review):
+    The values are the *winning* attempt's effective decision:
     the Gain decision and its blockers, the guards state, the cabinet/drive rows
     of the rung that composed and the sequence's own history.
     """
@@ -676,13 +676,13 @@ def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
     gain_law = table.get("gain_law")
 
     # ---- resolve --cab auto from the source's *measured* class ---------------------
-    # The decision lives in `nam2krig.decisions.decide_cabinet` (task 06); this block keeps the
+    # The decision lives in `nam2krig.decisions.decide_cabinet`; this block keeps the
     # acquisition (the shared render, the model metadata) and applies the effective settings.
     # `amp_cab` NAMs become cab-on rigs (the legacy krig shape: a real, swappable cabinet in
     # 0x31/0x41 and the amp record derived subtractively). The class comes from the model's own
     # render (5-10 k / 1-3 k against the gain trend), which is the corpus rule — `gear_type` is
     # only 93 % right. An explicit --cab-preset with auto forces cab-on with that asset.
-    cab_decision = None   # task 06/07: the cabinet decision bundle (auto path only)
+    cab_decision = None   # the cabinet decision bundle; resolved once in stage 1
     cab_auto = None
     cab_class_render = None   # the cab-classification render, reused by S1 when present
     if req.cab == "auto":
@@ -712,8 +712,7 @@ def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
         if cab_decision.why:
             emit(f"note: {cab_decision.why}")
     else:
-        # Explicit --cab on/off/flat: capture the decision as well (task 07
-        # review) so every build shows a cabinet path in the trace, not only
+        # Explicit --cab on/off/flat: capture the decision as well so every build shows a cabinet path in the trace, not only
         # automatic ones.
         cab_decision = decisions.decide_cabinet(req.cab)
 
@@ -723,8 +722,8 @@ def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
     # base-`--ds` path only. So `auto` resolves to the law where it applies and to the fixed base
     # Gain where it does not, and the cell follows (clean only under the law).
     # The mode resolution and its applicability blockers live in
-    # `nam2krig.decisions.decide_gain_mode` (task 06); the notes render at the same points.
-    # Task 07: the decision bundle the trace/report renders. Filled by the S3
+    # `nam2krig.decisions.decide_gain_mode`; the notes render at the same points.
+    # the decision bundle the trace/report renders. Filled by the S3
     # branches below; a skipped path keeps None -- never a fabricated observation.
     op_cab = cab_decision
     op_cell = op_switch = op_knee = None
@@ -735,55 +734,14 @@ def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
     # A supplied record selects no cell at all; otherwise the resolution note says
     # why (or "explicit" when --cell named one).
 
-    off_p_flat = list(table["p_flat_db"])
-    try:
-        cab_row = cal.cab_row(req.cab, req.cab_preset, asset_root=asset_root)
-    except calibration.CalibrationError as exc:
-        raise Refusal(str(exc))
-    if cab_row is not None and cab_row.get("preset_path"):
+    rows = resolve_rung_rows(cal, cab_requested=req.cab, cab_preset=req.cab_preset,
+                             drive=req.drive, ds=req.ds, asset_root=asset_root)
+    if rows.cab_row is not None and rows.cab_row.get("preset_path"):
         # the automatically selected or flat cabinet asset is an input like any other
-        _check_input_collision(resolved, "the cabinet asset", Path(cab_row["preset_path"]))
-    # `C = p_flat(cab) - p_flat(cab off)`: the asset's contribution, which composes onto the
-    # per-Gain curve (`p_flat(cab, G) = p_flat(G) + C`). Measured to be Gain-independent to
-    # 0.5 dB over 0.34-8.6 kHz (four Gains) and `--ds`-independent to
-    # 0.009 dB rms (the table's own cab_path offset). None for the Direct-Amp path.
-    cab_add = None
-    if cab_row is not None:
-        cab_add = [round(cab_row["p_flat_db"][k] - off_p_flat[k], 6) for k in range(256)]
-    cab_add_fine = None
-    if cab_row is not None and isinstance(table.get("cab_response_fine_db"), dict):
-        by_asset = table["cab_response_fine_db"].get(
-            (cab_row.get("asset") or {}).get("sha256"))
-        if isinstance(by_asset, dict):
-            resp = by_asset.get(str(req.ds))
-            if isinstance(resp, list) and resp:
-                cab_add_fine = resp
-    if cab_row is not None:
-        # The cab-on path is a different realisation with its own flat measurement: the record
-        # target, the level rule (fixed 0 dB) and the cabinet switches come from the cab row,
-        # while the characteristic/class envelope stays the table's.
-        table = dict(table)
-        table.update({"p_flat_db": cab_row["p_flat_db"],
-                      "reference_record_db": cab_row["reference_record_db"],
-                      "level_offset_db": cab_row["level_offset_db"],
-                      "shelf_db": cab_row["shelf_db"],
-                      "hf_excess_db": cab_row.get("hf_excess_db", table.get("hf_excess_db")),
-                      "cabinet": cab_row["cabinet"],
-                      "param_units": cab_row.get("param_units") or table["param_units"]})
-    try:
-        drive_entry, drive_row = cal.drive_row(req.drive, cab_row)
-    except calibration.CalibrationError as exc:
-        raise Refusal(str(exc))
-    if drive_row is not None:
-        # `0x11` is a **pre-shaper** stage: its flat measurement has its own record target and
-        # its own reference record, taken in the path it will be played in. The class envelope
-        # and the cabinet policy stay exactly as they were.
-        table = dict(table)
-        table.update({"p_flat_db": drive_row["p_flat_db"],
-                      "reference_record_db": drive_row["reference_record_db"],
-                      "level_offset_db": drive_row["level_offset_db"],
-                      "shelf_db": drive_row["shelf_db"],
-                      "hf_excess_db": drive_row.get("hf_excess_db", table.get("hf_excess_db"))})
+        _check_input_collision(resolved, "the cabinet asset", Path(rows.cab_row["preset_path"]))
+    cab_row, cab_add, cab_add_fine = rows.cab_row, rows.cab_add, rows.cab_add_fine
+    drive_entry, drive_row = rows.drive_entry, rows.drive_row
+    table = overlay_rows(table, rows)
     drive_prov = None
     drive_prov = (drive_provision(drive_entry, drive_row)
                   if drive_entry is not None else None)
@@ -793,8 +751,7 @@ def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
     if len(di_x) < 10 * req.rate:
         raise Refusal(f"DI is {len(di_x) / req.rate:.1f} s; need at least 10 s")
     # the supplied record is parsed and validated once here; every later stage
-    # consumes the validated list (task 09 review: it was parsed twice, and a
-    # malformed payload crashed with a bare KeyError)
+    # consumes the validated list
     supplied_record = None
     if req.record_json is not None:
         try:
@@ -846,7 +803,7 @@ def check_supplied_record(loaded: LoadedInputs, *, emit=print) -> LoadedInputs:
         s0_guards = guard_values(None, record, table)
         s0_guard_reasons = check_class(None, table, s0_guards)
         emit(f"S0 ok  (record from {req.record_json}; S1-S3 skipped)")
-        # Captured at the point of selection (task 07 review): this path composes
+        # Captured at the point of selection: this path composes
         # nothing -- the rig ships the table's fixed Gain and no cell was selected.
         op_applied = int(table["params"]["1280:4"])
         op_cell_reason = "none"
@@ -903,7 +860,7 @@ def acquire_source_signals(loaded: LoadedInputs) -> AcquiredSignals:
                                rail=rail, rail_pending_refusal=True)
     fine_spec = loaded.table.get("fine")
     # The fine grid stays lazy: acquire it only when the fine fit could consume it
-    # (task 04 -- never measure what policy will not read). Acquisition goes
+    #. Acquisition goes
     # through the CLI's error-mapped seams; the typed bundle is what later stages
     # read, so every consumer gets one record per observation.
     obs = measurements.SourceMeasurements(
@@ -965,7 +922,7 @@ def validate_supplied_record(values):
 
 
 def ensure_growth_measurement(measured, a_req, nam_rate, work, nam_core):
-    """Fill `SourceMeasurements.growth` at first demand (task 10a fix).
+    """Fill `SourceMeasurements.growth` at first demand.
 
     Acquisition skips the H3 growth slope when the effective mode is compression,
     because nothing on that path reads it. The automatic fallback to the legacy
@@ -1009,8 +966,7 @@ def resolve_operating_point(loaded: LoadedInputs, *, emit=print) -> LoadedInputs
     gain_law = table.get("gain_law")
     # The console notes and applicability validations resolve with the pure mode
     # decision. The authoritative automatic chain runs per attempt inside the
-    # bounded sequence (task 09b review: planning must not precede the retries,
-    # or a composition failure would refuse before any transition could fire).
+    # bounded sequence.
     gain_decision = _decide(decisions.decide_gain_mode, req.gain, drive=req.drive,
                             record_supplied=req.record_json is not None,
                             fixed_gain=req.fixed_gain, law_present=gain_law is not None,
@@ -1142,7 +1098,7 @@ def report_source_stage(loaded: LoadedInputs, acquired: AcquiredSignals, *, emit
 
 
 def compose_supplied_record(scratch, a_req, law_block_local, supplied_record, *, emit=print):
-    """One algorithm-specific composition attempt (task 09b split).
+    """One algorithm-specific composition attempt.
 
     Every value the attempt produces lands on `scratch` (explicit fields);
     recoverable failures raise `GainUnavailable`, terminal ones `Refusal`.
@@ -1162,17 +1118,23 @@ def compose_supplied_record(scratch, a_req, law_block_local, supplied_record, *,
 
 
 
-def compose_compression_attempt(scratch, a_cab_add, a_cal, a_req, cell_mode, gain_law, nam_core, nam_rate, p_nam, req, spec, state, work, obs, op=None, *, emit=print):
-    """One algorithm-specific composition attempt (task 09b split).
+def compose_compression_attempt(env, rungs, scratch, a_req, cell_mode, gain_law,
+                               p_nam, req, spec, state, obs, op=None, *, emit=print):
+    """One algorithm-specific composition attempt.
 
     Every value the attempt produces lands on `scratch` (explicit fields);
     recoverable failures raise `GainUnavailable`, terminal ones `Refusal`.
     """
+    nam_core = env.nam_core
+    nam_rate = env.nam_rate
+    work = env.work
+    a_cal = rungs.cal
+    a_cab_add = rungs.cab_add
     # One source-only Gain curve: Gain = f(220 Hz stepped-swell compression knee).
     # The cell is still chosen by the physical cell rule (existing H3 gate/cascade), then
     # the record is composed at the compression Gain in that cell.
     cg_gate = (gain_law or {}).get("class_gate") or {}
-    # the clean-cell rung is a distinct capability of the loaded table (task 05)
+    # the clean-cell rung is a distinct capability of the loaded table
     cc = a_cal.capabilities.clean_block(scratch.table, a_req.clean_ds)
     if cc is None and a_req.clean_ds is not None:
         raise Refusal(f"no clean cell compiled at --clean-ds {a_req.clean_ds}")
@@ -1193,7 +1155,7 @@ def compose_compression_attempt(scratch, a_cab_add, a_cal, a_req, cell_mode, gai
         except Refusal:
             pass
         # The cascade decision lives in `nam2krig.decisions.decide_cell_compression_auto`
-        # (task 06): candidate order from the playing-level H3 gate, feasibility through
+        #: candidate order from the playing-level H3 gate, feasibility through
         # the original solvers, every attempt recorded with a reason code; if neither
         # candidate is viable the default high cell takes over.
         if op is not None and getattr(op, "cell", None) is not None:
@@ -1212,7 +1174,7 @@ def compose_compression_attempt(scratch, a_cab_add, a_cal, a_req, cell_mode, gai
         emit(f"   cell    auto -> {cell}  (compression Gain; H3"
               + (f"@{float(cg_gate['level_dbfs']):+.0f} {h3_play:+.2f} dBc)" if cg_gate and h3_play is not None else " unavailable)"))
     if obs is not None and getattr(obs, "swell", None) is not None:
-        swell = obs.swell.as_dict()          # acquired once, typed (task 09b)
+        swell = obs.swell.as_dict()          # acquired once, typed
     else:
         try:
             swell = measure_swell_knee(a_req.nam, nam_rate, work, nam_core=nam_core)
@@ -1300,16 +1262,27 @@ def compose_compression_attempt(scratch, a_cab_add, a_cal, a_req, cell_mode, gai
 
 
 
-def compose_h3_law_attempt(scratch, a_cab_add, a_cal, a_req, cab_prov, cell_mode, drive_prov, gain_law, json_path, measured, nam_core, nam_rate, out, p_nam, prov_path, rail, req, spec, work, obs, op=None, *, emit=print):
-    """One algorithm-specific composition attempt (task 09b split).
+def compose_h3_law_attempt(env, rungs, scratch, a_req, cell_mode, gain_law, measured,
+                          p_nam, rail, req, spec, obs, op=None, *, emit=print):
+    """One algorithm-specific composition attempt.
 
     Every value the attempt produces lands on `scratch` (explicit fields);
     recoverable failures raise `GainUnavailable`, terminal ones `Refusal`.
     """
+    nam_core = env.nam_core
+    nam_rate = env.nam_rate
+    work = env.work
+    out = env.out
+    json_path = env.json_path
+    prov_path = env.prov_path
+    cab_prov = env.cab_prov
+    drive_prov = env.drive_prov
+    a_cal = rungs.cal
+    a_cab_add = rungs.cab_add
     # The record is per-Gain: it is derived **at the Gain the law picks**
     # (`R(G) = p_nam - p_flat(G)`), which is what removes the fixed record's FR cost.
     cg = gain_law.get("class_gate") or {}
-    # the clean-cell rung is a distinct capability of the loaded table (task 05)
+    # the clean-cell rung is a distinct capability of the loaded table
     cc = a_cal.capabilities.clean_block(scratch.table, a_req.clean_ds)
     if cc is None and a_req.clean_ds is not None:
         raise Refusal(f"no clean cell compiled at --clean-ds {a_req.clean_ds}; the table has "
@@ -1342,7 +1315,7 @@ def compose_h3_law_attempt(scratch, a_cab_add, a_cal, a_req, cab_prov, cell_mode
     plan = None
     if cell == "auto":
         # The cascade decision lives in `nam2krig.decisions.decide_cell_h3_auto`
-        # (task 06): try the natural cell for the source's playing-level H3 first and
+        #: try the natural cell for the source's playing-level H3 first and
         # fall through only when that cell's law **cannot resolve** the source. A clean
         # clamp at max disqualifies; a clamping min floor is an allowed solution; a
         # high-cell clamp is unresolved; both-fail raises the combined legacy refusal.
@@ -1513,12 +1486,17 @@ def compose_h3_law_attempt(scratch, a_cab_add, a_cal, a_req, cab_prov, cell_mode
 
 
 
-def compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_block_local, nam_core, nam_rate, p_nam, req, state, work, *, obs=None, emit=print):
-    """One algorithm-specific composition attempt (task 09b split).
+def compose_fixed_map_base_attempts(env, rungs, scratch, a_req, gain_mode,
+                                   law_block_local, p_nam, req, state, *, obs=None, emit=print):
+    """One algorithm-specific composition attempt.
 
     Every value the attempt produces lands on `scratch` (explicit fields);
     recoverable failures raise `GainUnavailable`, terminal ones `Refusal`.
     """
+    nam_core = env.nam_core
+    nam_rate = env.nam_rate
+    work = env.work
+    a_cab_add = rungs.cab_add
     if a_req.fixed_gain is not None:
         sweep = compose_fixed_gain(p_nam, scratch.table, int(a_req.fixed_gain), a_cab_add,
                                    want_fine=a_req.record_fit)
@@ -1599,7 +1577,7 @@ def compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_bl
 
 
 # ---------------------------------------------------------------------------
-# Stage 4: the bounded selection sequence (task 08). Every attempt composes its
+# Stage 4: the bounded selection sequence. Every attempt composes its
 # own candidate; recoverable failures append the next finite transition from the
 # policy table; guards and the range fit ride inside the attempt. The winning
 # attempt's effective decision is what stages 5-9 read.
@@ -1608,7 +1586,7 @@ def compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_bl
 def apply_record_refinements(record, *, gain_mode, a_req, fine_spec, p_nam_fine,
                              p_flat_fine_target, cab_row, cab_add_fine, table,
                              emit=print):
-    """The optional spectral-refinement and static-EQ stages (task 10 isolation).
+    """The optional spectral-refinement and static-EQ stages.
 
     Neither runs on the normal path: the fine grid is acquired only for --record-fit
     and the EQ curve only when --record-eq-json names one, so a default build
@@ -1668,6 +1646,431 @@ def apply_record_refinements(record, *, gain_mode, a_req, fine_spec, p_nam_fine,
     return record, record_fine, record_eq
 
 
+@dataclass(frozen=True, kw_only=True)
+class ConversionEnv:
+    """The conversion-invariant inputs one attempt reads.
+
+    Stage 1 (`load_inputs`) resolves the request, the table, the calibration and
+    the cabinet decision; the render supplies measurements and paths. An attempt
+    takes this object and a `SelectionSpec` and touches nothing outside them, so
+    what a read needs is visible in its signature instead of hidden in a closure.
+    """
+
+    loaded: LoadedInputs
+    rendered: RenderedSource | None
+
+    @property
+    def req(self): return self.loaded.req
+    @property
+    def table(self): return self.loaded.table
+    @property
+    def cal(self): return self.loaded.cal
+    @property
+    def nam_rate(self): return self.loaded.nam_rate
+    @property
+    def work(self): return self.loaded.work
+    @property
+    def nam_core(self): return self.loaded.nam_core
+    @property
+    def out(self): return self.loaded.out
+    @property
+    def json_path(self): return self.loaded.json_path
+    @property
+    def prov_path(self): return self.loaded.prov_path
+    @property
+    def cab_prov(self): return self.loaded.cab_prov
+    @property
+    def drive_prov(self): return self.loaded.drive_prov
+    @property
+    def law_block(self): return list(self.loaded.law_block)
+    @property
+    def gain_decision(self): return self.loaded.gain_decision
+    @property
+    def cab_decision(self): return self.loaded.cab_decision
+    @property
+    def cell_reason_initial(self): return self.loaded.cell_reason_initial
+    @property
+    def prelude_gain_mode(self): return self.loaded.prelude_gain_mode
+    @property
+    def prelude_cell_mode(self): return self.loaded.prelude_cell_mode
+    @property
+    def s0_guards(self): return self.loaded.s0_guards
+    @property
+    def s0_guard_reasons(self): return self.loaded.s0_guard_reasons
+    @property
+    def supplied_record(self): return self.loaded.supplied_record
+    @property
+    def asset_root(self): return self.loaded.asset_root
+    @property
+    def cab_row(self): return self.loaded.cab_row
+    @property
+    def cab_add(self): return self.loaded.cab_add
+    @property
+    def cab_add_fine(self): return self.loaded.cab_add_fine
+    @property
+    def drive_entry(self): return self.loaded.drive_entry
+    @property
+    def drive_row(self): return self.loaded.drive_row
+    @property
+    def meta(self): return (self.loaded.nam_info.get("nam") or {}).get("metadata") or {}
+    @property
+    def paths(self): return self.rendered.paths if self.rendered is not None else None
+    @property
+    def obs(self): return self.rendered.obs if self.rendered is not None else None
+    @property
+    def rail(self): return self.rendered.rail if self.rendered is not None else None
+    @property
+    def h_nam(self): return self.rendered.h_nam if self.rendered is not None else None
+    @property
+    def p_nam(self): return self.rendered.p_nam if self.rendered is not None else None
+    @property
+    def fine_spec(self): return self.rendered.fine_spec if self.rendered is not None else None
+    @property
+    def p_nam_fine(self): return self.rendered.p_nam_fine if self.rendered is not None else None
+
+
+def apply_cab(row, cab):
+    """The cab-on overlay for one rung's raw row (a copy; source rows stay clean)."""
+    if cab is None:
+        return dict(row)
+    out = dict(row)
+    out.update({"p_flat_db": cab["p_flat_db"],
+                "reference_record_db": cab["reference_record_db"],
+                "level_offset_db": cab["level_offset_db"],
+                "shelf_db": cab["shelf_db"],
+                "hf_excess_db": cab.get("hf_excess_db", row.get("hf_excess_db")),
+                "cabinet": cab["cabinet"],
+                "param_units": cab.get("param_units") or row["param_units"]})
+    return out
+
+
+
+@dataclass(frozen=True, kw_only=True)
+class RungRows:
+    """One DistortionSense rung's calibration view.
+
+    The rung's own `Calibration`, its cabinet and drive rows and the overlays
+    derived from them (`C = p_flat(cab) - p_flat(cab off)` and the per-asset fine
+    response). Source rows stay immutable: every consumer copies before overlaying.
+    """
+
+    cal: object
+    cab_row: dict | None
+    cab_add: list[float] | None
+    cab_add_fine: list[float] | None
+    drive_entry: dict | None
+    drive_row: dict | None
+
+
+def resolve_rung_rows(cal, *, base=None, cab_requested="auto", cab_preset=None,
+                      drive=calibration.DRIVE_FLAT, ds=None, asset_root=None) -> RungRows:
+    """The cabinet/drive calibration for one rung.
+
+    The initial rung reuses the prelude's resolved rows verbatim (`base`); another
+    --ds is another realisation with its own cab row, its own fine-response key and
+    its own pre-shaper drive row. A missing or incompatible input refuses here, so
+    it terminates before any algorithm retry can act on it."""
+    if base is not None:
+        return base
+    try:
+        cab_row = cal.cab_row(cab_requested, cab_preset, asset_root=asset_root)
+    except calibration.CalibrationError as exc:
+        raise Refusal(str(exc)) from exc
+    off_flat = list(cal.row["p_flat_db"])
+    cab_add = None
+    if cab_row is not None:
+        cab_add = [round(cab_row["p_flat_db"][k] - off_flat[k], 6) for k in range(256)]
+    cab_add_fine = None
+    if cab_row is not None and isinstance(cal.row.get("cab_response_fine_db"), dict):
+        by_asset = cal.row["cab_response_fine_db"].get((cab_row.get("asset") or {}).get("sha256"))
+        if isinstance(by_asset, dict):
+            resp = by_asset.get(str(ds))
+            if isinstance(resp, list) and resp:
+                cab_add_fine = resp
+    try:
+        drive_entry, drive_row = cal.drive_row(drive, cab_row)
+    except calibration.CalibrationError as exc:
+        raise Refusal(str(exc)) from exc
+    return RungRows(cal=cal, cab_row=cab_row, cab_add=cab_add, cab_add_fine=cab_add_fine,
+                    drive_entry=drive_entry, drive_row=drive_row)
+
+
+def overlay_rows(table, rows: RungRows):
+    """Copy `table` and apply the rung's cabinet then drive overlays. The order is
+    the measurement path: the pre-shaper curve is measured in the cabinet path it
+    will be played in, while the characteristic envelope stays the table's."""
+    table = apply_cab(table, rows.cab_row)
+    if rows.drive_row is not None:
+        table = dict(table)
+        table.update({"p_flat_db": rows.drive_row["p_flat_db"],
+                      "reference_record_db": rows.drive_row["reference_record_db"],
+                      "level_offset_db": rows.drive_row["level_offset_db"],
+                      "shelf_db": rows.drive_row["shelf_db"],
+                      "hf_excess_db": rows.drive_row.get("hf_excess_db",
+                                                         table.get("hf_excess_db"))})
+    return table
+
+
+def compose_attempt(env, spec, state, *, emit=print):
+    """One attempt: resolve the selection for `spec`, compose it, fit it.
+
+    Module-level on purpose: the outer loop owns the bounded queue, history and
+    transition policy, while this function owns exactly one attempt and reads its
+    dependencies from `env` by name. Raises GainUnavailable for recoverable
+    failures (classified here, at the seam that knows the context), Refusal /
+    _RefusedSilently for terminal ones, and returns an AttemptResult.
+    """
+    req = env.req
+    cal = env.cal
+    nam_rate = env.nam_rate
+    work = env.work
+    nam_core = env.nam_core
+    out = env.out
+    json_path = env.json_path
+    prov_path = env.prov_path
+    cab_prov = env.cab_prov
+    drive_prov = env.drive_prov
+    law_block = env.law_block
+    gain_decision = env.gain_decision
+    cab_decision = env.cab_decision
+    cell_reason_initial = env.cell_reason_initial
+    prelude_gain_mode = env.prelude_gain_mode
+    prelude_cell_mode = env.prelude_cell_mode
+    s0_guards = env.s0_guards
+    s0_guard_reasons = env.s0_guard_reasons
+    supplied_record = env.supplied_record
+    asset_root = env.asset_root
+    cab_row = env.cab_row
+    cab_add = env.cab_add
+    cab_add_fine = env.cab_add_fine
+    drive_entry = env.drive_entry
+    drive_row = env.drive_row
+    paths = env.paths
+    obs = env.obs
+    meta = env.meta
+    rail = env.rail
+    h_nam = env.h_nam
+    p_nam = env.p_nam
+    fine_spec = env.fine_spec
+    p_nam_fine = env.p_nam_fine
+    a_req = replace(req, gain=spec.gain or req.gain, cell=spec.cell or req.cell)
+    if spec.clean_ds is not None:
+        a_req = replace(a_req, clean_ds=spec.clean_ds)
+    a_cal = cal if spec.ds is None else cal.at_ds(spec.ds)
+    # one resolution for every rung: the initial rung reuses the prelude's rows,
+    # another --ds re-resolves cab/drive/fine-response for that realisation.
+    base = None
+    if spec.ds is None:
+        base = RungRows(cal=cal, cab_row=cab_row, cab_add=cab_add,
+                        cab_add_fine=cab_add_fine, drive_entry=drive_entry,
+                        drive_row=drive_row)
+    rows = resolve_rung_rows(a_cal, base=base, cab_requested=req.cab,
+                             cab_preset=req.cab_preset, drive=req.drive,
+                             ds=spec.ds, asset_root=asset_root)
+    table = overlay_rows(a_cal.row, rows)
+    scratch = ComposeScratch()
+    scratch.table = table          # branches read and may overlay the row
+    scratch.op_cell_reason = cell_reason_initial   # provenance survives the split
+    measured: dict = {}            # dynamics metrics land later (guards)
+    law_block_local = list(law_block)
+    gain_law = table.get("gain_law")
+    if spec.gain or spec.cell or spec.legacy_chain or spec.ds or spec.clean_ds:
+        gdec = _decide(decisions.decide_gain_mode, a_req.gain, drive=a_req.drive,
+                       record_supplied=a_req.record_json is not None,
+                       fixed_gain=a_req.fixed_gain, law_present=gain_law is not None,
+                       flat_rows_present=table.get("gain_flat") is not None,
+                       table_ds=table["ds"], law_ds=(gain_law or {}).get("ds"),
+                       flat_for_ds_present=table.get("gain_flat_for_ds") is not None,
+                       legacy_auto_fallback=spec.legacy_chain)
+        gain_mode = gdec.effective
+        law_block_local = [b.text for b in gdec.law_blockers]
+        a_gain_decision = gdec
+        cell_mode, _note = _decide(decisions.resolve_cell_mode, a_req.cell,
+                                   gain_mode, a_req.gain)
+    else:
+        gain_mode, cell_mode = prelude_gain_mode, prelude_cell_mode
+        a_gain_decision = gain_decision
+    state["mode"] = gain_mode
+    # The legacy Gain map reads the H3 growth slope; the default compression
+    # path never acquires it. Measure at first demand, never before.
+    if gain_mode == "map" and obs is not None and obs.growth is None:
+        obs_eff = ensure_growth_measurement(obs, a_req, nam_rate, work, nam_core)
+    else:
+        obs_eff = obs
+    if gain_mode == "h3":
+        _decide(decisions.validate_h3_mode, table_label=a_req.table, drive=a_req.drive,
+                record_supplied=a_req.record_json is not None, law_present=gain_law is not None,
+                flat_rows_present=table.get("gain_flat") is not None, table_ds=table["ds"],
+                law_ds=(gain_law or {}).get("ds"), law_rungs=table.get("gain_law_rungs"))
+    if gain_mode == "compression":
+        _decide(decisions.validate_compression_mode, drive=a_req.drive,
+                record_supplied=a_req.record_json is not None)
+    _decide(decisions.validate_fixed_gain, a_req.fixed_gain, gain_mode,
+            a_req.record_json is not None)
+
+    op_cell_requested = req.cell
+    op_cell_reason = cell_reason_initial
+    forced_local = False
+
+    # the automatic chain resolves here, per attempt and per rung, over the
+    # typed observations; `want_record=False` leaves the composition to the
+    # attempt so every decision and every measurement happens exactly once.
+    op = None
+    if req.gain in (None, "auto") and a_req.record_json is None:
+        try:
+            op = decisions.plan_automatic(
+                decisions.AutomaticRequest(
+                    metadata_gain=meta.get("gain"), gear_type=meta.get("gear_type"),
+                    drive=a_req.drive, fixed_gain=a_req.fixed_gain,
+                    requested_cell=(spec.cell or req.cell) or "auto",
+                    clean_ds=spec.clean_ds or req.clean_ds,
+                    legacy_auto_fallback=spec.legacy_chain),
+                a_cal, obs_eff,
+                cab_decision=cab_decision,
+                cab_add=rows.cab_add, want_record=False)
+        except decisions.PlanError as exc:
+            raise GainUnavailable(exc.code, str(exc)) from exc
+        except decisions.DecisionsError as exc:
+            # sites whose old behaviour was a terminal refusal stay terminal
+            raise Refusal(str(exc)) from exc
+    if a_req.record_json is not None:
+        compose_supplied_record(scratch, a_req, law_block_local, supplied_record, emit=emit)
+    elif gain_mode == "compression":
+        compose_compression_attempt(env, rows, scratch, a_req=a_req, cell_mode=cell_mode,
+                                   gain_law=gain_law, p_nam=p_nam, req=req, spec=spec,
+                                   state=state, obs=obs_eff, op=op, emit=emit)
+    elif gain_mode == "h3":
+        compose_h3_law_attempt(env, rows, scratch, a_req=a_req, cell_mode=cell_mode,
+                               gain_law=gain_law, measured=measured, p_nam=p_nam, rail=rail,
+                               req=req, spec=spec, obs=obs_eff, op=op, emit=emit)
+    else:
+        compose_fixed_map_base_attempts(env, rows, scratch, a_req=a_req,
+                                       gain_mode=gain_mode, law_block_local=law_block_local,
+                                       p_nam=p_nam, req=req, state=state, obs=obs_eff, emit=emit)
+    record = scratch.record
+    table = scratch.table
+    gain_prov = scratch.gain_prov
+    gain_override = scratch.gain_override
+    op_cell = scratch.op_cell
+    op_switch = scratch.op_switch
+    op_knee = scratch.op_knee
+    op_raw = scratch.op_raw
+    op_applied = scratch.op_applied
+    op_clamped = scratch.op_clamped
+    p_flat_fine_target = scratch.p_flat_fine_target
+    fixed_sweep = scratch.fixed_sweep
+    guards_enforced = scratch.guards_enforced
+    record_fine = scratch.record_fine
+    record_eq = scratch.record_eq
+    op_cell_reason = scratch.op_cell_reason
+    if a_req.record_json is None:
+        record, record_fine, record_eq = apply_record_refinements(
+            record, gain_mode=gain_mode, a_req=a_req, fine_spec=fine_spec,
+            p_nam_fine=p_nam_fine, p_flat_fine_target=p_flat_fine_target,
+            cab_row=rows.cab_row, cab_add_fine=rows.cab_add_fine, table=table, emit=emit)
+        emit(f"S3 composed  bin0=0  min {min(record[1:]):+.2f}  max {max(record[1:]):+.2f} dB "
+              f"(band power, offset {float(table['level_offset_db']):+.1f}, shelf "
+              f"{float(table.get('shelf_db', 0.0)):+.2f}, "
+              + (f"cabinet {a_req.cab}: {CAB_SPLIT}" if rows.cab_row else "cabinet off") + ")")
+        # ---- guards: characteristic coverage + composed record + class ------------
+        a_measured = nam_metrics(paths["nam_out"], paths["probe_out"], nam_rate, table)
+        a_guards = guard_values(h_nam, record, table)
+        a_guard_reasons = check_class(a_measured, table, a_guards) if guards_enforced else []
+        if not guards_enforced:
+            a_guards["enforced"] = False
+            a_guards["note"] = ("reported only: the clean cell is not calibrated for the high cell's "
+                                "characteristic/composed-record envelope")
+        lim = table["guards"]
+        emit(f"   guards  d {a_guards['model_d_db']:+.2f} dB (limit "
+              f"{float(lim['model_transfer_d_max_db']):.1f})  mean "
+              f"{a_guards['record_mean_shift_db']:+.2f} dB (limit "
+              f"+-{float(lim['record_mean_shift_max_db']):.1f})  rms "
+              f"{a_guards['record_rms_dist_db']:.2f} dB (limit "
+              f"{float(lim['record_rms_dist_max_db']):.1f})")
+        emit(f"   class   ss_gain {a_measured['ss_gain_db']:+.2f} dB  crest {a_measured['crest']:.3f}  "
+              f"decay {a_measured['decay_2_8k_dbs']:.1f} dB/s (n={a_measured['decay_n']})")
+        # The characteristic envelope is a **warning by default**: it measures the
+        # distance from the Mesa-1 calibration, and the listening test found 7 of 10 refused sources
+        # rated 7-9 with 0 false accepts. Refusal is opt-in.
+        if a_guard_reasons:
+            if a_req.strict_envelope and not a_req.force:
+                for reason in a_guard_reasons:
+                    emit(f"REFUSED: {reason}")
+                emit("this source is outside the calibrated characteristic envelope/class; "
+                      "pass --force to convert anyway, or drop --strict-envelope for a warning.")
+                write_refusal(out, json_path, prov_path, a_req, rail, a_guard_reasons,
+                              a_guards, a_measured, reason="guards", cab=cab_prov,
+                              drive=drive_prov)
+                raise _RefusedSilently(" | ".join(a_guard_reasons))
+            a_guards["policy"] = "force" if a_req.force else "warn"
+            a_guards["envelope_warning"] = not a_req.force
+            if a_req.force:
+                forced_local = True
+                for reason in a_guard_reasons:
+                    emit(f"forced past: {reason}")
+            else:
+                for reason in a_guard_reasons:
+                    emit(f"WARNING: {reason}")
+                emit("continuing: this source is outside the calibrated characteristic envelope "
+                      "(a warning, not a refusal) — pass --strict-envelope to refuse, --force to "
+                      "silence")
+        else:
+            a_guards["policy"] = "ok" if not a_guard_reasons else a_guards.get("policy")
+        emit("   guards satisfied" + ("  [FORCED: values above were overridden]" if forced_local else ""))
+    else:
+        # The supplied-record path measured nothing itself: S0 computed its guards
+        # on the record verbatim, and there is no probe to characterise.
+        a_measured = {}
+        a_guards = s0_guards
+        a_guard_reasons = s0_guard_reasons
+
+    # ---- range fit: shift a record that is outside the bank's window -------------------
+    # Range fitting (`nam2krig.record.fit_record_range`) lowers an over-ceiling record and
+    # compensates with Volume; it is distinct from the optional --record-fit spectral
+    # refinement above. The arithmetic lives in the module; only the console stays here.
+    try:
+        fit = record_ops.fit_record_range(
+            record, ceiling_db=RECORD_CEILING_DB, param_units=table["param_units"],
+            units_per_db=VOLUME_UNITS_PER_DB, strict=a_req.strict_record)
+    except record_ops.RecordError as exc:
+        raise Refusal(str(exc))
+    a_fit = fit.as_dict()
+    # expose the Volume bookkeeping from the result (requested vs
+    # actually stored vs saturated at the 14-bit rail); `as_dict()` stays legacy.
+    a_fit["volume_applied"] = fit.volume_applied
+    a_fit["volume_saturated"] = fit.volume_saturated
+    if fit.applied:
+        record = fit.bins
+        table = dict(table)
+        table["param_units"] = fit.param_units
+        emit(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window {RECORD_CEILING_DB:+.0f}); "
+              f"shifted it by {fit.shift_db:.1f} dB and added {fit.volume_units} units to Volume "
+              f"({fit.volume_value}) — automatic record fit. If the source is "
+              f"hot the delivered peak can reach full scale; check the render")
+        emit("warning: a record this far above the window is the **boost sub-class** — on the "
+              "99-source corpus it held 14 of its 17 far builds (82 % recall, 9 % false flags there), "
+              "but it does not fire on railed high-cell sources, which are far the other way. "
+              "The fit recovers buildability, not the drive")
+    elif fit.skip_reason == "strict-record":
+        emit(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window "
+              f"{RECORD_CEILING_DB:+.0f}); --strict-record given, so it will not be fitted "
+              f"(the build will refuse)")
+
+    return AttemptResult(
+        spec=spec, gain_mode=gain_mode, cell_mode=cell_mode, a_req=a_req, table=table,
+        gain_prov=gain_prov, gain_override=gain_override, record=record,
+        measured=a_measured, guards=a_guards, guard_reasons=a_guard_reasons,
+        guards_enforced=guards_enforced, forced=forced_local,
+        record_offset=a_fit, fixed_sweep=fixed_sweep, p_flat_fine_target=p_flat_fine_target,
+        record_fine=record_fine, record_eq=record_eq,
+        op_cell=op_cell, op_switch=op_switch, op_knee=op_knee,
+        op_raw=op_raw, op_applied=op_applied, op_clamped=op_clamped,
+        op_cell_requested=op_cell_requested, op_cell_reason=op_cell_reason,
+        gain_decision=a_gain_decision, law_block=tuple(law_block_local),
+        cab_row=rows.cab_row, drive_entry=rows.drive_entry, drive_row=rows.drive_row)
+
+
+
 def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
                        *, emit=print) -> Selected:
     req = loaded.req
@@ -1708,7 +2111,9 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
     p_nam = rendered.p_nam if rendered is not None else None
     fine_spec = rendered.fine_spec if rendered is not None else None
     p_nam_fine = rendered.p_nam_fine if rendered is not None else None
-    # ---- S3: the selection sequence (task 08) ------------------------------------
+    env = ConversionEnv(loaded=loaded, rendered=rendered)
+
+    # ---- S3: the selection sequence ------------------------------------
     # Bounded and per-conversion: every attempt is a local SelectionSpec applied to
     # copies of the request and the table; recoverable failures append the next
     # finite transition from the policy table in `_next_transition`; input, guard,
@@ -1716,20 +2121,6 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
     # no recursion into main/_run, no process environment, no mutable global: the
     # `history` list below is the only retry state, and it logs every attempt and its
     # outcome exactly once. Identical settings are never attempted twice.
-    def apply_cab(row, cab):
-        """The cab-on overlay for one rung's raw row (a copy; source rows stay clean)."""
-        if cab is None:
-            return dict(row)
-        out = dict(row)
-        out.update({"p_flat_db": cab["p_flat_db"],
-                    "reference_record_db": cab["reference_record_db"],
-                    "level_offset_db": cab["level_offset_db"],
-                    "shelf_db": cab["shelf_db"],
-                    "hf_excess_db": cab.get("hf_excess_db", row.get("hf_excess_db")),
-                    "cabinet": cab["cabinet"],
-                    "param_units": cab.get("param_units") or row["param_units"]})
-        return out
-
     def far_for(result):
         """The far-build score for one composed attempt (advice only, as before)."""
         fit = result.record_offset
@@ -1746,256 +2137,6 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
         return f
 
     state = {"switched": False, "mode": None, "law_detail": None}
-
-    def select_and_compose(spec):
-        """One attempt: resolve the selection for `spec`, compose it, fit it.
-
-        Raises GainUnavailable for the failures the sequence may recover from
-        (classified here, at the seam that knows the context), and Refusal /
-        _RefusedSilently for the terminal ones. Returns an AttemptResult; the
-        outer loop owns the transition policy, so this function never appends.
-        """
-        a_req = replace(req, gain=spec.gain or req.gain, cell=spec.cell or req.cell)
-        if spec.clean_ds is not None:
-            a_req = replace(a_req, clean_ds=spec.clean_ds)
-        a_cal = cal if spec.ds is None else cal.at_ds(spec.ds)
-        # Cab and drive calibration resolve **for the rung being attempted** (task 08
-        # review): another --ds is another realisation with its own cab row, its own
-        # fine-response key and its own pre-shaper drive row. The initial rung is the
-        # one the prelude already resolved, so its calibration is reused verbatim.
-        if spec.ds is None:
-            a_cab_row, a_cab_add, a_cab_add_fine = cab_row, cab_add, cab_add_fine
-            a_drive_entry, a_drive_row = drive_entry, drive_row
-        else:
-            try:
-                a_cab_row = a_cal.cab_row(req.cab, req.cab_preset, asset_root=asset_root)
-            except calibration.CalibrationError as exc:
-                raise Refusal(str(exc)) from exc
-            off_flat = list(a_cal.row["p_flat_db"])
-            a_cab_add = None
-            if a_cab_row is not None:
-                a_cab_add = [round(a_cab_row["p_flat_db"][k] - off_flat[k], 6)
-                             for k in range(256)]
-            a_cab_add_fine = None
-            if a_cab_row is not None and isinstance(a_cal.row.get("cab_response_fine_db"), dict):
-                by_asset = a_cal.row["cab_response_fine_db"].get(
-                    (a_cab_row.get("asset") or {}).get("sha256"))
-                if isinstance(by_asset, dict):
-                    resp = by_asset.get(str(spec.ds))
-                    if isinstance(resp, list) and resp:
-                        a_cab_add_fine = resp
-            try:
-                a_drive_entry, a_drive_row = a_cal.drive_row(req.drive, a_cab_row)
-            except calibration.CalibrationError as exc:
-                raise Refusal(str(exc)) from exc
-        table = apply_cab(a_cal.row, a_cab_row)
-        if a_drive_row is not None:
-            table = dict(table)
-            table.update({"p_flat_db": a_drive_row["p_flat_db"],
-                          "reference_record_db": a_drive_row["reference_record_db"],
-                          "level_offset_db": a_drive_row["level_offset_db"],
-                          "shelf_db": a_drive_row["shelf_db"],
-                          "hf_excess_db": a_drive_row.get("hf_excess_db",
-                                                          table.get("hf_excess_db"))})
-        scratch = ComposeScratch()
-        scratch.table = table          # branches read and may overlay the row
-        scratch.op_cell_reason = cell_reason_initial   # provenance survives the split
-        measured: dict = {}            # dynamics metrics land later (guards)
-        law_block_local = list(law_block)
-        gain_law = table.get("gain_law")
-        if spec.gain or spec.cell or spec.legacy_chain or spec.ds or spec.clean_ds:
-            gdec = _decide(decisions.decide_gain_mode, a_req.gain, drive=a_req.drive,
-                           record_supplied=a_req.record_json is not None,
-                           fixed_gain=a_req.fixed_gain, law_present=gain_law is not None,
-                           flat_rows_present=table.get("gain_flat") is not None,
-                           table_ds=table["ds"], law_ds=(gain_law or {}).get("ds"),
-                           flat_for_ds_present=table.get("gain_flat_for_ds") is not None,
-                           legacy_auto_fallback=spec.legacy_chain)
-            gain_mode = gdec.effective
-            law_block_local = [b.text for b in gdec.law_blockers]
-            a_gain_decision = gdec
-            cell_mode, _note = _decide(decisions.resolve_cell_mode, a_req.cell,
-                                       gain_mode, a_req.gain)
-        else:
-            gain_mode, cell_mode = prelude_gain_mode, prelude_cell_mode
-            a_gain_decision = gain_decision
-        state["mode"] = gain_mode
-        # The legacy Gain map reads the H3 growth slope; the default compression
-        # path never acquires it. Measure at first demand, never before (task 10a).
-        if gain_mode == "map" and obs is not None and obs.growth is None:
-            obs_eff = ensure_growth_measurement(obs, a_req, nam_rate, work, nam_core)
-        else:
-            obs_eff = obs
-        if gain_mode == "h3":
-            _decide(decisions.validate_h3_mode, table_label=a_req.table, drive=a_req.drive,
-                    record_supplied=a_req.record_json is not None, law_present=gain_law is not None,
-                    flat_rows_present=table.get("gain_flat") is not None, table_ds=table["ds"],
-                    law_ds=(gain_law or {}).get("ds"), law_rungs=table.get("gain_law_rungs"))
-        if gain_mode == "compression":
-            _decide(decisions.validate_compression_mode, drive=a_req.drive,
-                    record_supplied=a_req.record_json is not None)
-        _decide(decisions.validate_fixed_gain, a_req.fixed_gain, gain_mode,
-                a_req.record_json is not None)
-
-        op_cell = op_switch = op_knee = None
-        op_raw = op_applied = op_clamped = None
-        op_cell_requested = req.cell
-        op_cell_reason = cell_reason_initial
-        p_flat_fine_target = fixed_sweep = record_eq = None
-        record_fine = {"applied": False}
-        guards_enforced = True
-        forced_local = False
-
-        # the automatic chain resolves here, per attempt and per rung, over the
-        # typed observations; `want_record=False` leaves the composition to the
-        # attempt so every decision and every measurement happens exactly once.
-        op = None
-        if req.gain in (None, "auto") and a_req.record_json is None:
-            try:
-                op = decisions.plan_automatic(
-                    decisions.AutomaticRequest(
-                        metadata_gain=meta.get("gain"), gear_type=meta.get("gear_type"),
-                        drive=a_req.drive, fixed_gain=a_req.fixed_gain,
-                        requested_cell=(spec.cell or req.cell) or "auto",
-                        clean_ds=spec.clean_ds or req.clean_ds,
-                        legacy_auto_fallback=spec.legacy_chain),
-                    a_cal, obs_eff,
-                    cab_decision=cab_decision,
-                    cab_add=a_cab_add, want_record=False)
-            except decisions.PlanError as exc:
-                raise GainUnavailable(exc.code, str(exc)) from exc
-            except decisions.DecisionsError as exc:
-                # sites whose old behaviour was a terminal refusal stay terminal
-                raise Refusal(str(exc)) from exc
-        if a_req.record_json is not None:
-            compose_supplied_record(scratch, a_req, law_block_local, supplied_record, emit=emit)
-        elif gain_mode == "compression":
-            compose_compression_attempt(scratch, a_cab_add, a_cal, a_req, cell_mode, gain_law, nam_core, nam_rate, p_nam, req, spec, state, work, obs_eff, op, emit=emit)
-        elif gain_mode == "h3":
-            compose_h3_law_attempt(scratch, a_cab_add, a_cal, a_req, cab_prov, cell_mode, drive_prov, gain_law, json_path, measured, nam_core, nam_rate, out, p_nam, prov_path, rail, req, spec, work, obs_eff, op, emit=emit)
-        else:
-            compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_block_local, nam_core, nam_rate, p_nam, req, state, work, obs=obs_eff, emit=emit)
-        record = scratch.record
-        table = scratch.table
-        gain_prov = scratch.gain_prov
-        gain_override = scratch.gain_override
-        op_cell = scratch.op_cell
-        op_switch = scratch.op_switch
-        op_knee = scratch.op_knee
-        op_raw = scratch.op_raw
-        op_applied = scratch.op_applied
-        op_clamped = scratch.op_clamped
-        p_flat_fine_target = scratch.p_flat_fine_target
-        fixed_sweep = scratch.fixed_sweep
-        guards_enforced = scratch.guards_enforced
-        record_fine = scratch.record_fine
-        record_eq = scratch.record_eq
-        op_cell_reason = scratch.op_cell_reason
-        if a_req.record_json is None:
-            record, record_fine, record_eq = apply_record_refinements(
-                record, gain_mode=gain_mode, a_req=a_req, fine_spec=fine_spec,
-                p_nam_fine=p_nam_fine, p_flat_fine_target=p_flat_fine_target,
-                cab_row=a_cab_row, cab_add_fine=a_cab_add_fine, table=table, emit=emit)
-            emit(f"S3 composed  bin0=0  min {min(record[1:]):+.2f}  max {max(record[1:]):+.2f} dB "
-                  f"(band power, offset {float(table['level_offset_db']):+.1f}, shelf "
-                  f"{float(table.get('shelf_db', 0.0)):+.2f}, "
-                  + (f"cabinet {a_req.cab}: {CAB_SPLIT}" if a_cab_row else "cabinet off") + ")")
-            # ---- guards: characteristic coverage + composed record + class ------------
-            a_measured = nam_metrics(paths["nam_out"], paths["probe_out"], nam_rate, table)
-            a_guards = guard_values(h_nam, record, table)
-            a_guard_reasons = check_class(a_measured, table, a_guards) if guards_enforced else []
-            if not guards_enforced:
-                a_guards["enforced"] = False
-                a_guards["note"] = ("reported only: the clean cell is not calibrated for the high cell's "
-                                    "characteristic/composed-record envelope")
-            lim = table["guards"]
-            emit(f"   guards  d {a_guards['model_d_db']:+.2f} dB (limit "
-                  f"{float(lim['model_transfer_d_max_db']):.1f})  mean "
-                  f"{a_guards['record_mean_shift_db']:+.2f} dB (limit "
-                  f"+-{float(lim['record_mean_shift_max_db']):.1f})  rms "
-                  f"{a_guards['record_rms_dist_db']:.2f} dB (limit "
-                  f"{float(lim['record_rms_dist_max_db']):.1f})")
-            emit(f"   class   ss_gain {a_measured['ss_gain_db']:+.2f} dB  crest {a_measured['crest']:.3f}  "
-                  f"decay {a_measured['decay_2_8k_dbs']:.1f} dB/s (n={a_measured['decay_n']})")
-            # The characteristic envelope is a **warning by default**: it measures the
-            # distance from the Mesa-1 calibration, and the listening test found 7 of 10 refused sources
-            # rated 7-9 with 0 false accepts. Refusal is opt-in.
-            if a_guard_reasons:
-                if a_req.strict_envelope and not a_req.force:
-                    for reason in a_guard_reasons:
-                        emit(f"REFUSED: {reason}")
-                    emit("this source is outside the calibrated characteristic envelope/class; "
-                          "pass --force to convert anyway, or drop --strict-envelope for a warning.")
-                    write_refusal(out, json_path, prov_path, a_req, rail, a_guard_reasons,
-                                  a_guards, a_measured, reason="guards", cab=cab_prov,
-                                  drive=drive_prov)
-                    raise _RefusedSilently(" | ".join(a_guard_reasons))
-                a_guards["policy"] = "force" if a_req.force else "warn"
-                a_guards["envelope_warning"] = not a_req.force
-                if a_req.force:
-                    forced_local = True
-                    for reason in a_guard_reasons:
-                        emit(f"forced past: {reason}")
-                else:
-                    for reason in a_guard_reasons:
-                        emit(f"WARNING: {reason}")
-                    emit("continuing: this source is outside the calibrated characteristic envelope "
-                          "(a warning, not a refusal) — pass --strict-envelope to refuse, --force to "
-                          "silence")
-            else:
-                a_guards["policy"] = "ok" if not a_guard_reasons else a_guards.get("policy")
-            emit("   guards satisfied" + ("  [FORCED: values above were overridden]" if forced_local else ""))
-        else:
-            # The supplied-record path measured nothing itself: S0 computed its guards
-            # on the record verbatim, and there is no probe to characterise.
-            a_measured = {}
-            a_guards = s0_guards
-            a_guard_reasons = s0_guard_reasons
-
-        # ---- range fit: shift a record that is outside the bank's window -------------------
-        # Range fitting (`nam2krig.record.fit_record_range`) lowers an over-ceiling record and
-        # compensates with Volume; it is distinct from the optional --record-fit spectral
-        # refinement above. The arithmetic lives in the module; only the console stays here.
-        try:
-            fit = record_ops.fit_record_range(
-                record, ceiling_db=RECORD_CEILING_DB, param_units=table["param_units"],
-                units_per_db=VOLUME_UNITS_PER_DB, strict=a_req.strict_record)
-        except record_ops.RecordError as exc:
-            raise Refusal(str(exc))
-        a_fit = fit.as_dict()
-        # Task 07: expose the Volume bookkeeping from the result (requested vs
-        # actually stored vs saturated at the 14-bit rail); `as_dict()` stays legacy.
-        a_fit["volume_applied"] = fit.volume_applied
-        a_fit["volume_saturated"] = fit.volume_saturated
-        if fit.applied:
-            record = fit.bins
-            table = dict(table)
-            table["param_units"] = fit.param_units
-            emit(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window {RECORD_CEILING_DB:+.0f}); "
-                  f"shifted it by {fit.shift_db:.1f} dB and added {fit.volume_units} units to Volume "
-                  f"({fit.volume_value}) — automatic record fit. If the source is "
-                  f"hot the delivered peak can reach full scale; check the render")
-            emit("warning: a record this far above the window is the **boost sub-class** — on the "
-                  "99-source corpus it held 14 of its 17 far builds (82 % recall, 9 % false flags there), "
-                  "but it does not fire on railed high-cell sources, which are far the other way. "
-                  "The fit recovers buildability, not the drive")
-        elif fit.skip_reason == "strict-record":
-            emit(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window "
-                  f"{RECORD_CEILING_DB:+.0f}); --strict-record given, so it will not be fitted "
-                  f"(the build will refuse)")
-
-        return AttemptResult(
-            spec=spec, gain_mode=gain_mode, cell_mode=cell_mode, a_req=a_req, table=table,
-            gain_prov=gain_prov, gain_override=gain_override, record=record,
-            measured=a_measured, guards=a_guards, guard_reasons=a_guard_reasons,
-            guards_enforced=guards_enforced, forced=forced_local,
-            record_offset=a_fit, fixed_sweep=fixed_sweep, p_flat_fine_target=p_flat_fine_target,
-            record_fine=record_fine, record_eq=record_eq,
-            op_cell=op_cell, op_switch=op_switch, op_knee=op_knee,
-            op_raw=op_raw, op_applied=op_applied, op_clamped=op_clamped,
-            op_cell_requested=op_cell_requested, op_cell_reason=op_cell_reason,
-            gain_decision=a_gain_decision, law_block=tuple(law_block_local),
-            cab_row=a_cab_row, drive_entry=a_drive_entry, drive_row=a_drive_row)
 
     def _next_transition(spec, gu, state):
         """The finite policy table: which transition follows which recoverable failure.
@@ -2051,7 +2192,7 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
         tried.add(key)
         history.append({"selection": spec.describe(), "outcome": "attempted"})
         try:
-            result = select_and_compose(spec)
+            result = compose_attempt(env, spec, state, emit=emit)
         except _RefusedSilently:
             history[-1]["outcome"] = "refused"
             raise
@@ -2374,7 +2515,7 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
         "metadata_written": {f"{k:#08x}": v for k, v in meta_written.items()},
         "far_score": far,
         # applied only when the alternative itself became the build; its row_ds is the
-        # rung that actually composed (task 08 review)
+        # rung that actually composed
         "hot_clean": ((dict(hot_info, applied=True, row_ds=int(table["ds"]))
                        if hot_info and attempt.spec.hot_alt is not None
                        else {"applied": False})),
@@ -2490,7 +2631,7 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
 def convert(req: Request, *, emit=print) -> int:
     """Run one conversion end to end; 0 on success, `Refusal` on any terminal outcome.
 
-    The bounded selection sequence inside stage 4 owns every retry (task 08);
+    The bounded selection sequence inside stage 4 owns every retry;
     this function only threads the stages and cleans the container scratch file.
     """
     loaded = load_inputs(req, emit=emit)

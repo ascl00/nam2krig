@@ -18,7 +18,7 @@ The two fit operations are deliberately named distinctly:
   the 256-bin record against the fine (band-power) target through the player's
   response; it lives in `nam2krig.record_fit.refine_record` and is *not*
   touched by this module. The CLI's `--fit-record` spelling is accepted for
-  compatibility and does nothing (until task 10 renames retire it).
+  compatibility and does nothing; retiring it is a separate decision.
 
 Errors are `RecordError` carrying the exact legacy refusal text; the root CLI
 maps them onto its own refusal type at the adapter boundary.

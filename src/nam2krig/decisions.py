@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The cabinet, cell and Gain decisions as pure functions (task 06).
+"""The cabinet, cell and Gain decisions as pure functions.
 
 Everything here is arithmetic over observations, table rows and request
 values: no file reads, no rendering, no environment, no CLI objects. The
@@ -43,8 +43,7 @@ The reference flow this module expresses, one decision at a time:
 :func:`plan_automatic` composes the default (auto/auto/auto) chain in one
 short function over a :class:`~nam2krig.measurements.SourceMeasurements` and
 a :class:`~nam2krig.calibration.Calibration`; it is the readable reference
-for what the CLI root wires step by step (task 09 folds the pipeline onto
-it).
+for what the CLI root wires step by step.
 
 Results are frozen dataclasses carrying **stable reason codes** so tests do
 not depend on wording; where legacy text is user-facing (refusals, report
@@ -1084,7 +1083,7 @@ class OperatingPoint:
     """What one conversion decided, captured at the decision points.
 
     The sub-results carry the observations and reason codes; this bundle is the
-    conversion-level summary (task 07 serialises it into reports). Semantics of
+    conversion-level summary. Semantics of
     the Gain fields: ``raw_gain`` is what the source's measurement asked for
     before any clamp (the compression knee rule); ``applied_gain`` is what the
     composed record actually uses; ``clamped_at`` is the clamp detail at
@@ -1134,7 +1133,7 @@ class AutomaticRequest:
     fixed_gain: int | None = None
     requested_cell: str = "auto"
     clean_ds: int | None = None
-    legacy_auto_fallback: bool = False   # the root's retry hook; task 08 owns retries
+    legacy_auto_fallback: bool = False   # the bounded retry sequence sets this; planning stays pure
 
 
 def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
@@ -1150,8 +1149,8 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
     applies development knobs like ``--h3-offset-db`` to them beforehand),
     table facts from ``cal``, and ``table``/``cab_add`` are whatever effective
     rows the caller resolved (cab-on shifts both). The CLI root wires the same
-    primitives step by step around its renders and prints; task 09 folds the
-    pipeline onto this function."""
+    primitives step by step around its renders and prints; the pipeline now runs
+    through this function instead."""
     law = cal.row.get("gain_law")
     flat_rows = cal.row.get("gain_flat")
 
@@ -1221,7 +1220,7 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
             require_clean_block(cc, for_compression=True)
         if not want_record:
             # The caller composes the record; the plan supplies the decisions only
-            # (task 09b: one authoritative chain, composed exactly once).
+            #.
             return OperatingPoint(cab=cab, gain_mode=mode, cell=cell_dec, cell_switch=sw,
                                   knee=knee, raw_gain=knee.raw_gain)
         try:
@@ -1247,7 +1246,7 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
         if h3_target_dbc is None:
             # a completed reference whose fundamental was unmeasurable is
             # *unavailable*, not a zero and not terminal: the bounded sequence
-            # falls through to the Gain map (task 11). Explicit --gain h3 never
+            # falls through to the Gain map. Explicit --gain h3 never
             # reaches this planner, so it still refuses on its own site.
             raise PlanError("h3-target-unavailable",
                             "the H3 target is unmeasurable (no fundamental in the tone render)")

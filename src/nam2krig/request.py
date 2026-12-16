@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The typed request and the derived run paths (task 09).
+"""The typed request and the derived run paths.
 
 `Request` holds *requested* values only -- omitted options stay None (for example
 `instrument`, which a custom container may later supply). Effective settings (the

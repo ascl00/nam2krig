@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The validation policy: characteristic-coverage guards and the class envelope (task 07).
+"""The validation policy: characteristic-coverage guards and the class envelope.
 
 Pure policy over measured values and table rows -- no file reads, no CLI
 objects, no rendering. The guard *numbers* (how far a source is from the
@@ -7,9 +7,8 @@ calibrated model/record) and the guard *verdicts* (which composed-record or
 class-envelope limits it crosses, with the exact legacy reason wording) are
 one decision; the report layer only formats what comes back here.
 
-Moved verbatim from the CLI root in task 07; the root re-exports the names
-(`guard_values`, `check_class`, `BAND`) so every caller and test keeps its
-symbol.
+The root re-exports these names (`guard_values`, `check_class`, `BAND`) so
+every caller and test keeps one symbol.
 """
 from __future__ import annotations
 

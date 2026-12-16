@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The converter's exception vocabulary (task 09).
+"""The converter's exception vocabulary.
 
 One refusal type for every terminal outcome, plus the two selection-sequence
 subtypes: a recoverable composition failure the bounded sequence may transition

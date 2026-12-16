@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Calibrated data access: the characterisation table, cab rows and drive rows.
 
-Task 05 of the refactor handover moved table access here so that *calibrated
-data* is separate from *record composition* (`nam2krig.record`) and from the
-policy decisions (`nam_to_krig`, task 06). Nothing in this module measures or
+Table access lives here so that *calibrated data* stays separate from *record
+composition* (`nam2krig.record`) and from the policy decisions (the CLI root).
+Nothing in this module measures or
 composes: it loads, validates and selects compiled rows, and refuses instead
 of falling back silently.
 
-Design rules (handover task 05)
--------------------------------
+Design rules
+------------
 
 * The table is loaded and validated **once per conversion**: `Calibration.load`
   parses the JSON a single time; the cell row, cab row and drive row all come
@@ -470,7 +470,7 @@ class Calibration:
         return copy.deepcopy(self.row)
 
     def at_ds(self, ds: int) -> "Calibration":
-        """A sibling bundle for another `--ds` rung from the same parse (task 08).
+        """A sibling bundle for another `--ds` rung from the same parse.
 
         The selection sequence may need a different rung (the hot-clean retry); the
         raw table is parsed once per conversion and re-validated per rung, so no

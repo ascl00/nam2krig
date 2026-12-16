@@ -43,8 +43,7 @@ both rates**. It does **not** include the renderer binary's identity — two
 cores with different behaviour sharing a work dir would trust the cache. Tone
 and swell outputs are content-keyed by model digest, stimulus parameters
 (frequency, level window, step geometry in the file names) and rate; again the
-renderer identity is not part of the key. Cache formats are unchanged by this
-extraction (handover task 04 rule).
+renderer identity is not part of the key; cache formats stay as shipped.
 
 Low-level DSP helpers stay where they are (`nam2krig.dsp_utils`,
 `nam2krig.n1_measure`); the railed-source check stays in `nam2krig.nam_source_check` —
@@ -335,7 +334,7 @@ class SourceMeasurements:
                 want_fine: bool = False, fine_spec: dict | None = None) -> "SourceMeasurements":
         """Acquire the core stages, plus optional ones **only when asked**.
 
-        Incremental acquisition contract (task 05a):
+        Incremental acquisition contract:
 
         * the core stages (`h_nam`, `p_nam`) always run;
         * each `want_*` flag gates exactly one optional stage — unrequested stages
@@ -377,7 +376,7 @@ class SourceMeasurements:
     def acquire_harmonics(self, nam: Path, nam_rate: int, work: Path, level_dbfs: float,
                           slot: str = "play",
                           nam_core: Path | None = None) -> "SourceMeasurements":
-        """Incremental acquisition (for task 06): add one H3 observation at `level_dbfs`.
+        """Incremental acquisition: add one H3 observation at `level_dbfs`.
 
         `slot` picks the field — `"ref"` fills `harmonics_ref` (the convention
         level, :data:`GAIN_REF_LEVEL_DBFS`), `"play"` fills `harmonics_play`. The
@@ -618,7 +617,7 @@ def knee_from_levels(levels_dbfs: list[float], out_dbfs: list[float]
       never does);
     * compression at -30: small-signal gain minus the gain measured at -30 dBFS
       (`None` when the small-signal reference is unavailable — never a
-      fabricated zero, task 05 review correction — or when -30 was not measured).
+      fabricated zero — or when -30 was not measured).
 
     The Gain formula that consumes the knee is policy and stays with the caller.
     """
@@ -641,7 +640,7 @@ def knee_from_levels(levels_dbfs: list[float], out_dbfs: list[float]
     for lvl, g in zip(levels_dbfs, gains):
         if abs(lvl + 30.0) < 1e-6:
             # an unavailable small-signal reference makes compression-at--30 unavailable too;
-            # never fabricate a zero from it (task 05 review correction)
+            # never fabricate a zero from it
             comp30 = None if gss is None else round(gss - g, 3)
             break
     return gss, knee, comp30
