@@ -46,6 +46,8 @@ LEGACY_SCHEMAS = ("nam-krig-char/1", "nam-krig-char/2", "nam-krig-char/3",
                   "nam-krig-char/4", "nam-krig-char/5", "nam-krig-char/6")
 DEFAULT_DS = 14336   # 4 dB less DistortionSense than the rail: the owner's hardware noise floor
 DRIVE_FLAT = "flat"
+#: The compiled cab asset `--cab auto` ships when it is on disk (else the first preset row).
+DEFAULT_CAB_ASSET = "Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
 DEFAULT_GUARDS = {"model_transfer_d_max_db": 6.0,
                   "record_mean_shift_max_db": 4.0,
                   "record_rms_dist_max_db": 8.0}
@@ -72,6 +74,15 @@ def _resolve(path, asset_root: Path | None = None) -> Path:
 
 
 # --------------------------------------------------------------------------- cells
+def select_law(raw: dict, ds: int) -> dict | None:
+    """The legacy H3 Gain law that applies at `ds`: this rung's compiled block, else the
+    table's base fallback. Single source of truth — the cell-row validation and
+    `Capabilities.has_h3_law` must agree by construction.
+    """
+    per_rung = (raw.get("gain_law_ds") or {}).get(str(ds))
+    return per_rung if per_rung is not None else raw.get("gain_law")
+
+
 def _validate_cell(raw: dict, rate: int, ds: int) -> dict:
     """Select and validate this run's cell row from a parsed table (exact legacy rules)."""
     schema = raw.get("schema")
@@ -111,10 +122,7 @@ def _validate_cell(raw: dict, rate: int, ds: int) -> dict:
     row["guards"]["class"] = dict(raw.get("class") or {})
     row["table_schema"] = schema
     # the law is compiled per `--ds` rung; fall back to the base block when this rung has none
-    law = raw.get("gain_law")
-    per_law = (raw.get("gain_law_ds") or {}).get(str(ds))
-    if per_law is not None:
-        law = per_law
+    law = select_law(raw, ds)
     flat = raw.get("gain_flat")
     per_flat = (raw.get("gain_flat_ds") or {}).get(str(ds))
     if per_flat is not None:
@@ -158,9 +166,14 @@ class Capabilities:
     * `h3_law_rungs`      rungs where the legacy H3 Gain law has rows (per-rung
                           blocks or the base fallback);
     * `flat_rungs`        rungs with per-Gain `p_flat(Gain)` rows (`gain_flat_ds`);
-    * `has_h3_law`        a law applies at this rung (per-rung or base fallback);
-    * `flat_for_ds`       the per-Gain rows measured at exactly this rung
-                          (`None` when there are none — composing a per-Gain record
+    * `has_h3_law`        the legacy H3 Gain law actually **applies at the requested
+                          DS**: the selected law's own compiled `ds` must equal it —
+                          the same condition the CLI enforces for `--gain h3`.
+                          (The loader still returns the base law as a fallback for
+                          compression's class gate; that behaviour is unchanged —
+                          this field answers applicability, not fallback availability.)
+    * `flat_for_ds`       the per-Gain block measured at exactly this rung
+                          (`None` when there is none — composing a per-Gain record
                           from another rung's rows is a different realisation).
 
     Compression can compose at a setting without a matching legacy H3 law: the
@@ -173,24 +186,28 @@ class Capabilities:
     h3_law_rungs: tuple[int, ...]
     flat_rungs: tuple[int, ...]
     has_h3_law: bool
-    flat_for_ds: list | None
+    flat_for_ds: dict | None
 
     @classmethod
     def from_raw(cls, raw: dict, ds: int) -> "Capabilities":
-        per_rung = (raw.get("gain_law_ds") or {}).get(str(ds))
-        base_law = raw.get("gain_law")
-        has_law = per_rung is not None or base_law is not None
         # every rung the table carries law rows for, plus the base block's own rung
         law_rungs = {int(k) for k in (raw.get("gain_law_ds") or {})}
+        base_law = raw.get("gain_law")
         if base_law is not None:
             law_rungs.add(int(base_law.get("ds", DEFAULT_DS)))
+        # Applicability mirrors the CLI's --gain h3 condition exactly: the selected
+        # law (this rung's block, else the base fallback) applies only when its own
+        # compiled ds equals the requested one. The loader keeps returning the base
+        # law regardless — compression's class gate still uses it.
+        law = select_law(raw, ds)
+        applies = law is not None and int(law.get("ds", DEFAULT_DS)) == ds
         return cls(ds=ds,
                    clean_rungs=tuple(sorted((int(k) for k in (raw.get("clean_ds") or {})),
                                             reverse=True)),
                    h3_law_rungs=tuple(sorted(law_rungs, reverse=True)),
                    flat_rungs=tuple(sorted((int(k) for k in (raw.get("gain_flat_ds") or {})),
                                            reverse=True)),
-                   has_h3_law=has_law,
+                   has_h3_law=applies,
                    flat_for_ds=(raw.get("gain_flat_ds") or {}).get(str(ds)))
 
     def clean_block(self, row: dict, requested_ds: int | None) -> dict | None:
@@ -378,6 +395,33 @@ def load_drive_row(table_path: Path, rate: int, ds: int, drive: str,
     return _drive_row_from_raw(raw, table_path.name, rate, ds, drive, cab_row)
 
 
+def _default_cab_preset_from_raw(raw: dict, ds: int,
+                                 asset_root: Path | None = None) -> Path | None:
+    """The compiled cab asset `--cab auto` ships: `DEFAULT_CAB_ASSET`, else the first preset row.
+
+    Returns None when the asset file is **not on disk** (a public checkout does not carry the
+    cabinet presets: they are user-supplied assets, like the reference DI). `auto` then builds a
+    Direct-Amp rig with the model's own cabinet baked into the record, which is the valid path for
+    a cabinet-in NAM; an explicit `--cab on --cab-preset` still refuses a missing asset.
+    """
+    rows = [r for r in (raw.get("cabs") or []) if r.get("kind") == "preset"]
+    if not rows:
+        return None
+    rows.sort(key=lambda r: int(r.get("ds", DEFAULT_DS)) != int(ds))
+    named = [r for r in rows if (r.get("asset") or {}).get("name") == DEFAULT_CAB_ASSET]
+    pick = (named or rows)[0]
+    path = (pick.get("asset") or {}).get("path")
+    resolved = _resolve(path, asset_root) if path else None
+    return resolved if resolved is not None and resolved.is_file() else None
+
+
+def default_cab_preset(table_path: Path, ds: int,
+                       asset_root: Path | None = None) -> Path | None:
+    """Standalone default-preset lookup (one parse per call); see `Calibration.default_cab_preset`."""
+    return _default_cab_preset_from_raw(json.loads(Path(table_path).read_text()),
+                                        ds, asset_root)
+
+
 # ---------------------------------------------------------------------------- bundle
 @dataclass(frozen=True)
 class Calibration:
@@ -409,6 +453,11 @@ class Calibration:
                 asset_root: Path | None = None) -> dict | None:
         """The compiled cab row for this run's (`--cab`, asset) — from the shared parse."""
         return _cab_row_from_raw(self._raw, self.rate, self.ds, cab, preset, asset_root)
+
+    def default_cab_preset(self, asset_root: Path | None = None) -> Path | None:
+        """The compiled cab asset this run's `--cab auto` ships — from the shared parse,
+        so an automatic conversion reads the table exactly once."""
+        return _default_cab_preset_from_raw(self._raw, self.ds, asset_root)
 
     def drive_row(self, drive: str,
                   cab_row: dict | None) -> tuple[dict | None, dict | None]:

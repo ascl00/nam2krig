@@ -90,6 +90,17 @@ class KneeCalculationTest(unittest.TestCase):
         self.assertIsNone(gss, "no levels at <= -90 dBFS: reference unavailable, not zero")
         self.assertAlmostEqual(knee, -77.667, places=2)
 
+    def test_unavailable_small_signal_makes_compression_at_30_unavailable(self):
+        # A -30 dBFS level is measured but the small-signal reference (<= -90) is not:
+        # compression-at--30 must be unavailable (None), never a fabricated zero.
+        levels = [-60.0 + 2.0 * k for k in range(16)]      # -60..-30, includes -30
+        out_db = [lvl + 10.0 for lvl in levels]            # constant gain: slope 1, no knee
+        gss, knee, comp30 = ms.knee_from_levels(levels, out_db)
+        self.assertIsNone(gss)
+        self.assertIsNone(knee)
+        self.assertIsNone(comp30,
+                          "unavailable reference must not fabricate a zero compression figure")
+
     def test_mismatched_pairs_are_an_error(self):
         with self.assertRaises(ms.MeasurementError):
             ms.knee_from_levels([-100.0, -98.0], [0.0])
@@ -336,6 +347,73 @@ class RailMeasurementTest(unittest.TestCase):
         self.assertAlmostEqual(rec.delta_db, -1.42)
         self.assertFalse(hasattr(rec, "railed"),
                          "the verdict is policy; the record carries observations only")
+
+
+class SourceMeasurementsOptionalStagesTest(unittest.TestCase):
+    """Rail and HF observations join the bundle; optional stages stay lazy."""
+
+    def _collect(self, **flags):
+        with mock.patch.object(ms.m, "rd", return_value=np.zeros(44100 * 2)):
+            return ms.SourceMeasurements.collect(
+                Path("x.nam"), Path("d.wav"), Path("p.wav"), 44100, 44100, Path("w"),
+                render={"nam_out": Path("n.wav"), "probe_out": Path("p.wav")}, **flags)
+
+    def test_rail_and_hf_are_skipped_until_requested(self):
+        sm = self._collect()
+        self.assertIsNone(sm.rail, "skipped stages are None, not zero/unavailable")
+        self.assertIsNone(sm.hf)
+
+    def test_hf_unavailable_is_reported_with_a_reason(self):
+        short = np.zeros(100)          # far below the 2 s minimum
+        with mock.patch.object(ms.m, "rd", return_value=short):
+            sm = ms.SourceMeasurements.collect(
+                Path("x.nam"), Path("d.wav"), Path("p.wav"), 44100, 44100, Path("w"),
+                render={"nam_out": Path("n.wav"), "probe_out": Path("p.wav")}, want_hf=True)
+        self.assertIsNotNone(sm.hf, "requested stage is present")
+        self.assertIsNone(sm.hf.ratio_db)      # unavailable ...
+        self.assertIn("shorter", sm.hf.reason)  # ... with a reason
+
+    def test_rail_observations_come_from_the_rail_module(self):
+        result = dict(OK_RAIL)
+        with mock.patch("nam2krig.nam_source_check.check", return_value=result) as spy:
+            sm = self._collect(want_rail=True)
+        spy.assert_called_once()
+        self.assertIsNotNone(sm.rail)
+        self.assertAlmostEqual(sm.rail.delta_db, result["delta_db"])
+        self.assertFalse(hasattr(sm.rail, "railed"),
+                         "the record carries observations; the verdict stays policy")
+
+    def test_fine_power_is_collected_only_with_spec_and_flag(self):
+        fine = {"bands": [[100.0, 200.0]], "centres_hz": [150.0], "rate": 44100}
+        with mock.patch.object(ms.m, "rd", return_value=np.zeros(44100 * 3)):
+            sm = ms.SourceMeasurements.collect(
+                Path("x.nam"), Path("d.wav"), Path("p.wav"), 44100, 44100, Path("w"),
+                render={"nam_out": Path("n.wav"), "probe_out": Path("p.wav")},
+                want_fine=True, fine_spec=fine)
+            skipped = ms.SourceMeasurements.collect(
+                Path("x.nam"), Path("d.wav"), Path("p.wav"), 44100, 44100, Path("w"),
+                render={"nam_out": Path("n.wav"), "probe_out": Path("p.wav")})
+            no_spec = ms.SourceMeasurements.collect(
+                Path("x.nam"), Path("d.wav"), Path("p.wav"), 44100, 44100, Path("w"),
+                render={"nam_out": Path("n.wav"), "probe_out": Path("p.wav")}, want_fine=True)
+        self.assertIsNotNone(sm.p_nam_fine, "requested with its spec: acquired")
+        self.assertIsNone(skipped.p_nam_fine, "not requested: skipped")
+        self.assertIsNone(no_spec.p_nam_fine, "requested without a spec: unavailable")
+
+    def test_acquire_harmonics_adds_one_observation_incrementally(self):
+        sentinel = ms.Harmonics(hz=1102.5, level_dbfs=-30.0, nam_rate=44100,
+                                fundamental_dbfs=-10.0, h3_dbc=-20.0,
+                                window_s=(0.35, 0.95), tone_s=1.2)
+        base = self._collect()
+        with mock.patch.object(ms, "harmonics", return_value=sentinel) as spy:
+            updated = base.acquire_harmonics(Path("x.nam"), 44100, Path("w"), -30.0,
+                                             slot="play")
+        spy.assert_called_once()
+        self.assertIs(updated.harmonics_play, sentinel)
+        self.assertIsNone(base.harmonics_play, "the original bundle is untouched")
+        self.assertIsNone(updated.harmonics_ref)
+        with self.assertRaises(ValueError):
+            base.acquire_harmonics(Path("x.nam"), 44100, Path("w"), -30.0, slot="nope")
 
 
 if __name__ == "__main__":

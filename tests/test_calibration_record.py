@@ -8,8 +8,10 @@ the two distinctly named fit operations, and the capability distinctions.
 from __future__ import annotations
 
 import contextlib
+import contextlib
 import copy
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -94,6 +96,39 @@ class CandidateSwitchingTest(unittest.TestCase):
 
 
 class CapabilitiesTest(unittest.TestCase):
+    # Explicit expected values against the shipped table (task 05a review): a law
+    # applies at a rung only when the selected law's own compiled ds equals it —
+    # per-rung blocks exist for 16383/14336; at lower rungs the loader falls back
+    # to the base law (ds 16383), which compression's class gate still uses, but
+    # that fallback is NOT applicability at the requested DS.
+    EXPECTED_H3_LAW = {16383: True, 14336: True, 12288: False, 10240: False, 8192: False}
+
+    def test_all_five_shipped_rungs_have_the_expected_law_applicability(self):
+        if not TABLE.is_file():
+            self.skipTest("table absent")
+        for ds, expected in self.EXPECTED_H3_LAW.items():
+            with self.subTest(ds=ds):
+                caps = cal.Calibration.load(TABLE, 44100, ds).capabilities
+                self.assertEqual(caps.has_h3_law, expected)
+
+    def test_all_five_shipped_rungs_keep_the_other_capabilities_consistent(self):
+        if not TABLE.is_file():
+            self.skipTest("table absent")
+        for ds in nk.DS_LADDER:
+            with self.subTest(ds=ds):
+                c = cal.Calibration.load(TABLE, 44100, ds)
+                row = nk.load_table(TABLE, 44100, ds)
+                caps = c.capabilities
+                self.assertEqual(caps.ds, ds)
+                # the loader's fallback behaviour is preserved even where the law
+                # does not apply at this rung (compression's class gate uses it)
+                self.assertIsNotNone(row["gain_law"])
+                self.assertIsInstance(caps.flat_for_ds, dict | type(None))
+                self.assertIs(caps.flat_for_ds is None, ds not in caps.flat_rungs)
+                self.assertEqual(
+                    caps.clean_rungs,
+                    tuple(sorted((int(k) for k in (row.get("clean_ds") or {})), reverse=True)))
+
     def test_rungs_and_laws_are_distinct_capabilities(self):
         raw = {"clean_ds": {"12288": {"rows": []}},
                "gain_law_ds": {"16383": {"ds": 16383}},
@@ -171,6 +206,30 @@ class RangeFitTest(unittest.TestCase):
         self.assertEqual(result.param_units["1280"][3], 16383, "stored value clamps at the rail")
         self.assertEqual(result.volume_value, 16383)
 
+    def test_volume_saturation_exposes_requested_applied_and_flag(self):
+        record = [0.0] + [47.0] * 255          # shift 5 dB -> 3500 units
+        result = rec.fit_record_range(record, param_units=self._units(volume=16000))
+        self.assertTrue(result.applied)
+        self.assertEqual(result.volume_units, 3500)
+        self.assertEqual(result.volume_before, 16000)
+        self.assertEqual(result.volume_requested, 19500)
+        self.assertEqual(result.param_units["1280"][3], 16383, "stored value clamps at the rail")
+        self.assertEqual(result.volume_value, 16383)
+        self.assertEqual(result.volume_applied, 383)
+        self.assertTrue(result.volume_saturated)
+        # legacy report shape is untouched
+        self.assertEqual(list(result.as_dict()), ["applied", "shift_db", "volume_units",
+                                                  "before_max_db", "before_mean_db",
+                                                  "before_min_db"])
+
+    def test_unsaturated_fit_reports_the_exact_compensation(self):
+        record = [0.0] + [45.0] * 255
+        result = rec.fit_record_range(record, param_units=self._units(volume=8000))
+        self.assertFalse(result.volume_saturated)
+        self.assertEqual(result.volume_before, 8000)
+        self.assertEqual(result.volume_requested, 8000 + result.volume_units)
+        self.assertEqual(result.volume_applied, result.volume_units)
+
     def test_missing_writable_volume_field_is_an_error(self):
         record = [0.0] + [45.0] * 255
         with self.assertRaises(rec.RecordError) as ctx:
@@ -203,6 +262,66 @@ class FitNamingTest(unittest.TestCase):
         self.assertTrue(req.fit_record)          # spelling still accepted (until task 10)
         req2 = nk.parse_request(["--nam", "a.nam", "--out", "a.krig", "--record-fit"])
         self.assertTrue(req2.record_fit)         # the real experiment's flag
+
+
+class FineInterpolationTest(unittest.TestCase):
+    """Fine calibration interpolation runs only when spectral refinement is enabled."""
+
+    def _table_with_fine_rows(self):
+        table = _flat_table()
+        for r in table["gain_flat_for_ds"]["rows"]:
+            r["p_flat_fine_db"] = [1.0, 2.0]
+        return table
+
+    def test_fixed_gain_skips_the_fine_grid_when_disabled(self):
+        table = self._table_with_fine_rows()
+        p_nam = [0.0] + [20.0] * 255
+        on = rec.compose_fixed_gain(p_nam, table, 9000)            # default: enabled
+        off = rec.compose_fixed_gain(p_nam, table, 9000, want_fine=False)
+        self.assertIsNotNone(on["p_flat_fine_db"])
+        self.assertEqual(len(on["p_flat_fine_db"]), 2)
+        self.assertIsNone(off["p_flat_fine_db"])
+        self.assertEqual(on["record"], off["record"])              # the record never depends on it
+
+    def test_cell_gain_skips_the_fine_grid_when_disabled(self):
+        table = self._table_with_fine_rows()
+        cc = {"rows": [{"gain": 2000, "p_flat_db": [0.0] + [-4.0] * 255,
+                        "p_flat_fine_db": [3.0, 4.0]},
+                       {"gain": 8000, "p_flat_db": [0.0] + [-6.0] * 255,
+                        "p_flat_fine_db": [3.0, 4.0]}],
+              "gain_min": 2000, "gain_max": 8000, "level_offset_db": 0.0, "shelf_db": 0.0}
+        p_nam = [0.0] + [10.0] * 255
+        on = rec.compose_cell_gain(p_nam, table, "clean", cc, 5000)
+        off = rec.compose_cell_gain(p_nam, table, "clean", cc, 5000, want_fine=False)
+        self.assertIsNotNone(on["p_flat_fine_db"])
+        self.assertIsNone(off["p_flat_fine_db"])
+
+
+class CollisionProtectionTest(unittest.TestCase):
+    """Outputs must never alias the renderer or a selected cabinet asset (disposable files)."""
+
+    def test_out_cannot_alias_the_renderer(self):
+        with tempfile.TemporaryDirectory() as d:
+            core = Path(d) / "render"
+            core.write_bytes(b"#!/bin/sh\nexit 0\n")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = nk.main(["--nam", str(Path(d) / "x.nam"), "--out", str(core),
+                              "--cab", "off", "--nam-core", str(core)])
+            self.assertEqual(rc, 2)
+            self.assertIn("would overwrite an input", buf.getvalue())
+            self.assertIn("--nam-core", buf.getvalue())
+
+    def test_helper_labels_the_auto_selected_asset(self):
+        with tempfile.TemporaryDirectory() as d:
+            asset = Path(d) / "cab.kpreset"
+            asset.write_bytes(b"asset")
+            req = nk.parse_request(["--nam", str(Path(d) / "x.nam"), "--out", str(asset)])
+            paths = nk.resolve_paths(req)
+            with self.assertRaises(nk.Refusal) as ctx:
+                nk._check_input_collision(paths, "the cabinet asset", asset)
+            self.assertIn("would overwrite an input", str(ctx.exception))
+            self.assertIn("the cabinet asset", str(ctx.exception))
 
 
 class AdapterMappingTest(unittest.TestCase):

@@ -296,6 +296,18 @@ class Dynamics:
 
 
 @dataclass(frozen=True, kw_only=True)
+class HFRatio:
+    """The measured 5-10 kHz / 1-3 kHz band-power ratio [dB] for cabinet classification.
+
+    `ratio_db` is `None` when the render was too short to measure (unavailable);
+    `reason` says why. An absent `HFRatio` stage means *skipped*, not zero.
+    """
+
+    ratio_db: float | None
+    reason: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class SourceMeasurements:
     """What one acquisition pass produced. `None` = the stage was **skipped**
     (never requested or not applicable); within a stage, `None` fields mean
@@ -310,23 +322,42 @@ class SourceMeasurements:
     harmonics_play: Harmonics | None = None        # playing-level H3
     swell: SwellMeasurement | None = None          # compression knee stage
     growth: H3Growth | None = None                 # legacy map stage only
+    rail: RailMeasurement | None = None            # railed-source observations (no verdict)
+    hf: HFRatio | None = None                      # cabinet-classification HF ratio
 
     @classmethod
     def collect(cls, nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
                 work: Path, nam_core: Path | None = None,
                 render: dict | None = None,
                 want_dynamics: bool = False, flat_probe_rms_dbfs: float | None = None,
-                want_swell: bool = False, want_growth: bool = False) -> "SourceMeasurements":
+                want_swell: bool = False, want_growth: bool = False,
+                want_rail: bool = False, want_hf: bool = False,
+                want_fine: bool = False, fine_spec: dict | None = None) -> "SourceMeasurements":
         """Acquire the core stages, plus optional ones **only when asked**.
 
-        `render` reuses an existing work-dir render (cabinet classification and
-        measurement share one); otherwise the stage renders it. Optional stages
-        are never acquired just to fill a report.
+        Incremental acquisition contract (task 05a):
+
+        * the core stages (`h_nam`, `p_nam`) always run;
+        * each `want_*` flag gates exactly one optional stage — unrequested stages
+          stay `None` (*skipped*), never zero or a fabricated value;
+        * `render` reuses an existing work-dir render (cabinet classification and
+          measurement share one); otherwise the stage renders it;
+        * the fine-power stage needs its table spec: pass both `want_fine=True`
+          and `fine_spec` (a missing/unusable spec leaves the field *unavailable*,
+          i.e. `None`);
+        * harmonics are per-level measurements with a **policy input** (which level
+          is "playing"), so they are not a collect flag: add them incrementally
+          with :meth:`acquire_harmonics` (or compose the result with
+          `dataclasses.replace` and :func:`harmonics`).
+
+        Optional stages are never acquired just to fill a report.
         """
         paths = render if render is not None else render_work(
             nam, di, probe, nam_rate, rate, work, nam_core=nam_core)
         out = cls(h_nam=h1_transfer(paths["nam_out"], di),
-                  p_nam=band_power(paths["nam_out"]))
+                  p_nam=band_power(paths["nam_out"]),
+                  p_nam_fine=(fine_band_power(paths["nam_out"], fine_spec)
+                              if want_fine and isinstance(fine_spec, dict) else None))
         if want_dynamics:
             out = replace(out, dynamics=dynamics(
                 paths["nam_out"], paths.get("probe_out"), nam_rate, flat_probe_rms_dbfs))
@@ -334,7 +365,29 @@ class SourceMeasurements:
             out = replace(out, swell=acquire_swell(nam, nam_rate, work, nam_core=nam_core))
         if want_growth:
             out = replace(out, growth=h3_growth(nam, nam_rate, work, nam_core=nam_core))
+        if want_rail:
+            from . import nam_source_check as _nsc  # local: the rail module stays independent
+            out = replace(out, rail=RailMeasurement.from_result(
+                _nsc.check(nam, di, nam_core=nam_core)))
+        if want_hf:
+            ratio, reason = hf_ratio(paths["nam_out"], rate)
+            out = replace(out, hf=HFRatio(ratio_db=ratio, reason=reason))
         return out
+
+    def acquire_harmonics(self, nam: Path, nam_rate: int, work: Path, level_dbfs: float,
+                          slot: str = "play",
+                          nam_core: Path | None = None) -> "SourceMeasurements":
+        """Incremental acquisition (for task 06): add one H3 observation at `level_dbfs`.
+
+        `slot` picks the field — `"ref"` fills `harmonics_ref` (the convention
+        level, :data:`GAIN_REF_LEVEL_DBFS`), `"play"` fills `harmonics_play`. The
+        playing level itself is a policy input and stays with the caller: this
+        method acquires, it never decides. Returns a new bundle; `self` is unchanged.
+        """
+        if slot not in ("ref", "play"):
+            raise ValueError(f"unknown harmonics slot {slot!r} (want 'ref' or 'play')")
+        rec = harmonics(nam, nam_rate, work, level_dbfs=level_dbfs, nam_core=nam_core)
+        return replace(self, **{"harmonics_ref" if slot == "ref" else "harmonics_play": rec})
 
 
 # ------------------------------------------------------------------ acquisition
@@ -564,7 +617,8 @@ def knee_from_levels(levels_dbfs: list[float], out_dbfs: list[float]
       0.5, linearly interpolated between interval midpoints (`None` when it
       never does);
     * compression at -30: small-signal gain minus the gain measured at -30 dBFS
-      (0.0 stands in for an unavailable small-signal reference, as before).
+      (`None` when the small-signal reference is unavailable — never a
+      fabricated zero, task 05 review correction — or when -30 was not measured).
 
     The Gain formula that consumes the knee is policy and stays with the caller.
     """
@@ -586,7 +640,9 @@ def knee_from_levels(levels_dbfs: list[float], out_dbfs: list[float]
     comp30 = None
     for lvl, g in zip(levels_dbfs, gains):
         if abs(lvl + 30.0) < 1e-6:
-            comp30 = round((gss if gss is not None else 0.0) - g, 3)
+            # an unavailable small-signal reference makes compression-at--30 unavailable too;
+            # never fabricate a zero from it (task 05 review correction)
+            comp30 = None if gss is None else round(gss - g, 3)
             break
     return gss, knee, comp30
 
