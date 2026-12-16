@@ -31,10 +31,14 @@ Evidence rules
 * A final Gain mode of ``h3`` **alone never proves a fallback**: a fallback is
   counted only when the report carries ``gain.fallback_reason`` or an explicit
   ``auto`` request resolved to ``map``/``fixed``.
-* Data the JSON cannot establish is reported as ``unknown``, never guessed:
-  converter revision, the initially requested cell, and the first candidate's
-  rejection reason are not in build reports (task 07 supplies structured
-  events). Human-readable logs are never parsed as an interface.
+* Structured fields win over legacy ones: since task 07/08 reports carry
+  ``operating_point`` and ``selection_attempts``, the requested Gain mode,
+  the initially requested cell and the first candidate's rejection reason are
+  read from there first, with the pre-task-07 keys kept as a fallback so old
+  reports still audit. Converter revision stays ``unknown`` (never recorded).
+  Human-readable logs are never parsed as an interface.
+* A report whose ``status`` is ``refused`` is a refusal, not an incomplete
+  build: its ``reason`` lands in the refusal rows.
 * Results are keyed by model digest; names and private paths never reach the
   summary output.
 * Zero observations on a small sample never justify removing a fallback.
@@ -71,8 +75,16 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _gain_requested(gain: dict):
-    """The requested Gain mode, or None when the report cannot establish it."""
+def _gain_requested(data: dict):
+    """The requested Gain mode, or None when the report cannot establish it.
+
+    Prefers the structured ``operating_point.requested_gain_mode`` (task 07+);
+    falls back to the legacy ``gain.requested`` / ``gain.requested_gain`` keys.
+    """
+    value = _as_dict(data.get("operating_point")).get("requested_gain_mode")
+    if isinstance(value, str) and value:
+        return value
+    gain = _as_dict(data.get("gain"))
     for key in ("requested", "requested_gain"):
         value = gain.get(key)
         if isinstance(value, str) and value:
@@ -84,10 +96,17 @@ def _as_dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def _attempts(data: dict) -> list:
+    value = data.get("selection_attempts")
+    return [a for a in value if isinstance(a, dict)] if isinstance(value, list) else []
+
+
 def classify_report(data: dict, *, source: str = "") -> dict:
     """Turn one build report into an audit row. Never raises on odd data."""
     gain = _as_dict(data.get("gain"))
-    requested = _gain_requested(gain)
+    requested = _gain_requested(data)
+    attempts = _attempts(data)
+    op = _as_dict(data.get("operating_point"))
     final_mode = gain.get("mode") if isinstance(gain.get("mode"), str) else "unknown"
     fallback_reason = gain.get("fallback_reason")
 
@@ -129,6 +148,23 @@ def classify_report(data: dict, *, source: str = "") -> dict:
     nam = _as_dict(data.get("nam"))
     table = _as_dict(data.get("table"))
 
+    # initial cell and the first candidate's rejection: structured fields first,
+    # legacy markers kept for pre-task-07 reports.
+    initial_cell = None
+    if attempts and isinstance(_as_dict(attempts[0].get("selection")).get("cell"), str):
+        initial_cell = _as_dict(attempts[0]["selection"])["cell"]
+    elif isinstance(op.get("cell_requested"), str):
+        initial_cell = op["cell_requested"]
+    elif hot.get("applied") and hot.get("from_cell"):
+        initial_cell = hot["from_cell"]
+    rejection = None
+    for attempt in attempts:
+        outcome = str(attempt.get("outcome") or "")
+        if outcome and outcome not in ("ok", "attempted"):
+            rejection = outcome
+            break
+    first_rejection = rejection or fallback_reason
+
     return {
         "kind": "report",
         "complete": data.get("schema") == BUILD_SCHEMA
@@ -142,9 +178,9 @@ def classify_report(data: dict, *, source: str = "") -> dict:
         "gain_value": gain.get("value"),
         "fallback": fallback,
         "forced": forced,
-        "initial_cell": hot.get("from_cell") if hot.get("applied") else "unknown",
+        "initial_cell": initial_cell or "unknown",
         "final_cell": gain.get("cell") if isinstance(gain.get("cell"), str) else "unknown",
-        "first_candidate_rejection": fallback_reason or "unknown",
+        "first_candidate_rejection": first_rejection or "unknown",
         "knee_dbfs": knee if isinstance(knee, (int, float)) else None,
         "knee_missing": knee_missing,
         "gain_clamped_at": gain.get("clamped_at"),
@@ -200,6 +236,15 @@ def load_reports(paths: list[Path]) -> tuple[list[dict], list[dict]]:
             continue
         if not isinstance(data, dict) or data.get("schema") != BUILD_SCHEMA:
             incomplete.append({"source": Path(path).name, "reason": "not a build report"})
+            continue
+        if data.get("status") == "refused":
+            # a refusal writes its own report; it is a refused build, not an
+            # incomplete one (task 10a review).
+            rows.append(classify_refusal(
+                {"model_sha256": _as_dict(data.get("nam")).get("sha256"),
+                 "exit": data.get("exit"),
+                 "reason": data.get("reason") or data.get("reasons")},
+                source=Path(path).name))
             continue
         row = classify_report(data, source=Path(path).name)
         if row["complete"]:

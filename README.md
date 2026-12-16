@@ -91,6 +91,11 @@ The converter selects the amp settings automatically. Generated rigs are
 classified as guitar by default. Use `--instrument bass` or
 `--instrument acoustic` to change the classification.
 
+`--help` groups the options: everyday conversions need only the first group;
+the advanced and compatibility/research groups cover renderers, caches,
+strict policies and the isolated experiments (legacy Gain strategies,
+spectral refinement, static EQ), none of which a normal build touches.
+
 Alongside `out/amp.krig`
 it writes `amp.krig.json` with measurements and `amp.krig.provenance.txt`
 with build details. Use `--verbose` to trace decisions and `--help` to list options.

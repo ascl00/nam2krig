@@ -355,6 +355,32 @@ their reference data except for instrument selection. The exports also
 contain a trailing `0x701E` event whose purpose is unknown. The generator
 omits it pending a playback comparison.
 
+## What the measurements do
+
+Three roles, and a build's sound depends on which side of them a measurement sits:
+
+| Role | Measurements | Effect on the rig |
+|---|---|---|
+| **Drive the sound** | band-power record target (NAM render against the DI, 86 Hz-15.5 kHz); compression knee (220 Hz stepped swell) for the automatic Gain rule; both H3 measurements - the reference-level target and the playing-level H3 - feed the default cell-feasibility cascade (class gate, H3 order); cabinet and drive rows; fixed/base Gain on legacy paths | these decide what is written into the rig |
+| **Only warn** | rail check; characteristic envelope / class guard; far-build score on the default path | none unless `--strict-rail` / `--strict-envelope` / `--force` changes policy; they annotate the report and the console |
+| **Legacy or isolated** | `--gain h3` / `map` / `flat` strategies; `--record-fit` spectral refinement; `--record-eq-json`; supplied records (`--record-json`); the hot-clean retry; the fine grid it refines against | not part of the default composition, but the automatic fallback chain can invoke the legacy strategies after a compression failure; a default build performs no extra render or measurement for them |
+
+The far-build score is warn-only on the default path, but with the isolated
+hot-clean retry enabled it can switch the cell - it is not strictly warning.
+
+Automatic range compensation is level policy, not sound shaping: above ~+42 dB
+the record is shifted down by the minimum and an equal amount added to amp
+Volume. The compensation is capped by the available Volume range, so on extreme
+curves the level is not guaranteed to be preserved. `--record-fit` is different - it refines the record's spectral shape
+against the fine band-power grid through the player's minimum-phase response
+model, an opt-in experiment isolated behind `apply_record_refinements`.
+
+Options are grouped in `--help` (everyday / advanced / compatibility and
+research). Every accepted spelling still parses, equals-style included;
+`--fit-record` remains a compatibility no-op. The research group lists the
+isolated experiments above: none is removed or changed by default here, and a
+removal needs corpus evidence plus a separate decision.
+
 ## Warnings and refusals
 
 | Signal | Meaning | Response |

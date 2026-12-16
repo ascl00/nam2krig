@@ -517,6 +517,48 @@ class SingleExecutionTest(FallbackCase):
         self.assertIn("falling back to the legacy", text)
         self.assertNotIn("Traceback", text)
 
+    def test_the_automatic_fallback_measures_growth_lazily_once(self):
+        # Task 10a blocker: at rungs where compression composes fine, acquisition
+        # skips the H3 growth slope because nothing on that path reads it. The
+        # fallback to the legacy Gain map does read it, so the slope must be
+        # measured at first demand -- never before, never twice.
+        from nam2krig import measurements as ms, record as rec
+
+        counts = {"growth": 0}
+        real_growth = ms.h3_growth
+
+        def counted_growth(*a, **k):
+            counts["growth"] += 1
+            return real_growth(*a, **k)
+
+        base = ["--nam", str(NAM), "--di", str(DI), "--ds", "12288", "--cab",
+                "off", "--work", str(self.work)]
+
+        out = Path(self._shared.name) / f"lazyg{self.runs['n']}.krig"
+        buf = io.StringIO()
+        with mock.patch.object(ms, "h3_growth", side_effect=counted_growth), \
+             contextlib.redirect_stdout(buf):
+            rc = nk.main(base + ["--out", str(out)])
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertEqual(counts["growth"], 0,
+                         "the compression path must not measure the growth slope")
+
+        def boom(*a, **k):
+            raise rec.RecordError("synthetic owner-level compose refusal")
+
+        out2 = Path(self._shared.name) / f"lazyg-fb{self.runs['n']}.krig"
+        buf2 = io.StringIO()
+        with mock.patch.object(ms, "h3_growth", side_effect=counted_growth), \
+             mock.patch.object(rec, "compose_cell_gain", side_effect=boom), \
+             contextlib.redirect_stdout(buf2):
+            rc = nk.main(base + ["--out", str(out2)])
+        text = buf2.getvalue()
+        self.assertEqual(rc, 0, text)
+        self.assertIn("falling back to the legacy", text)
+        self.assertNotIn("Traceback", text)
+        self.assertEqual(counts["growth"], 1,
+                         "the fallback must measure the slope exactly once")
+
     def test_an_unavailable_h3_target_is_a_normal_refusal_not_a_traceback(self):
         from dataclasses import replace as rp
         from nam2krig import measurements as ms

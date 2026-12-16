@@ -936,6 +936,21 @@ def acquire_source_signals(loaded: LoadedInputs) -> AcquiredSignals:
     return AcquiredSignals(paths=paths, obs=obs, rail=rail)
 
 
+def ensure_growth_measurement(measured, a_req, nam_rate, work, nam_core):
+    """Fill `SourceMeasurements.growth` at first demand (task 10a fix).
+
+    Acquisition skips the H3 growth slope when the effective mode is compression,
+    because nothing on that path reads it. The automatic fallback to the legacy
+    Gain map does read it, so the slope is measured here -- at the point of first
+    demand, never eagerly and never inside the pure planner -- which keeps every
+    measurement gated on what policy actually consumes, at most once per build.
+    """
+    if measured.growth is not None:
+        return measured
+    return replace(measured, growth=measurements.h3_growth(
+        a_req.nam, nam_rate, work, nam_core=nam_core))
+
+
 def _swell_obs(d: dict) -> "measurements.SwellMeasurement":
     """The legacy swell dict into the typed record (pairs stay acquisition-only)."""
     levels = list(d["levels_dbfs"])
@@ -1470,7 +1485,7 @@ def compose_h3_law_attempt(scratch, a_cab_add, a_cal, a_req, cab_prov, cell_mode
 
 
 
-def compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_block_local, nam_core, nam_rate, p_nam, req, state, work, *, emit=print):
+def compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_block_local, nam_core, nam_rate, p_nam, req, state, work, *, obs=None, emit=print):
     """One algorithm-specific composition attempt (task 09b split).
 
     Every value the attempt produces lands on `scratch` (explicit fields);
@@ -1493,8 +1508,13 @@ def compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_bl
               f"record, p_flat row {sweep['p_flat_row']['between']}"
               + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
     elif gain_mode == "map":
-        # The single Gain rule: one continuous map from the source's own H3 growth slope.
-        slope_measure = measure_h3_growth(a_req.nam, nam_rate, work, nam_core=nam_core)
+        # The single Gain rule: one continuous map from the source's own H3 growth
+        # slope. The slope is already in hand when upstream acquired it lazily for
+        # the same effective mode; otherwise measure here.
+        if obs is not None and obs.growth is not None:
+            slope_measure = obs.growth.as_dict()
+        else:
+            slope_measure = measure_h3_growth(a_req.nam, nam_rate, work, nam_core=nam_core)
         map_slope = slope_measure["slope_db_per_db"]
         if map_slope is None:
             raise Refusal("the H3 growth slope is unmeasurable (no fundamental in the "
@@ -1556,6 +1576,69 @@ def compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_bl
 # policy table; guards and the range fit ride inside the attempt. The winning
 # attempt's effective decision is what stages 5-9 read.
 # ---------------------------------------------------------------------------
+
+def apply_record_refinements(record, *, gain_mode, a_req, fine_spec, p_nam_fine,
+                             p_flat_fine_target, cab_row, cab_add_fine, table,
+                             emit=print):
+    """The optional spectral-refinement and static-EQ stages (task 10 isolation).
+
+    Neither runs on the normal path: the fine grid is acquired only for --record-fit
+    and the EQ curve only when --record-eq-json names one, so a default build
+    performs no extra measurement or render. The **automatic range compensation**
+    every build applies (an over-ceiling record shifted down with equal Volume
+    compensation) lives in `fit_record_encoding`, not here: it is level policy,
+    while --record-fit refines spectral shape. Returns (record, record_fine,
+    record_eq); a supplied record skips both.
+    """
+    record_fine = {"applied": False}
+    record_eq = None
+    if a_req.record_json is None:
+        # ---- fine spectral refinement (optional stage; never measure what policy will not read)
+        if (gain_mode == "compression" and a_req.record_fit
+                and isinstance(fine_spec, dict)
+                and p_nam_fine is not None and p_flat_fine_target is not None
+                and a_req.record_eq_json is None
+                and a_req.record_json is None):
+            centres = fine_spec.get("centres_hz") or []
+            pf = list(p_flat_fine_target)
+            if cab_row is not None:
+                if (cab_add_fine is not None and len(cab_add_fine) == len(pf)):
+                    pf = [x + y for x, y in zip(pf, cab_add_fine)]
+                else:
+                    pf = None
+            if (pf is not None and len(centres) == len(pf) == len(p_nam_fine)
+                    and abs(float(table.get("shelf_db", 0.0))) <= 1e-9):
+                level = float(table.get("level_offset_db", 0.0))
+                target_fine = [p_nam_fine[i] - pf[i] + level for i in range(len(centres))]
+                # The reference DI carries little energy below ~86 Hz, so pure power weighting
+                # lets the fit trade the sub-first-bin band (60-86 Hz) away for the 100-160 Hz
+                # region. A +10 dB weight floor for bands below 90 Hz keeps the fit's residual
+                # near the old point-sampled record's while retaining most of the 86-8000 gain.
+                fit_weights = [v + RECORD_FIT_LOW_BOOST_DB if c < RECORD_FIT_LOW_HZ else v
+                               for v, c in zip(p_nam_fine, centres)]
+                rec2, info = rf.refine_record(
+                    record, target_fine, fit_weights, centres,
+                    int(fine_spec.get("rate", a_req.rate)),
+                    fine_spec.get("bin1_response_db"))
+                record_fine = info
+                if info.get("applied"):
+                    record = rec2
+                    emit(f"   record fine  {info['n_bands']} bands 86-8000 Hz: predicted residual "
+                          f"{info['fit_rms_before_db']:.2f} -> {info['fit_rms_after_db']:.2f} dB; "
+                          f"record change rms {info['rms_change_db']:.2f} dB "
+                          f"(max {info['max_change_db']:.2f})")
+        if a_req.record_eq_json is not None:
+            try:
+                eq_spec = json.loads(Path(a_req.record_eq_json).read_text())
+            except (OSError, json.JSONDecodeError) as exc:
+                raise Refusal(f"--record-eq-json: cannot read {a_req.record_eq_json} ({exc})")
+            record, record_eq = apply_record_eq(record, eq_spec, a_req.rate)
+            record_eq["path"] = str(a_req.record_eq_json)
+            emit(f"note: --record-eq-json applied ({record_eq['points']} points, "
+                  f"{record_eq['min_db']:+.2f} .. {record_eq['max_db']:+.2f} dB, mean removed "
+                  f"{record_eq['mean_removed_db']:+.2f})")
+    return record, record_fine, record_eq
+
 
 def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
                        *, emit=print) -> Selected:
@@ -1708,6 +1791,12 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
             gain_mode, cell_mode = prelude_gain_mode, prelude_cell_mode
             a_gain_decision = gain_decision
         state["mode"] = gain_mode
+        # The legacy Gain map reads the H3 growth slope; the default compression
+        # path never acquires it. Measure at first demand, never before (task 10a).
+        if gain_mode == "map" and obs is not None and obs.growth is None:
+            obs_eff = ensure_growth_measurement(obs, a_req, nam_rate, work, nam_core)
+        else:
+            obs_eff = obs
         if gain_mode == "h3":
             _decide(decisions.validate_h3_mode, table_label=a_req.table, drive=a_req.drive,
                     record_supplied=a_req.record_json is not None, law_present=gain_law is not None,
@@ -1741,7 +1830,7 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
                         requested_cell=(spec.cell or req.cell) or "auto",
                         clean_ds=spec.clean_ds or req.clean_ds,
                         legacy_auto_fallback=spec.legacy_chain),
-                    a_cal, obs,
+                    a_cal, obs_eff,
                     default_preset=a_cal.default_cab_preset(asset_root=asset_root),
                     cab_add=a_cab_add, want_record=False)
             except decisions.PlanError as exc:
@@ -1752,11 +1841,11 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
         if a_req.record_json is not None:
             compose_supplied_record(scratch, a_req, law_block_local, supplied_record, emit=emit)
         elif gain_mode == "compression":
-            compose_compression_attempt(scratch, a_cab_add, a_cal, a_req, cell_mode, gain_law, nam_core, nam_rate, p_nam, req, spec, state, work, obs, op, emit=emit)
+            compose_compression_attempt(scratch, a_cab_add, a_cal, a_req, cell_mode, gain_law, nam_core, nam_rate, p_nam, req, spec, state, work, obs_eff, op, emit=emit)
         elif gain_mode == "h3":
-            compose_h3_law_attempt(scratch, a_cab_add, a_cal, a_req, cab_prov, cell_mode, drive_prov, gain_law, json_path, measured, nam_core, nam_rate, out, p_nam, prov_path, rail, req, spec, work, obs, op, emit=emit)
+            compose_h3_law_attempt(scratch, a_cab_add, a_cal, a_req, cab_prov, cell_mode, drive_prov, gain_law, json_path, measured, nam_core, nam_rate, out, p_nam, prov_path, rail, req, spec, work, obs_eff, op, emit=emit)
         else:
-            compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_block_local, nam_core, nam_rate, p_nam, req, state, work, emit=emit)
+            compose_fixed_map_base_attempts(scratch, a_cab_add, a_req, gain_mode, law_block_local, nam_core, nam_rate, p_nam, req, state, work, obs=obs_eff, emit=emit)
         record = scratch.record
         table = scratch.table
         gain_prov = scratch.gain_prov
@@ -1774,50 +1863,10 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
         record_eq = scratch.record_eq
         op_cell_reason = scratch.op_cell_reason
         if a_req.record_json is None:
-            # ---- fine spectral refinement (optional stage; never measure what policy will not read)
-            if (gain_mode == "compression" and a_req.record_fit
-                    and isinstance(fine_spec, dict)
-                    and p_nam_fine is not None and p_flat_fine_target is not None
-                    and a_req.record_eq_json is None
-                    and a_req.record_json is None):
-                centres = fine_spec.get("centres_hz") or []
-                pf = list(p_flat_fine_target)
-                if a_cab_row is not None:
-                    if (a_cab_add_fine is not None and len(a_cab_add_fine) == len(pf)):
-                        pf = [x + y for x, y in zip(pf, a_cab_add_fine)]
-                    else:
-                        pf = None
-                if (pf is not None and len(centres) == len(pf) == len(p_nam_fine)
-                        and abs(float(table.get("shelf_db", 0.0))) <= 1e-9):
-                    level = float(table.get("level_offset_db", 0.0))
-                    target_fine = [p_nam_fine[i] - pf[i] + level for i in range(len(centres))]
-                    # The reference DI carries little energy below ~86 Hz, so pure power weighting
-                    # lets the fit trade the sub-first-bin band (60-86 Hz) away for the 100-160 Hz
-                    # region. A +10 dB weight floor for bands below 90 Hz keeps the fit's residual
-                    # near the old point-sampled record's while retaining most of the 86-8000 gain.
-                    fit_weights = [v + RECORD_FIT_LOW_BOOST_DB if c < RECORD_FIT_LOW_HZ else v
-                                   for v, c in zip(p_nam_fine, centres)]
-                    rec2, info = rf.refine_record(
-                        record, target_fine, fit_weights, centres,
-                        int(fine_spec.get("rate", a_req.rate)),
-                        fine_spec.get("bin1_response_db"))
-                    record_fine = info
-                    if info.get("applied"):
-                        record = rec2
-                        emit(f"   record fine  {info['n_bands']} bands 86-8000 Hz: predicted residual "
-                              f"{info['fit_rms_before_db']:.2f} -> {info['fit_rms_after_db']:.2f} dB; "
-                              f"record change rms {info['rms_change_db']:.2f} dB "
-                              f"(max {info['max_change_db']:.2f})")
-            if a_req.record_eq_json is not None:
-                try:
-                    eq_spec = json.loads(Path(a_req.record_eq_json).read_text())
-                except (OSError, json.JSONDecodeError) as exc:
-                    raise Refusal(f"--record-eq-json: cannot read {a_req.record_eq_json} ({exc})")
-                record, record_eq = apply_record_eq(record, eq_spec, a_req.rate)
-                record_eq["path"] = str(a_req.record_eq_json)
-                emit(f"note: --record-eq-json applied ({record_eq['points']} points, "
-                      f"{record_eq['min_db']:+.2f} .. {record_eq['max_db']:+.2f} dB, mean removed "
-                      f"{record_eq['mean_removed_db']:+.2f})")
+            record, record_fine, record_eq = apply_record_refinements(
+                record, gain_mode=gain_mode, a_req=a_req, fine_spec=fine_spec,
+                p_nam_fine=p_nam_fine, p_flat_fine_target=p_flat_fine_target,
+                cab_row=a_cab_row, cab_add_fine=a_cab_add_fine, table=table, emit=emit)
             emit(f"S3 composed  bin0=0  min {min(record[1:]):+.2f}  max {max(record[1:]):+.2f} dB "
                   f"(band power, offset {float(table['level_offset_db']):+.1f}, shelf "
                   f"{float(table.get('shelf_db', 0.0)):+.2f}, "
