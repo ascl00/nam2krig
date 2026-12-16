@@ -566,10 +566,16 @@ class SingleExecutionTest(FallbackCase):
         import dataclasses as _dc
         from nam2krig import decisions as dec, measurements as ms, record as rec
 
-        counts = {"harmonics": 0, "growth": 0, "compose": 0, "cascade": 0, "swell": 0}
+        counts = {"harmonics": 0, "growth": 0, "compose": 0, "cascade": 0, "swell": 0,
+                  "planner": 0}
         real_harm, real_growth = ms.harmonics, ms.h3_growth
         real_compose, real_cascade = rec.compose_cell_gain, dec.decide_cell_compression_auto
         real_swell = ms.acquire_swell
+        real_planner = dec.plan_automatic
+
+        def planner(*a, **k):
+            counts["planner"] += 1
+            return real_planner(*a, **k)
 
         def harm(*a, **k):
             counts["harmonics"] += 1
@@ -603,17 +609,22 @@ class SingleExecutionTest(FallbackCase):
              mock.patch.object(rec, "compose_cell_gain", side_effect=compose), \
              mock.patch.object(dec, "decide_cell_compression_auto", side_effect=cascade), \
              mock.patch.object(ms, "acquire_swell", side_effect=swell), \
+             mock.patch.object(dec, "plan_automatic", side_effect=planner), \
              contextlib.redirect_stdout(buf):
             rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
                           "--work", work])
         text = buf.getvalue()
         self.assertEqual(rc, 0, text)
+        # the planner serves the attempts whose strategy it decides: compression
+        # and the H3 retry, never the map retry whose result would be discarded
+        # (task 12a review)
+        self.assertEqual(counts["planner"], 2)
         self.assertIn("falling back to the legacy", text)
         self.assertIn("falling back to the source's Gain map", text)
         self.assertNotIn("Traceback", text)
         # one acquisition per thing, one publication
         self.assertEqual(counts, {"harmonics": 2, "growth": 1, "compose": 1,
-                                  "cascade": 1, "swell": 1})
+                                  "cascade": 1, "swell": 1, "planner": 2})
         rep = json.loads(out.with_suffix(".krig.json").read_text())
         outcomes = [a["outcome"] for a in rep["selection_attempts"]]
         self.assertEqual(outcomes, ["unavailable:compose-rejected",

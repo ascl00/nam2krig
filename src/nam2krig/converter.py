@@ -1912,11 +1912,15 @@ def compose_attempt(env, spec, state, *, emit=print):
     op_cell_reason = cell_reason_initial
     forced_local = False
 
-    # the automatic chain resolves here, per attempt and per rung, over the
-    # typed observations; `want_record=False` leaves the composition to the
-    # attempt so every decision and every measurement happens exactly once.
+    # The automatic chain resolves here, per attempt and per rung, over the typed
+    # observations; `want_record=False` leaves the composition to the attempt so
+    # every decision and every measurement happens exactly once. The planner is
+    # invoked only for the strategies it decides (compression, and the H3 retry of
+    # an automatic request): a map/flat attempt would discard its OperatingPoint,
+    # so re-planning there would be a second decision of the same kind (task 12a).
     op = None
-    if req.gain in (None, "auto") and a_req.record_json is None:
+    if (req.gain in (None, "auto") and a_req.record_json is None
+            and gain_mode in ("compression", "h3")):
         try:
             op = decisions.plan_automatic(
                 decisions.AutomaticRequest(
@@ -2074,43 +2078,18 @@ def compose_attempt(env, spec, state, *, emit=print):
 def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
                        *, emit=print) -> Selected:
     req = loaded.req
-    table = loaded.table
-    cal = loaded.cal
-    nam_rate = loaded.nam_rate
-    work = loaded.work
-    nam_core = loaded.nam_core
-    out = loaded.out
-    json_path = loaded.json_path
-    prov_path = loaded.prov_path
     cab_prov = loaded.cab_prov
     drive_prov = loaded.drive_prov
     law_block = list(loaded.law_block)
     gain_decision = loaded.gain_decision
-    cab_decision = loaded.cab_decision
-    cell_reason_initial = loaded.cell_reason_initial
-    prelude_gain_mode = loaded.prelude_gain_mode
-    prelude_cell_mode = loaded.prelude_cell_mode
-    s0_guards = loaded.s0_guards
-    s0_guard_reasons = loaded.s0_guard_reasons
-    supplied_record = loaded.supplied_record
-    asset_root = loaded.asset_root
     cab_row = loaded.cab_row
-    cab_add = loaded.cab_add
-    cab_add_fine = loaded.cab_add_fine
     drive_entry = loaded.drive_entry
     drive_row = loaded.drive_row
     rail_status = rendered.rail_status if rendered is not None else "skipped"
     rail_warning = rendered.rail_warning if rendered is not None else None
     rail_reasons = list(rendered.rail_reasons) if rendered is not None else []
-    paths = rendered.paths if rendered is not None else None
-    obs = rendered.obs if rendered is not None else None
-    meta = (loaded.nam_info.get("nam") or {}).get("metadata") or {}
     rail = rendered.rail if rendered is not None else None
     forced = loaded.forced_s0 or (rendered is not None and rendered.forced_rail)
-    h_nam = rendered.h_nam if rendered is not None else None
-    p_nam = rendered.p_nam if rendered is not None else None
-    fine_spec = rendered.fine_spec if rendered is not None else None
-    p_nam_fine = rendered.p_nam_fine if rendered is not None else None
     env = ConversionEnv(loaded=loaded, rendered=rendered)
 
     # ---- S3: the selection sequence ------------------------------------
@@ -2244,26 +2223,10 @@ def select_and_compose(loaded: LoadedInputs, rendered: RenderedSource | None,
         break
 
     # ---- the winning attempt's values feed S4 and the report ------------------------------
-    record = winner.record
-    table = winner.table
-    gain_prov = winner.gain_prov
-    gain_override = winner.gain_override
     measured = winner.measured
     guards = winner.guards
     guard_reasons = winner.guard_reasons
     forced = forced or winner.forced
-    record_offset = winner.record_offset
-    fixed_sweep = winner.fixed_sweep
-    p_flat_fine_target = winner.p_flat_fine_target
-    record_fine = winner.record_fine
-    record_eq = winner.record_eq
-    op_cell = winner.op_cell
-    op_switch = winner.op_switch
-    op_knee = winner.op_knee
-    op_raw, op_applied, op_clamped = (winner.op_raw, winner.op_applied,
-                                      winner.op_clamped)
-    op_cell_requested = winner.op_cell_requested
-    op_cell_reason = winner.op_cell_reason
     gain_mode = winner.gain_mode
     cell_mode = winner.cell_mode
     guards_enforced = winner.guards_enforced

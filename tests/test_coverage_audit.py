@@ -29,14 +29,15 @@ def report(nam_sha=SHA_A, table_sha="t" * 64, *, mode="compression", requested=N
            cell="high", cab_mode="on", cab_chosen="on", cab_present=True, ds=14336,
            forced=False, fallback_reason=None, knee=-50.0, output_sha=None,
            hot_clean=None, record_fit=None, record_fine=None, clamped_at=None,
-           schema=ca.BUILD_SCHEMA, drop_keys=(), op=None, attempts=None):
+           schema=ca.BUILD_SCHEMA, drop_keys=(), op=None, attempts=None,
+           gain_value=9818):
     data = {
         "schema": schema,
         "nam": {"sha256": nam_sha},
         "table": {"sha256": table_sha},
         "ds": ds,
         "forced": forced,
-        "gain": {"mode": mode, "value": 9818, "cell": cell,
+        "gain": {"mode": mode, "value": gain_value, "cell": cell,
                  "clamped_at": clamped_at},
         "cab": ({"mode": cab_mode} if cab_present else None),
         "cab_auto": {"chosen": cab_chosen},
@@ -145,6 +146,43 @@ class Task11AuditTest(unittest.TestCase):
             rows, incomplete = ca.load_reports([Path(d)])
         self.assertEqual([r["kind"] for r in rows], ["refusal"])
         self.assertEqual(len(incomplete), 1)
+
+    def test_cell_selection_is_a_configuration_dimension(self):
+        # task 12a review: a forced clean cell and the default high build are
+        # different configurations even when every other field matches
+        a = ca.classify_report(report(cell="high"))
+        b = ca.classify_report(report(cell="clean"))
+        for order in ([a, b], [b, a]):
+            summary = ca.aggregate(order, [])
+            self.assertEqual(summary["unique_models_configurations"], 2)
+            self.assertEqual(summary["duplicates_dropped"], 0)
+
+    def test_pinned_gain_is_a_configuration_dimension(self):
+        # flat base Gain and an explicitly pinned Gain share request and mode
+        a = ca.classify_report(report(mode="fixed", gain_value=12000))
+        b = ca.classify_report(report(mode="fixed", gain_value=9000))
+        for order in ([a, b], [b, a]):
+            summary = ca.aggregate(order, [])
+            self.assertEqual(summary["unique_models_configurations"], 2)
+
+    def test_dedup_is_order_independent_for_the_event_counters(self):
+        # the reviewer's shape: same model, two genuinely different
+        # configurations (a clamped clean cell vs the default high build); whichever
+        # order they arrive in, both survive and the counters agree
+        rows_a = [ca.classify_report(report(cell="clean", clamped_at="max")),
+                  ca.classify_report(report(cell="high"))]
+        rows_b = list(reversed(rows_a))
+        sa, sb = ca.aggregate(rows_a, []), ca.aggregate(rows_b, [])
+        self.assertEqual(sa["unique_models_configurations"], 2)
+        self.assertEqual(sb["unique_models_configurations"], 2)
+        self.assertEqual(sa["gain_clamped"], sb["gain_clamped"])
+        self.assertEqual(sa["gain_clamped"], 1)
+
+    def test_exact_repeats_still_collapse(self):
+        r = ca.classify_report(report(cell="high"))
+        summary = ca.aggregate([r, dict(r), dict(r)], [])
+        self.assertEqual(summary["unique_models_configurations"], 1)
+        self.assertEqual(summary["duplicates_dropped"], 2)
 
     def test_older_reports_stay_readable_and_unknown(self):
         r = row(mode="compression", requested=None)

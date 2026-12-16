@@ -302,12 +302,15 @@ def config_key(row: dict) -> tuple:
     reports would otherwise collapse onto the default row of the same model
     (task 02 regression: --record-fit dropped as a duplicate of the default).
     """
-    # the fallback flag is part of the configuration: a recorded recovery must
-    # never dedup-merge with an otherwise similar direct success (task 11).
+    # The configuration is every dimension that materially changes the output:
+    # cell selection and a pinned Gain value belong beside mode, cab, rung and the
+    # fit flags (task 12a review -- without them two different rigs merged and the
+    # event counters became input-order dependent). A recorded recovery must never
+    # dedup-merge with an otherwise similar direct success either.
     return (row.get("gain_requested"), row.get("gain_mode_final"),
             row.get("cab_path"), row.get("ds"), bool(row.get("forced")),
             bool(row.get("fine_fit_applied")), bool(row.get("range_fit_applied")),
-            bool(row.get("fallback")))
+            bool(row.get("fallback")), row.get("final_cell"), row.get("gain_value"))
 
 
 def aggregate(rows: list[dict], incomplete: list[dict]) -> dict:
