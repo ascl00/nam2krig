@@ -68,7 +68,7 @@ CAB_RULE_RESIDUAL_THRESHOLD_DB = -6.0
 # **The legacy 524 B Mesa Boogie 4x12 beats the modern MesaOversizedSM57VR2 on every tested source**
 # (2026-12-12, 5 sources incl. a bass amp): 18-log 2.48 vs 3.43 on `Mesa 1`, and -0.3..-0.6 dB on the
 # pack's sources, with the ear distance better on 3 of 4.
-DEFAULT_CAB_ASSET = "Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
+DEFAULT_CAB_ASSET = calibration.DEFAULT_CAB_ASSET
 #: The input noise gate written into a rig (`input/NoiseGate`, 1152:3). **10100 is the owner's own
 #: rig's value** — the re-save of `RZ_92MesaDR_S01` carries it and the device UI reads 0.0, i.e. it
 #: is the neutral setting — so it is the shipped default. Measured:
@@ -161,10 +161,6 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-
-
-
-
 # --------------------------------------------------------------------------- S0 table
 # Table access lives in `nam2krig.calibration` and record composition in
 # `nam2krig.record` (task 05). These adapters keep the legacy call sites and map
@@ -217,19 +213,23 @@ p_flat_at = record_ops.p_flat_at
 
 
 def compose_fixed_gain(p_nam, table: dict, gain: int,
-                       cab_add: list[float] | None = None) -> dict:
+                       cab_add: list[float] | None = None,
+                       want_fine: bool = True) -> dict:
     """Adapter — `nam2krig.record.compose_fixed_gain`."""
     try:
-        return record_ops.compose_fixed_gain(p_nam, table, gain, cab_add)
+        return record_ops.compose_fixed_gain(p_nam, table, gain, cab_add,
+                                             want_fine=want_fine)
     except record_ops.RecordError as exc:
         raise Refusal(str(exc))
 
 
 def compose_cell_gain(p_nam, table: dict, cell: str, cc: dict | None, gain: int,
-                      cab_add: list[float] | None = None) -> dict:
+                      cab_add: list[float] | None = None,
+                      want_fine: bool = True) -> dict:
     """Adapter — `nam2krig.record.compose_cell_gain`."""
     try:
-        return record_ops.compose_cell_gain(p_nam, table, cell, cc, gain, cab_add)
+        return record_ops.compose_cell_gain(p_nam, table, cell, cc, gain, cab_add,
+                                            want_fine=want_fine)
     except record_ops.RecordError as exc:
         raise Refusal(str(exc))
 
@@ -245,8 +245,6 @@ def apply_record_eq(record: list[float], spec: dict, rate: int) -> tuple[list[fl
 def math_lerp(xs: list[float], ys: list[float], x: float) -> float:
     """Piecewise-linear interpolation, flat outside the range (kept local: no numpy here)."""
     return record_ops.lerp_curve(xs, ys, x)
-
-
 
 
 # ------------------------------------------------------------------- `--gain h3`: the law
@@ -266,12 +264,6 @@ def _record_at(record: list[float], hz: float, rate: int) -> float:
 def record_offset(record: list[float], rate: int) -> float:
     """`R(3·f0) − R(f0)`: what the composed record does to H3 relative to the fundamental."""
     return _record_at(record, 3.0 * GAIN_REF_HZ, rate) - _record_at(record, GAIN_REF_HZ, rate)
-
-
-
-
-
-
 
 
 def measure_h3_target(nam: Path, nam_rate: int, work: Path,
@@ -326,11 +318,6 @@ def compression_cell_for_auto(cell: str, cell_mode: str, raw_gain: int, cc: dict
             and comp30 is not None and float(comp30) <= COMPRESSION_CLEAN_KEEP_COMP30_DB):
         return cell, None
     return "high", "clean cell would clamp at max"
-
-
-
-
-
 
 
 def measure_swell_knee(nam: Path, nam_rate: int, work: Path,
@@ -437,12 +424,6 @@ def _resolve(path, asset_root: Path | None = None) -> Path:
     return p if p.is_absolute() else (ASSET_ROOT if asset_root is None else Path(asset_root)) / p
 
 
-
-
-
-
-
-
 # --------------------------------------------------------------------------- S1 render
 def render_nam(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
                work: Path, nam_core: Path | None = None) -> dict:
@@ -457,8 +438,6 @@ def measure_nam(nam_out: Path, di: Path) -> list[float | None]:
     return measurements.h1_transfer(nam_out, di)
 
 
-
-
 def measure_nam_power(nam_out: Path) -> list[float]:
     """Adapter — `nam2krig.measurements.band_power`."""
     return measurements.band_power(nam_out)
@@ -467,10 +446,6 @@ def measure_nam_power(nam_out: Path) -> list[float]:
 def measure_nam_fine_power(nam_out: Path, fine: dict) -> list[float] | None:
     """Adapter — `nam2krig.measurements.fine_band_power` (optional refinement stage)."""
     return measurements.fine_band_power(nam_out, fine)
-
-
-
-
 
 
 # --------------------------------------------------------------------------- class check
@@ -707,10 +682,6 @@ def choose_gain(law: dict, gain_flat: dict, h3_target: float, p_nam: list[float]
             "record_gain": row["gain"], "steps": len(path)}
 
 
-
-
-
-
 def build_rig(record: list[float], row: dict, container: Path, out: Path,
               cab_row: dict | None = None, drive: dict | None = None,
               gain_override: int | None = None, gate: int | None = None) -> dict:
@@ -853,10 +824,6 @@ def write_refusal(out: Path, json_path: Path, prov_path: Path, req, rail, reason
         f"out={Path(out).name}\n")
 
 
-
-
-
-
 def build_trace(report: dict) -> list[dict]:
     """Every metric the build decided on, and what it did with it — printed by `--verbose`."""
     rows: list[dict] = []
@@ -997,23 +964,9 @@ def suppress_far_advice(far: dict) -> dict:
 
 def default_cab_preset(table_path: Path, ds: int,
                        asset_root: Path | None = None) -> Path | None:
-    """The compiled cab asset `--cab auto` ships: `DEFAULT_CAB_ASSET`, else the first preset row.
-
-    Returns None when the asset file is **not on disk** (a public checkout does not carry the
-    cabinet presets: they are user-supplied assets, like the reference DI). `auto` then builds a
-    Direct-Amp rig with the model's own cabinet baked into the record, which is the valid path for
-    a cabinet-in NAM; an explicit `--cab on --cab-preset` still refuses a missing asset.
-    """
-    t = json.loads(Path(table_path).read_text())
-    rows = [r for r in (t.get("cabs") or []) if r.get("kind") == "preset"]
-    if not rows:
-        return None
-    rows.sort(key=lambda r: int(r.get("ds", DEFAULT_DS)) != int(ds))
-    named = [r for r in rows if (r.get("asset") or {}).get("name") == DEFAULT_CAB_ASSET]
-    pick = (named or rows)[0]
-    path = (pick.get("asset") or {}).get("path")
-    resolved = _resolve(path, asset_root) if path else None
-    return resolved if resolved is not None and resolved.is_file() else None
+    """Adapter — `nam2krig.calibration.default_cab_preset` (standalone; `_run` uses the
+    shared parse via `Calibration.default_cab_preset`)."""
+    return calibration.default_cab_preset(table_path, ds, asset_root)
 
 
 def nam_strings(meta: dict, nam: Path, table: dict, rate: int,
@@ -1198,12 +1151,23 @@ def parse_request(argv=None) -> Request:
     )
 
 
-def resolve_paths(req: Request) -> ResolvedPaths:
+def _check_input_collision(paths: ResolvedPaths, label: str, value) -> None:
+    """Refuse when an output aliases an input. Symlink/hard-link aliases included."""
+    for side_label, side in (("--out", paths.out), ("--json", paths.report_json),
+                             ("the provenance path", paths.provenance)):
+        if _same_file(side, value):
+            raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
+                          f"converter would overwrite an input. Choose another path.")
+
+
+def resolve_paths(req: Request, nam_core: Path | None = None) -> ResolvedPaths:
     """Derive out/report/provenance/work/build once and check every collision.
 
     Refusals can also write reports, so the collision checks must run before
     any write. Symlink and hard-link aliases are detected (`_same_file`), and
-    an output may never alias an input.
+    an output may never alias an input — including the **effective renderer**
+    when given (cabinet assets are checked where they become effective, in
+    `_run`, because only the loaded table can select them).
     """
     out = req.out
     paths = ResolvedPaths(
@@ -1225,13 +1189,11 @@ def resolve_paths(req: Request) -> ResolvedPaths:
     for label, value in (("--nam", req.nam), ("--di", req.di), ("--probe", req.probe),
                          ("--table", req.table), ("--container", req.container),
                          ("--cab-preset", req.cab_preset), ("--record-json", req.record_json),
-                         ("--record-eq-json", req.record_eq_json)):
+                         ("--record-eq-json", req.record_eq_json),
+                         ("--nam-core", nam_core)):
         if value is None:
             continue
-        for side_label, side in outputs:
-            if _same_file(side, value):
-                raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
-                              f"converter would overwrite an input. Choose another path.")
+        _check_input_collision(paths, label, value)
     return paths
 def build_parser() -> argparse.ArgumentParser:
     """The CLI surface: every accepted command, option and default is preserved here.
@@ -1369,6 +1331,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "and with --record-json")
     return ap
 
+
 def _run(argv=None) -> int:
     _LAW_ACTIVE["active"] = False
     os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
@@ -1382,9 +1345,15 @@ def _run(argv=None) -> int:
     if req.cab == "on" and req.cab_preset is None:
         raise Refusal("--cab on needs --cab-preset PATH (the cabinet asset to ship)")
 
+    # Effective runtime paths: an explicit request wins; nothing is written back to a
+    # module global, so consecutive runs in one process each see their own defaults.
+    nam_core = NAM_CORE if req.nam_core is None else Path(req.nam_core)
+    asset_root = ROOT if req.asset_root is None else Path(req.asset_root)
+
     # Output, JSON, provenance and work paths are derived once here; the collision
-    # checks inside run before any write, including a refusal report.
-    resolved = resolve_paths(req)
+    # checks inside run before any write, including a refusal report. The effective
+    # renderer is an input too: an output must never alias it.
+    resolved = resolve_paths(req, nam_core=nam_core)
     out = resolved.out
     json_path = resolved.report_json
     prov_path = resolved.provenance
@@ -1392,36 +1361,8 @@ def _run(argv=None) -> int:
     # The rig is written to a sibling temp file and renamed only after verification, so a
     # failed build never truncates a rig that is already at `out` (atomic replace).
     build_path = resolved.build
-    # Effective runtime paths: an explicit request wins; nothing is written back to a
-    # module global, so consecutive runs in one process each see their own defaults.
-    nam_core = NAM_CORE if req.nam_core is None else Path(req.nam_core)
-    asset_root = ROOT if req.asset_root is None else Path(req.asset_root)
     record_eq = None          # set by `--record-eq-json`; None on every other path
     record_fine = {"applied": False}
-
-    if req.cab in ("off", "flat") and req.cab_preset is not None:
-        raise Refusal(f"--cab-preset is only used with --cab on|auto (got --cab {req.cab})")
-    if req.cab == "on" and req.cab_preset is None:
-        raise Refusal("--cab on needs --cab-preset PATH (the cabinet asset to ship)")
-
-    # Refusals can also write reports. Check every destination before any writes.
-    outputs = (("--out", out), ("--json", json_path), ("the provenance path", prov_path))
-    for i, (label, path) in enumerate(outputs):
-        for other_label, other in outputs[:i]:
-            if _same_file(path, other):
-                raise Refusal(f"{label} {path} is the same file as {other_label} {other}. "
-                              "Choose separate output paths.")
-
-    for label, value in (("--nam", req.nam), ("--di", req.di), ("--probe", req.probe),
-                         ("--table", req.table), ("--container", req.container),
-                         ("--cab-preset", req.cab_preset), ("--record-json", req.record_json),
-                         ("--record-eq-json", req.record_eq_json)):
-        if value is None:
-            continue
-        for side_label, side in outputs:
-            if _same_file(side, value):
-                raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
-                              f"converter would overwrite an input. Choose another path.")
 
     # ---- S0 preflight: every external dependency, before anything runs --------------
     # A missing tool or input file must be a clean refusal, never a subprocess traceback.
@@ -1513,7 +1454,7 @@ def _run(argv=None) -> int:
             else:
                 cab_in = cls.get("class") == "cab_in"
             if cab_in:
-                preset = default_cab_preset(req.table, req.ds, asset_root=asset_root)
+                preset = cal.default_cab_preset(asset_root=asset_root)
                 if preset is None:
                     req = replace(req, cab="off")
                     cab_auto["chosen"] = "off (no compiled cab asset)"
@@ -1639,6 +1580,9 @@ def _run(argv=None) -> int:
         cab_row = cal.cab_row(req.cab, req.cab_preset, asset_root=asset_root)
     except calibration.CalibrationError as exc:
         raise Refusal(str(exc))
+    if cab_row is not None and cab_row.get("preset_path"):
+        # the automatically selected or flat cabinet asset is an input like any other
+        _check_input_collision(resolved, "the cabinet asset", Path(cab_row["preset_path"]))
     # `C = p_flat(cab) - p_flat(cab off)`: the asset's contribution, which composes onto the
     # per-Gain curve (`p_flat(cab, G) = p_flat(G) + C`). Measured to be Gain-independent to
     # 0.5 dB over 0.34-8.6 kHz (four Gains) and `--ds`-independent to
@@ -1885,7 +1829,8 @@ def _run(argv=None) -> int:
             if cell == "clean":
                 if cc is None:
                     raise Refusal("--gain compression --cell clean needs a compiled clean cell")
-                comp = compose_cell_gain(p_nam, table, "clean", cc, raw_gain, cab_add)
+                comp = compose_cell_gain(p_nam, table, "clean", cc, raw_gain, cab_add,
+                                         want_fine=req.record_fit)
                 record = comp["record"]
                 p_flat_fine_target = comp.get("p_flat_fine_db")
                 table = dict(table)
@@ -1896,7 +1841,8 @@ def _run(argv=None) -> int:
                 table["p_flat_db"] = comp["p_flat_db"]
                 guards_enforced = False
             else:
-                comp = compose_cell_gain(p_nam, table, "high", None, raw_gain, cab_add)
+                comp = compose_cell_gain(p_nam, table, "high", None, raw_gain, cab_add,
+                                         want_fine=req.record_fit)
                 record = comp["record"]
                 p_flat_fine_target = comp.get("p_flat_fine_db")
                 table = dict(table)
@@ -2144,7 +2090,8 @@ def _run(argv=None) -> int:
                       + gate_note + ")")
         else:
             if req.fixed_gain is not None:
-                sweep = compose_fixed_gain(p_nam, table, int(req.fixed_gain), cab_add)
+                sweep = compose_fixed_gain(p_nam, table, int(req.fixed_gain), cab_add,
+                                           want_fine=req.record_fit)
                 table = dict(table)
                 table["p_flat_db"] = sweep["p_flat_db"]
                 table["reference_record_db"] = sweep["reference_record_db"]
@@ -2163,7 +2110,8 @@ def _run(argv=None) -> int:
                     raise Refusal("the H3 growth slope is unmeasurable (no fundamental in the "
                                   "220 Hz tone render); --gain flat uses the fixed base Gain")
                 map_gain = gain_from_slope(map_slope)
-                sweep = compose_fixed_gain(p_nam, table, map_gain, cab_add)
+                sweep = compose_fixed_gain(p_nam, table, map_gain, cab_add,
+                                           want_fine=req.record_fit)
                 table = dict(table)
                 table["p_flat_db"] = sweep["p_flat_db"]
                 table["reference_record_db"] = sweep["reference_record_db"]

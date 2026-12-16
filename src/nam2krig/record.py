@@ -141,7 +141,8 @@ def _select_flat(table: dict, what: str) -> dict:
 
 
 def compose_fixed_gain(p_nam, table: dict, gain: int,
-                       cab_add: list[float] | None = None) -> dict:
+                       cab_add: list[float] | None = None,
+                       want_fine: bool = True) -> dict:
     """Re-compose the record at a **pinned** fixed Gain (a sweep of the fallback).
 
     The fixed path normally ships the cell's record at its compiled base Gain (12000), but the
@@ -150,7 +151,10 @@ def compose_fixed_gain(p_nam, table: dict, gain: int,
     as usual, `p_flat(cab, G) = p_flat(G) + C`) and shifts the guard's reference record the same
     way, so the class envelope does not flag a level change that is the point of the sweep.
 
-    The table row is never mutated: the written curve goes into a fresh dict.
+    The table row is never mutated: the written curve goes into a fresh dict. The fine-grid
+    interpolation (`p_flat_fine_db`) runs only when `want_fine` — spectral refinement is an
+    opt-in experiment and the default path must not pay for (or report) calibration it will
+    not consume.
     """
     flat = _select_flat(table, "sweep")
     base_gain = int(table["params"]["1280:4"])
@@ -165,17 +169,19 @@ def compose_fixed_gain(p_nam, table: dict, gain: int,
     clamped = ("min" if gain <= int(rows[0]["gain"])
                else "max" if gain >= int(rows[-1]["gain"]) else None)
     return {"record": rec, "p_flat_db": written, "p_flat_row": prow,
-            "p_flat_fine_db": fine_at_rows(rows, gain),
+            "p_flat_fine_db": fine_at_rows(rows, gain) if want_fine else None,
             "reference_record_db": ref, "base_gain": base_gain, "clamped_at": clamped}
 
 
 def compose_cell_gain(p_nam, table: dict, cell: str, cc: dict | None, gain: int,
-                      cab_add: list[float] | None = None) -> dict:
+                      cab_add: list[float] | None = None,
+                      want_fine: bool = True) -> dict:
     """Compose the per-Gain record at `gain` in the selected physical cell (compression rule).
 
     High cell uses the compiled per-rung `p_flat(Gain)` rows via `compose_fixed_gain`; clean cell
     uses the clean block's own rows.  The gain is clamped to the cell's usable range and the clamp
-    is reported (never silently borrowed from another cell/rung).
+    is reported (never silently borrowed from another cell/rung). `want_fine` gates the optional
+    fine-grid interpolation exactly as in `compose_fixed_gain`.
     """
     add = cab_add or [0.0] * 256
     gain = int(round(gain))
@@ -192,7 +198,7 @@ def compose_cell_gain(p_nam, table: dict, cell: str, cc: dict | None, gain: int,
             "level_offset_db": float(cc.get("level_offset_db", 0.0)),
             "shelf_db": float(cc.get("shelf_db", 0.0))})
         return {"cell": "clean", "gain": g, "record": record, "p_flat_db": written,
-                "p_flat_fine_db": fine_at_rows(rows, g),
+                "p_flat_fine_db": fine_at_rows(rows, g) if want_fine else None,
                 "p_flat_row": prow, "reference_record_db": None,
                 "clamped_at": ("min" if g <= lo else "max" if g >= hi else None),
                 "requested_gain": int(round(gain))}
@@ -201,10 +207,9 @@ def compose_cell_gain(p_nam, table: dict, cell: str, cc: dict | None, gain: int,
     lo = max(4000, int(rows[0]["gain"]))
     hi = min(16000, int(rows[-1]["gain"]))
     g = max(lo, min(hi, gain))
-    sweep = compose_fixed_gain(p_nam, table, g, add)
+    sweep = compose_fixed_gain(p_nam, table, g, add, want_fine=want_fine)
     sweep.update({"cell": "high", "gain": g, "requested_gain": int(round(gain)),
                   "clamped_at": ("min" if g <= lo else "max" if g >= hi else None)})
-    sweep["p_flat_row"] = sweep.get("p_flat_row")
     return sweep
 
 
@@ -245,9 +250,13 @@ class RangeFitResult:
 
     `bins` is the shifted record, or `None` when the record is unchanged;
     `param_units` is the edited copy of the table's parameter lists (the caller
-    applies it to its own table — shared source rows are never mutated);
-    `volume_value` is the stored Volume after clamping; `skip_reason` names why
-    no fit happened (`no-record`, `within-window`, `strict-record`).
+    applies it to its own table — shared source rows are never mutated).
+
+    Volume bookkeeping: `volume_units` is the requested compensation in
+    encoder units (legacy field); `volume_before`, `volume_requested`
+    (pre-clamp target), `volume_applied` (the delta actually stored) and
+    `volume_saturated` expose the 14-bit rail explicitly. `as_dict()` keeps the
+    legacy report shape unchanged.
     """
 
     bins: list[float] | None
@@ -261,6 +270,10 @@ class RangeFitResult:
     param_units: dict | None
     volume_value: int | None
     skip_reason: str | None
+    volume_before: int | None = None
+    volume_requested: int | None = None
+    volume_applied: int | None = None
+    volume_saturated: bool = False
 
     def as_dict(self) -> dict:
         """The legacy `record_fit` report field, key order included."""
@@ -318,9 +331,15 @@ def fit_record_range(record: list[float] | None, *, ceiling_db: float = RECORD_C
         raise RecordError("the composed record needs a level shift but this table cell "
                           "carries no writable Volume field (1280, index 3); refusing to "
                           "shift the level without compensating it — recompile the table")
-    pu[key][3] = int(max(0, min(16383, pu[key][3] + units)))
+    before = int(pu[key][3])
+    requested = before + units
+    pu[key][3] = int(max(0, min(16383, requested)))
+    stored = pu[key][3]
     return RangeFitResult(bins=[record[0]] + [round(v - shift, 6) for v in record[1:]],
                           applied=True, shift_db=round(shift, 3), volume_units=units,
                           before_max_db=before_max, before_mean_db=before_mean,
                           before_min_db=before_min, stats_measured=True,
-                          param_units=pu, volume_value=pu[key][3], skip_reason=None)
+                          param_units=pu, volume_value=stored, skip_reason=None,
+                          volume_before=before, volume_requested=requested,
+                          volume_applied=stored - before,
+                          volume_saturated=stored != requested)
