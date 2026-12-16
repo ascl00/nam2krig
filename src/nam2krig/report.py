@@ -230,6 +230,9 @@ def build_trace(report: dict, *, operating_point=None) -> list[dict]:
         if op_cell is not None:
             cell_rule = ("auto cascade resolved" if not op_cell.fallback
                          else "auto: neither candidate viable -> default high")
+        elif op_cell_reason == "retry":
+            cell_rule = (f"selected by a bounded retry attempt inside this conversion "
+                         f"({g.get('cell')} cell)")
         elif op_cell_reason == "clean-needs-law":
             cell_rule = (f"auto resolved to {g.get('cell')}: the clean cell needs "
                          f"the per-NAM Gain law")

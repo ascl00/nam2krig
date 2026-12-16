@@ -468,3 +468,14 @@ class Calibration:
     def copy_row(self) -> dict:
         """A deep copy of the cell row: per-attempt overrides never touch source rows."""
         return copy.deepcopy(self.row)
+
+    def at_ds(self, ds: int) -> "Calibration":
+        """A sibling bundle for another `--ds` rung from the same parse (task 08).
+
+        The selection sequence may need a different rung (the hot-clean retry); the
+        raw table is parsed once per conversion and re-validated per rung, so no
+        attempt re-reads the file."""
+        return Calibration(source_path=self.source_path, rate=self.rate, ds=int(ds),
+                           row=_validate_cell(self._raw, self.rate, int(ds)),
+                           capabilities=Capabilities.from_raw(self._raw, int(ds)),
+                           _raw=self._raw)

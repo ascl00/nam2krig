@@ -993,15 +993,13 @@ class HotCleanTest(unittest.TestCase):
         self.assertFalse(nk.hot_clean_applies(self.args(hot_clean=False), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
 
-    def test_stripping_a_switch_flag_does_not_eat_the_next_token(self):
-        """The hot-clean re-entry strips `--hot-clean`; a value-taking helper would drop `--hot-clean-cut`."""
-        argv = ["--nam", "x", "--out", "y", "--force", "--hot-clean", "--hot-clean-cut", "0"]
-        out = nk._argv_without_switch(argv, "--hot-clean")
-        self.assertIn("--hot-clean-cut", out)
-        self.assertIn("0", out)
-        self.assertNotIn("--hot-clean", out)
-        child = nk._argv_without(out, "--hot-clean-cut") + ["--ds", "12288"]
-        self.assertEqual(child, ["--nam", "x", "--out", "y", "--force", "--ds", "12288"])
+    def test_retry_does_not_rewrite_argv(self):
+        """Task 08: the old hot-clean re-entry rewrote argv with helper functions that
+        could eat a value-taking switch's token. Retries are now `SelectionSpec` attempts
+        inside one run, so there is no argv to rewrite -- and no rewriting helpers left."""
+        for gone in ("_argv_without_switch", "_argv_without", "_argv_value"):
+            self.assertFalse(hasattr(nk, gone),
+                             f"{gone} rewrote argv for retries and must be gone")
 
     def test_the_switch_is_on_by_default_and_can_be_disabled(self):
         src = (ROOT / "nam_to_krig.py").read_text()

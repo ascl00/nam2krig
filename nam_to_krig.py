@@ -113,23 +113,6 @@ COMPRESSION_CLEAN_KEEP_KNEE_DB = decisions.COMPRESSION_CLEAN_KEEP_KNEE_DB
 COMPRESSION_CLEAN_KEEP_COMP30_DB = decisions.COMPRESSION_CLEAN_KEEP_COMP30_DB
 
 
-class HotCleanSwitch(Exception):
-    """Internal: the clean-cell pass wants to rebuild (`--hot-clean`).
-
-    Two rebuilds are possible: the **hot knee row** (the high cell at `DS` 12288 with its fixed
-    `Gain` 12000) or, when that row's fixed operating point is far from the source, the **fitted
-    clean cell** (`--cell clean --clean-ds 12288`), whose law picks the Gain per source.
-    """
-
-    def __init__(self, score: float, cut: float, mode: str = "hot",
-                 drive_error_db: float | None = None):
-        self.score = float(score)
-        self.cut = float(cut)
-        self.mode = mode
-        self.drive_error_db = drive_error_db
-        super().__init__(f"hot-clean switch at score {score:.3f} (cut {cut:.2f}, {mode})")
-
-
 class Refusal(RuntimeError):
     """Raised when the source is outside the calibrated class (exit status 2)."""
 
@@ -142,9 +125,95 @@ def _decide(fn, *args, **kwargs):
         raise Refusal(str(exc)) from exc
 
 
-# Set while the per-NAM Gain law is being applied, so `main()` can tell a *law* refusal (which
-# `--gain auto` turns into a fallback to the fixed Gain) from a guard/input refusal (which stands).
-_LAW_ACTIVE = {"active": False}
+@dataclass(frozen=True, kw_only=True)
+class SelectionSpec:
+    """One bounded selection attempt: local overlays on the request (task 08).
+
+    The selection sequence applies these to *copies* of the request and table --
+    never by rewriting argv or recursing. `legacy_chain` skips compression in the
+    mode resolution (the old `NAM_GAIN_LEGACY_AUTO` hook, now explicit); `ds` /
+    `clean_ds` re-validate the table at another rung via `Calibration.at_ds`;
+    `hot_alt` marks a hot-clean alternative attempt.
+    """
+
+    gain: str | None = None
+    cell: str | None = None
+    ds: int | None = None
+    clean_ds: int | None = None
+    legacy_chain: bool = False
+    hot_alt: str | None = None          # "fitted" / "hot"
+
+    def describe(self) -> dict:
+        return {"gain": self.gain, "cell": self.cell, "ds": self.ds,
+                "clean_ds": self.clean_ds, "legacy_chain": self.legacy_chain,
+                "hot_alt": self.hot_alt}
+
+
+class GainUnavailable(Refusal):
+    """A selection/composition failure the bounded sequence may recover from.
+
+    Classified at the source (the seam that knows whether the failure is a known
+    recoverable one); `code` is stable and `detail` is the legacy refusal text. The
+    loop's policy table decides per attempt context whether to append a transition
+    or let it stand as a refusal -- exception *messages* are never matched. Left
+    unhandled at the end of the sequence it behaves exactly like a refusal (exit 2).
+    """
+
+    def __init__(self, code: str, detail: str = ""):
+        self.code = code
+        self.detail = detail or code
+        super().__init__(self.detail)
+
+
+@dataclass(frozen=True, kw_only=True)
+class AttemptResult:
+    """One successful selection attempt: everything S4 and the report need.
+
+    Values are captured *inside* the attempt (its own request overlay, its own
+    table copy, its own composed record), so attempts never share mutable state
+    and the winner's facts reach the pipeline unchanged."""
+
+    spec: SelectionSpec
+    gain_mode: str
+    cell_mode: str
+    a_req: object
+    table: dict
+    gain_prov: dict
+    gain_override: int | None
+    record: list[float]
+    measured: dict
+    guards: dict
+    guard_reasons: list
+    guards_enforced: bool
+    forced: bool
+    record_offset: dict
+    fixed_sweep: dict | None
+    p_flat_fine_target: list | None
+    record_fine: dict
+    record_eq: dict | None
+    op_cell: object = None
+    op_switch: object = None
+    op_knee: object = None
+    op_raw: int | None = None
+    op_applied: int | None = None
+    op_clamped: str | None = None
+    op_cell_requested: str | None = None
+    op_cell_reason: str | None = None
+    # the winning attempt's *effective* decision (task 08 review): the report renders
+    # these, never the prelude's proposal nor a failed alternative's.
+    gain_decision: object = None
+    law_block: tuple = ()
+    cab_row: object = None
+    drive_entry: object = None
+    drive_row: object = None
+
+
+class _RefusedSilently(Refusal):
+    """The refusal report is written and the reason printed; exit 2 without a second line.
+
+    The guard/class envelope path used to `return 2` from inside the pipeline after
+    writing its own refusal file; the attempt loop re-raises instead of returning, so
+    `main()` must not print another REFUSED line for it."""
 
 
 def sha256_file(path: Path) -> str:
@@ -879,9 +948,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run(argv=None) -> int:
-    _LAW_ACTIVE["active"] = False
-    os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
-    os.environ.pop("NAM_GAIN_AUTO_COMPRESSION", None)
     req = parse_request(argv)
 
     # Static option validation (no measurement, no writes): an explicit preset is only
@@ -1018,10 +1084,8 @@ def _run(argv=None) -> int:
                             flat_rows_present=table.get("gain_flat") is not None,
                             table_ds=table["ds"], law_ds=(gain_law or {}).get("ds"),
                             flat_for_ds_present=table.get("gain_flat_for_ds") is not None,
-                            legacy_auto_fallback=os.environ.get("NAM_GAIN_LEGACY_AUTO") == "1")
+                            legacy_auto_fallback=False)
     gain_mode = gain_decision.effective
-    if req.gain == "auto" and gain_mode == "compression":
-        os.environ["NAM_GAIN_AUTO_COMPRESSION"] = "1"
     law_block = [b.text for b in gain_decision.law_blockers]
     if gain_decision.note == "use-map":
         print(f"note: per-NAM Gain law not applicable ({'; '.join(law_block)}); using the "
@@ -1056,7 +1120,13 @@ def _run(argv=None) -> int:
     op_cell_requested = req.cell
     # Why the cell selection is what it is, captured at the point of selection:
     # the report layer must never infer it from the absence of a cascade object.
-    op_cell_reason = cell_note or ("explicit" if req.cell != "auto" else None)
+    # A supplied record selects no cell at all; otherwise the resolution note says
+    # why (or "explicit" when --cell named one).
+    cell_reason_initial = ("none" if req.record_json is not None
+                           else cell_note or ("explicit" if req.cell != "auto" else None))
+    op_cell_reason = cell_reason_initial
+    # Aliases the per-attempt selection sequence falls back to for the initial spec.
+    prelude_gain_mode, prelude_cell_mode = gain_mode, cell_mode
 
     off_p_flat = list(table["p_flat_db"])
     try:
@@ -1108,45 +1178,48 @@ def _run(argv=None) -> int:
                       "shelf_db": drive_row["shelf_db"],
                       "hf_excess_db": drive_row.get("hf_excess_db", table.get("hf_excess_db"))})
     drive_prov = None
-    if drive_entry is not None:
-        drive_prov = {
-            "id": drive_entry["id"],
-            "description": drive_entry.get("description"),
-            "recipe": drive_entry.get("recipe"),
-            "bins_db_min_max": [round(min(drive_entry["bins_db"][1:]), 3),
-                                round(max(drive_entry["bins_db"][1:]), 3)],
-            "row": {"id": drive_row["id"], "ds": int(drive_row["ds"]),
-                    "kind": drive_row.get("kind"),
-                    "asset_sha256": drive_row.get("asset_sha256"),
-                    "level_offset_db": float(drive_row["level_offset_db"]),
-                    "delivered": drive_row.get("delivered")},
+    def drive_provision(entry, row):
+        return {
+            "id": entry["id"],
+            "description": entry.get("description"),
+            "recipe": entry.get("recipe"),
+            "bins_db_min_max": [round(min(entry["bins_db"][1:]), 3),
+                                round(max(entry["bins_db"][1:]), 3)],
+            "row": {"id": row["id"], "ds": int(row["ds"]),
+                    "kind": row.get("kind"),
+                    "asset_sha256": row.get("asset_sha256"),
+                    "level_offset_db": float(row["level_offset_db"]),
+                    "delivered": row.get("delivered")},
             "stage": "pre-shaper `0x11` (a separate stage from the record)",
             "convention": ("bins encoded with the computed neutral header and the flat DC unit; "
                            "cab-off also writes 0x41 := 0x11 (measured inert)"),
         }
-    cab_prov = None
-    if cab_row is not None:
-        cab_prov = {
+
+    def cab_provision(cab):
+        return {
             "mode": req.cab,
-            "cabinet": cab_row["cabinet"],
-            "asset": {"name": cab_row["asset"]["name"],
-                      "sha256": cab_row["asset"]["sha256"],
-                      "path": cab_row["asset"]["path"],
-                      "blocks": cab_row["asset"]["blocks"]},
-            "row": {"id": cab_row["id"], "ds": int(cab_row["ds"]),
-                    "kind": cab_row.get("kind"),
-                    "composed": bool(cab_row.get("composed")),
-                    "measured_ds": int(cab_row.get("measured_ds", cab_row["ds"])),
-                    "p_flat_row": (cab_row.get("cache") or {}).get("flat_cell"),
+            "cabinet": cab["cabinet"],
+            "asset": {"name": cab["asset"]["name"],
+                      "sha256": cab["asset"]["sha256"],
+                      "path": cab["asset"]["path"],
+                      "blocks": cab["asset"]["blocks"]},
+            "row": {"id": cab["id"], "ds": int(cab["ds"]),
+                    "kind": cab.get("kind"),
+                    "composed": bool(cab.get("composed")),
+                    "measured_ds": int(cab.get("measured_ds", cab["ds"])),
+                    "p_flat_row": (cab.get("cache") or {}).get("flat_cell"),
                     "split": CAB_SPLIT,
-                    "level_offset_db": cab_row["level_offset_db"],
-                    "delivered": cab_row.get("delivered"),
-                    "hf_excess_db": cab_row.get("hf_excess_db")},
+                    "level_offset_db": cab["level_offset_db"],
+                    "delivered": cab.get("delivered"),
+                    "hf_excess_db": cab.get("hf_excess_db")},
             "banks": {"0x11": "computed", "0x21": "computed",
                       "0x31": "asset", "0x41": "asset"},
             "note": ("0x31/0x41 are the cabinet asset carried verbatim (an IR-like input, "
                      "not a profile bank); 0x41 is the cabinet's companion here, not 0x11"),
         }
+
+    drive_prov = drive_provision(drive_entry, drive_row) if drive_entry is not None else None
+    cab_prov = cab_provision(cab_row) if cab_row is not None else None
     # (existence was checked in the S0 preflight, before anything rendered)
     di_x = m.rd(req.di)
     if len(di_x) < 10 * req.rate:
@@ -1169,25 +1242,25 @@ def _run(argv=None) -> int:
         record = list(json.loads(req.record_json.read_text())["record_db"])
         if len(record) != 256:
             raise Refusal("record-json needs 256 entries")
-        guards = guard_values(None, record, table)
-        guard_reasons = check_class(None, table, guards)
+        s0_guards = guard_values(None, record, table)
+        s0_guard_reasons = check_class(None, table, s0_guards)
         print(f"S0 ok  (record from {req.record_json}; S1-S3 skipped)")
         # Captured at the point of selection (task 07 review): this path composes
         # nothing -- the rig ships the table's fixed Gain and no cell was selected.
         op_applied = int(table["params"]["1280:4"])
         op_cell_reason = "none"
-        print(f"   record mean shift {guards['record_mean_shift_db']:+.2f} dB  rms distance "
-              f"{guards['record_rms_dist_db']:.2f} dB")
-        if guard_reasons:
+        print(f"   record mean shift {s0_guards['record_mean_shift_db']:+.2f} dB  rms distance "
+              f"{s0_guards['record_rms_dist_db']:.2f} dB")
+        if s0_guard_reasons:
             if not req.force:
-                for reason in guard_reasons:
+                for reason in s0_guard_reasons:
                     print(f"REFUSED: {reason}")
                 print("pass --force to convert anyway (the result will not be trustworthy).")
-                write_refusal(out, json_path, prov_path, req, rail, guard_reasons, guards,
+                write_refusal(out, json_path, prov_path, req, rail, s0_guard_reasons, s0_guards,
                               reason="guards", cab=cab_prov, drive=drive_prov)
                 return 2
             forced = True
-            for reason in guard_reasons:
+            for reason in s0_guard_reasons:
                 print(f"forced past: {reason}")
     else:
         print(f"S0 ok  nam={req.nam.name} rate={req.rate} table={table['cell']} "
@@ -1247,25 +1320,164 @@ def _run(argv=None) -> int:
             p_nam_fine = measure_nam_fine_power(paths["nam_out"], fine_spec)
         print(f"S2 measured  {sum(1 for v in h_nam if v is not None)} H1 bins; band power "
               f"(record target) {min(p_nam[1:]):+.1f}..{max(p_nam[1:]):+.1f} dB")
-        # ---- S3: compose (band power, no per-model correction) -------------------
-        guards_enforced = True
-        _LAW_ACTIVE["active"] = gain_mode == "h3"
-        p_flat_fine_target = None
+    # ---- S3: the selection sequence (task 08) ------------------------------------
+    # Bounded and per-conversion: every attempt is a local SelectionSpec applied to
+    # copies of the request and the table; recoverable failures append the next
+    # finite transition from the policy table in `_next_transition`; input, guard,
+    # strict-record and verification refusals propagate untouched. No argv rewriting,
+    # no recursion into main/_run, no process environment, no mutable global: the
+    # `history` list below is the only retry state, and it logs every attempt and its
+    # outcome exactly once. Identical settings are never attempted twice.
+    def apply_cab(row, cab):
+        """The cab-on overlay for one rung's raw row (a copy; source rows stay clean)."""
+        if cab is None:
+            return dict(row)
+        out = dict(row)
+        out.update({"p_flat_db": cab["p_flat_db"],
+                    "reference_record_db": cab["reference_record_db"],
+                    "level_offset_db": cab["level_offset_db"],
+                    "shelf_db": cab["shelf_db"],
+                    "hf_excess_db": cab.get("hf_excess_db", row.get("hf_excess_db")),
+                    "cabinet": cab["cabinet"],
+                    "param_units": cab.get("param_units") or row["param_units"]})
+        return out
+
+    def far_for(result):
+        """The far-build score for one composed attempt (advice only, as before)."""
+        fit = result.record_offset
+        f = fs.advice({"fit": fit.get("shift_db") or 0.0,
+                       "r_mean": fit.get("before_mean_db"),
+                       "rail_slope": (rail or {}).get("slope_db_per_db"),
+                       "residual": (result.gain_prov or {}).get("predicted_residual_dbc"),
+                       "crest": (result.measured or {}).get("crest"),
+                       "model_d": (result.guards or {}).get("model_d_db")})
+        if cab_row is not None and f.get("score") is not None:
+            # The score was fitted on **cab-off** conversions; in the cab-on path it
+            # saturates, so report the number but do not advise on it.
+            f = suppress_far_advice(f)
+        return f
+
+    state = {"switched": False, "mode": None, "law_detail": None}
+
+    def select_and_compose(spec):
+        """One attempt: resolve the selection for `spec`, compose it, fit it.
+
+        Raises GainUnavailable for the failures the sequence may recover from
+        (classified here, at the seam that knows the context), and Refusal /
+        _RefusedSilently for the terminal ones. Returns an AttemptResult; the
+        outer loop owns the transition policy, so this function never appends.
+        """
+        a_req = replace(req, gain=spec.gain or req.gain, cell=spec.cell or req.cell)
+        if spec.clean_ds is not None:
+            a_req = replace(a_req, clean_ds=spec.clean_ds)
+        a_cal = cal if spec.ds is None else cal.at_ds(spec.ds)
+        # Cab and drive calibration resolve **for the rung being attempted** (task 08
+        # review): another --ds is another realisation with its own cab row, its own
+        # fine-response key and its own pre-shaper drive row. The initial rung is the
+        # one the prelude already resolved, so its calibration is reused verbatim.
+        if spec.ds is None:
+            a_cab_row, a_cab_add, a_cab_add_fine = cab_row, cab_add, cab_add_fine
+            a_drive_entry, a_drive_row = drive_entry, drive_row
+        else:
+            try:
+                a_cab_row = a_cal.cab_row(req.cab, req.cab_preset, asset_root=asset_root)
+            except calibration.CalibrationError as exc:
+                raise Refusal(str(exc)) from exc
+            off_flat = list(a_cal.row["p_flat_db"])
+            a_cab_add = None
+            if a_cab_row is not None:
+                a_cab_add = [round(a_cab_row["p_flat_db"][k] - off_flat[k], 6)
+                             for k in range(256)]
+            a_cab_add_fine = None
+            if a_cab_row is not None and isinstance(a_cal.row.get("cab_response_fine_db"), dict):
+                by_asset = a_cal.row["cab_response_fine_db"].get(
+                    (a_cab_row.get("asset") or {}).get("sha256"))
+                if isinstance(by_asset, dict):
+                    resp = by_asset.get(str(spec.ds))
+                    if isinstance(resp, list) and resp:
+                        a_cab_add_fine = resp
+            try:
+                a_drive_entry, a_drive_row = a_cal.drive_row(req.drive, a_cab_row)
+            except calibration.CalibrationError as exc:
+                raise Refusal(str(exc)) from exc
+        table = apply_cab(a_cal.row, a_cab_row)
+        if a_drive_row is not None:
+            table = dict(table)
+            table.update({"p_flat_db": a_drive_row["p_flat_db"],
+                          "reference_record_db": a_drive_row["reference_record_db"],
+                          "level_offset_db": a_drive_row["level_offset_db"],
+                          "shelf_db": a_drive_row["shelf_db"],
+                          "hf_excess_db": a_drive_row.get("hf_excess_db",
+                                                          table.get("hf_excess_db"))})
+        law_block_local = list(law_block)
+        gain_law = table.get("gain_law")
+        if spec.gain or spec.cell or spec.legacy_chain or spec.ds or spec.clean_ds:
+            gdec = _decide(decisions.decide_gain_mode, a_req.gain, drive=a_req.drive,
+                           record_supplied=a_req.record_json is not None,
+                           fixed_gain=a_req.fixed_gain, law_present=gain_law is not None,
+                           flat_rows_present=table.get("gain_flat") is not None,
+                           table_ds=table["ds"], law_ds=(gain_law or {}).get("ds"),
+                           flat_for_ds_present=table.get("gain_flat_for_ds") is not None,
+                           legacy_auto_fallback=spec.legacy_chain)
+            gain_mode = gdec.effective
+            law_block_local = [b.text for b in gdec.law_blockers]
+            a_gain_decision = gdec
+            cell_mode, _note = _decide(decisions.resolve_cell_mode, a_req.cell,
+                                       gain_mode, a_req.gain)
+        else:
+            gain_mode, cell_mode = prelude_gain_mode, prelude_cell_mode
+            a_gain_decision = gain_decision
+        state["mode"] = gain_mode
+        if gain_mode == "h3":
+            _decide(decisions.validate_h3_mode, table_label=a_req.table, drive=a_req.drive,
+                    record_supplied=a_req.record_json is not None, law_present=gain_law is not None,
+                    flat_rows_present=table.get("gain_flat") is not None, table_ds=table["ds"],
+                    law_ds=(gain_law or {}).get("ds"), law_rungs=table.get("gain_law_rungs"))
         if gain_mode == "compression":
+            _decide(decisions.validate_compression_mode, drive=a_req.drive,
+                    record_supplied=a_req.record_json is not None)
+        _decide(decisions.validate_fixed_gain, a_req.fixed_gain, gain_mode,
+                a_req.record_json is not None)
+
+        op_cell = op_switch = op_knee = None
+        op_raw = op_applied = op_clamped = None
+        op_cell_requested = req.cell
+        op_cell_reason = cell_reason_initial
+        p_flat_fine_target = fixed_sweep = record_eq = None
+        record_fine = {"applied": False}
+        guards_enforced = True
+        forced_local = False
+
+        if a_req.record_json is not None:
+            # A supplied record is composed by nobody: the rig ships it at the
+            # table's fixed Gain and no cell is selected (captured here, at the
+            # point of selection -- the report renders these facts, never guesses).
+            record = list(json.loads(a_req.record_json.read_text())["record_db"])
+            if len(record) != 256:
+                raise Refusal("record-json needs 256 entries")
+            op_applied = int(table["params"]["1280:4"])
+            gain_override = None
+            gain_prov = {"mode": "fixed", "value": op_applied, "cell": "high",
+                         "record_policy": "base_cell", "requested": a_req.gain,
+                         "fallback_reason": ("; ".join(law_block_local)
+                                             if law_block_local else None),
+                         "why": ("the compiled base cell's Gain; `--gain h3` forces the per-NAM law, "
+                                 "`--gain auto` (default) uses it where it applies")}
+        elif gain_mode == "compression":
             # One source-only Gain curve: Gain = f(220 Hz stepped-swell compression knee).
             # The cell is still chosen by the physical cell rule (existing H3 gate/cascade), then
             # the record is composed at the compression Gain in that cell.
             cg_gate = (gain_law or {}).get("class_gate") or {}
             # the clean-cell rung is a distinct capability of the loaded table (task 05)
-            cc = cal.capabilities.clean_block(table, req.clean_ds)
-            if cc is None and req.clean_ds is not None:
-                raise Refusal(f"no clean cell compiled at --clean-ds {req.clean_ds}")
+            cc = a_cal.capabilities.clean_block(table, a_req.clean_ds)
+            if cc is None and a_req.clean_ds is not None:
+                raise Refusal(f"no clean cell compiled at --clean-ds {a_req.clean_ds}")
             cell = cell_mode
             h3_play = h3_target = None
             if cell == "auto":
                 try:
-                    h3_target = measure_h3_target(req.nam, nam_rate, work, nam_core=nam_core)
-                    play = (measure_h3_target(req.nam, nam_rate, work, float(cg_gate["level_dbfs"]),
+                    h3_target = measure_h3_target(a_req.nam, nam_rate, work, nam_core=nam_core)
+                    play = (measure_h3_target(a_req.nam, nam_rate, work, float(cg_gate["level_dbfs"]),
                           nam_core=nam_core)
                             if cg_gate else {"h3_dbc": None})
                     h3_play = play["h3_dbc"]
@@ -1275,16 +1487,22 @@ def _run(argv=None) -> int:
                 # (task 06): candidate order from the playing-level H3 gate, feasibility through
                 # the original solvers, every attempt recorded with a reason code; if neither
                 # candidate is viable the default high cell takes over.
-                cell_decision = _decide(decisions.decide_cell_compression_auto,
-                                        class_gate=cg_gate, clean_block=cc, law=gain_law,
-                                        flat_rows=table.get("gain_flat"),
-                                        h3_target_dbc=(h3_target.get("h3_dbc") if h3_target else None),
-                                        h3_play_dbc=h3_play, p_nam=p_nam, table=table,
-                                        rate=req.rate, cab_add=cab_add)
+                try:
+                    cell_decision = decisions.decide_cell_compression_auto(
+                        class_gate=cg_gate, clean_block=cc, law=gain_law,
+                        flat_rows=table.get("gain_flat"),
+                        h3_target_dbc=(h3_target.get("h3_dbc") if h3_target else None),
+                        h3_play_dbc=h3_play, p_nam=p_nam, table=table,
+                        rate=a_req.rate, cab_add=a_cab_add)
+                except decisions.DecisionsError as exc:
+                    raise GainUnavailable("cascade-unresolved", str(exc)) from exc
                 cell = cell_decision.chosen
                 print(f"   cell    auto -> {cell}  (compression Gain; H3"
                       + (f"@{float(cg_gate['level_dbfs']):+.0f} {h3_play:+.2f} dBc)" if cg_gate and h3_play is not None else " unavailable)"))
-            swell = measure_swell_knee(req.nam, nam_rate, work, nam_core=nam_core)
+            try:
+                swell = measure_swell_knee(a_req.nam, nam_rate, work, nam_core=nam_core)
+            except Refusal as exc:
+                raise GainUnavailable("swell-unavailable", str(exc)) from exc
             knee_decision = decisions.compression_knee_gain(swell["knee_dbfs"])
             raw_gain = knee_decision.raw_gain
             switch = decisions.compression_cell_switch(
@@ -1295,12 +1513,15 @@ def _run(argv=None) -> int:
                       f"(H3@-30 {h3_play if h3_play is None else round(h3_play, 2)} dBc, "
                       f"comp@-30 {swell.get('compression_at_30_db')} dB; {switch.why}) "
                       f"-> switching to high cell")
-                os.environ["NAM_COMPRESSION_SWITCHED"] = "1"
+                state["switched"] = True
                 cell = switch.new_cell
             if cell == "clean":
                 _decide(decisions.require_clean_block, cc, for_compression=True)
-                comp = compose_cell_gain(p_nam, table, "clean", cc, raw_gain, cab_add,
-                                         want_fine=req.record_fit)
+                try:
+                    comp = compose_cell_gain(p_nam, table, "clean", cc, raw_gain,
+                                             a_cab_add, want_fine=a_req.record_fit)
+                except Refusal as exc:
+                    raise GainUnavailable("compose-rejected", str(exc)) from exc
                 record = comp["record"]
                 p_flat_fine_target = comp.get("p_flat_fine_db")
                 table = dict(table)
@@ -1311,8 +1532,11 @@ def _run(argv=None) -> int:
                 table["p_flat_db"] = comp["p_flat_db"]
                 guards_enforced = False
             else:
-                comp = compose_cell_gain(p_nam, table, "high", None, raw_gain, cab_add,
-                                         want_fine=req.record_fit)
+                try:
+                    comp = compose_cell_gain(p_nam, table, "high", None, raw_gain,
+                                             a_cab_add, want_fine=a_req.record_fit)
+                except Refusal as exc:
+                    raise GainUnavailable("compose-rejected", str(exc)) from exc
                 record = comp["record"]
                 p_flat_fine_target = comp.get("p_flat_fine_db")
                 table = dict(table)
@@ -1321,16 +1545,19 @@ def _run(argv=None) -> int:
             op_cell = cell_decision if cell_mode == "auto" else None
             if cell_mode == "auto":
                 op_cell_reason = "cascade"
+            elif spec.cell is not None and req.cell == "auto":
+                op_cell_reason = "retry"
             op_switch = switch
             op_knee = knee_decision
             op_raw, op_applied, op_clamped = raw_gain, comp["gain"], comp.get("clamped_at")
+            gain_override = comp["gain"]
             gain_prov = {
                 "mode": "compression", "cell": comp["cell"],
                 "value": comp["gain"], "raw_gain": raw_gain,
                 "record_gain": comp["gain"], "record_policy": "per_gain_compression",
                 "requested_gain": comp.get("requested_gain", raw_gain),
                 "clamped_at": comp.get("clamped_at"),
-                "clean_ds": getattr(req, "clean_ds", None),
+                "clean_ds": getattr(a_req, "clean_ds", None),
                 "h3_playing_level": h3_play,
                 "class_gate": ({k: cg_gate.get(k) for k in ("variable", "hz", "level_dbfs",
                                                              "threshold_dbc")}
@@ -1355,23 +1582,28 @@ def _run(argv=None) -> int:
             # (`R(G) = p_nam - p_flat(G)`), which is what removes the fixed record's FR cost.
             cg = gain_law.get("class_gate") or {}
             # the clean-cell rung is a distinct capability of the loaded table (task 05)
-            cc = cal.capabilities.clean_block(table, req.clean_ds)
-            if cc is None and req.clean_ds is not None:
-                raise Refusal(f"no clean cell compiled at --clean-ds {req.clean_ds}; the table has "
+            cc = a_cal.capabilities.clean_block(table, a_req.clean_ds)
+            if cc is None and a_req.clean_ds is not None:
+                raise Refusal(f"no clean cell compiled at --clean-ds {a_req.clean_ds}; the table has "
                               f"{sorted((table.get('clean_ds') or {}), reverse=True)}")
-            h3_target = measure_h3_target(req.nam, nam_rate, work, nam_core=nam_core)
-            if h3_target["h3_dbc"] is None:
-                raise Refusal("the H3 target is unmeasurable (no fundamental in the tone render)")
-            play = (measure_h3_target(req.nam, nam_rate, work, float(cg["level_dbfs"]),
+            try:
+                h3_target = measure_h3_target(a_req.nam, nam_rate, work, nam_core=nam_core)
+            except Refusal as exc:
+                raise GainUnavailable("h3-target-unavailable", str(exc)) from exc
+                # recoverable where the sequence may fall through (the policy decides);
+                # an explicit --gain h3 still ends here as a refusal
+                raise GainUnavailable("h3-target-unavailable",
+                                      "the H3 target is unmeasurable (no fundamental in the tone render)")
+            play = (measure_h3_target(a_req.nam, nam_rate, work, float(cg["level_dbfs"]),
                       nam_core=nam_core)
                     if cg else {"h3_dbc": None})
             h3_play = play["h3_dbc"]
-            if req.h3_offset_db:
+            if a_req.h3_offset_db:
                 # a development shift of the drive target: negative = less drive in the same cell
                 h3_target = dict(h3_target)
-                h3_target["h3_dbc"] = round(float(h3_target["h3_dbc"]) + req.h3_offset_db, 3)
+                h3_target["h3_dbc"] = round(float(h3_target["h3_dbc"]) + a_req.h3_offset_db, 3)
                 if h3_play is not None and cell_mode != "high":
-                    h3_play = round(float(h3_play) + req.h3_offset_db, 3)
+                    h3_play = round(float(h3_play) + a_req.h3_offset_db, 3)
             cell = cell_mode
             plan = None
             if cell == "auto":
@@ -1380,15 +1612,17 @@ def _run(argv=None) -> int:
                 # fall through only when that cell's law **cannot resolve** the source. A clean
                 # clamp at max disqualifies; a clamping min floor is an allowed solution; a
                 # high-cell clamp is unresolved; both-fail raises the combined legacy refusal.
-                cell_decision = _decide(decisions.decide_cell_h3_auto, class_gate=cg,
-                                        clean_block=cc, law=gain_law,
-                                        flat_rows=table["gain_flat"],
-                                        h3_target_dbc=h3_target["h3_dbc"], h3_play_dbc=h3_play,
-                                        p_nam=p_nam, table=table, rate=req.rate,
-                                        cab_add=cab_add,
-                                        clamp_out_of_range=(req.gain == "auto"))
+                try:
+                    cell_decision = decisions.decide_cell_h3_auto(
+                        class_gate=cg, clean_block=cc, law=gain_law,
+                        flat_rows=table["gain_flat"], h3_target_dbc=h3_target["h3_dbc"],
+                        h3_play_dbc=h3_play, p_nam=p_nam, table=table, rate=a_req.rate,
+                        cab_add=a_cab_add, clamp_out_of_range=(a_req.gain == "auto"))
+                except decisions.DecisionsError as exc:
+                    raise GainUnavailable("law-unresolved", str(exc)) from exc
                 plan = cell_decision.plan
                 cell = cell_decision.chosen
+                op_cell_reason = "cascade"
                 # the playing-level H3 and the class gate are both optional: a table without a
                 # compiled gate, or a source whose fundamental is unmeasurable at that level,
                 # still resolves a cell — say so instead of crashing on None.
@@ -1399,11 +1633,20 @@ def _run(argv=None) -> int:
                 else:
                     print(f"   cell    auto -> {cell}  (playing-level H3 unavailable"
                           + ("; the other cell's law refuses)" if cell != cell_decision.order[0] else ")"))
+            elif spec.cell is not None and req.cell == "auto":
+                op_cell_reason = "retry"
             if cell == "clean":
                 _decide(decisions.require_clean_block, cc)
                 if plan is None:
-                    plan = choose_gain_play(cc, p_nam, h3_play, req.rate,
-                                            cab_add=cab_add)
+                    try:
+                        plan = decisions.choose_gain_play(cc, p_nam, h3_play, a_req.rate,
+                                                          cab_add=a_cab_add)
+                    except decisions.DecisionsError as exc:
+                        raise GainUnavailable("solver-refused", str(exc)) from exc
+                op_cell = cell_decision if cell_mode == "auto" else None
+                op_raw = op_applied = plan["gain"]
+                op_clamped = plan.get("clamped_at")
+                gain_override = plan["gain"]
                 record = plan["record"]
                 table = dict(table)
                 table["param_units"] = cc["param_units"]
@@ -1412,14 +1655,9 @@ def _run(argv=None) -> int:
                 table["shelf_db"] = float(cc.get("shelf_db", 0.0))
                 table["p_flat_db"] = plan["p_flat_db"]
                 guards_enforced = False          # the clean cell is uncalibrated for the envelope
-                op_cell = cell_decision if cell_mode == "auto" else None
-                if cell_mode == "auto":
-                    op_cell_reason = "cascade"
-                op_raw = op_applied = plan["gain"]
-                op_clamped = plan.get("clamped_at")
                 gain_prov = {
                     "mode": "h3", "cell": "clean",
-                    "clean_ds": getattr(req, "clean_ds", None),
+                    "clean_ds": getattr(a_req, "clean_ds", None),
                     "value": plan["gain"], "record_gain": plan["gain"],
                     "record_policy": "per_gain",
                     "law": {"kind": "playing-level", "variable": "A_30_dbc",
@@ -1456,9 +1694,13 @@ def _run(argv=None) -> int:
                 gate_decision = decisions.decide_class_gate(h3_play, cg)
                 h3_play_gate, class_margin = h3_play, gate_decision.margin_dbc
                 if plan is None:
-                    plan = choose_gain(gain_law, table["gain_flat"], h3_target["h3_dbc"], p_nam,
-                                       table, req.rate, cab_add=cab_add,
-                                       clamp_out_of_range=(req.gain == "auto"))
+                    try:
+                        plan = decisions.choose_gain(gain_law, table["gain_flat"],
+                                                     h3_target["h3_dbc"], p_nam, table,
+                                                     a_req.rate, cab_add=a_cab_add,
+                                                     clamp_out_of_range=(a_req.gain == "auto"))
+                    except decisions.DecisionsError as exc:
+                        raise GainUnavailable("solver-refused", str(exc)) from exc
                 if not gate_decision.ok:
                     reason = gate_decision.reason
                     gp = {"mode": "h3", "cell": "high", "value": plan["row"]["gain"],
@@ -1468,23 +1710,23 @@ def _run(argv=None) -> int:
                           "class_gate": {k: cg.get(k) for k in
                                          ("variable", "hz", "level_dbfs", "threshold_dbc")},
                           "refused_reason": reason}
-                    if req.gain == "auto":
-                        # a *default* must not refuse: let main() retry with the fixed Gain
-                        raise Refusal(f"the high cell's class gate rejects this source ({reason})")
+                    if a_req.gain == "auto":
+                        # a *default* must not refuse: the sequence falls through to the map
+                        raise GainUnavailable("class-gate-rejected",
+                                              f"the high cell's class gate rejects this source ({reason})")
                     print(f"REFUSED (--gain h3, class gate): {reason}")
-                    write_refusal(out, json_path, prov_path, req, rail, [reason],
+                    write_refusal(out, json_path, prov_path, a_req, rail, [reason],
                                   measured=measured, reason="class gate (--gain h3)",
                                   cab=cab_prov, drive=drive_prov, extra={"gain": gp})
-                    return 2
+                    raise _RefusedSilently(reason)
+                op_cell = cell_decision if cell_mode == "auto" else None
+                op_raw = op_applied = plan["row"]["gain"]
+                op_clamped = plan["row"].get("clamped_at")
                 record = plan["record"]
                 table = dict(table)
                 table["p_flat_db"] = plan["p_flat_db"]
                 table["reference_record_db"] = plan["reference_record_db"]
-                op_cell = cell_decision if cell_mode == "auto" else None
-                if cell_mode == "auto":
-                    op_cell_reason = "cascade"
-                op_raw = op_applied = plan["row"]["gain"]
-                op_clamped = plan["row"].get("clamped_at")
+                gain_override = plan["row"]["gain"]
                 gain_prov = {
                     "mode": "h3", "cell": "high",
                     "value": plan["row"]["gain"],
@@ -1532,31 +1774,32 @@ def _run(argv=None) -> int:
                       f"{plan['row']['A_db']:+.2f}, spread {plan['row']['spread_db']:.2f} dBc"
                       + gate_note + ")")
         else:
-            if req.fixed_gain is not None:
-                sweep = compose_fixed_gain(p_nam, table, int(req.fixed_gain), cab_add,
-                                           want_fine=req.record_fit)
+            if a_req.fixed_gain is not None:
+                sweep = compose_fixed_gain(p_nam, table, int(a_req.fixed_gain), a_cab_add,
+                                           want_fine=a_req.record_fit)
                 table = dict(table)
                 table["p_flat_db"] = sweep["p_flat_db"]
                 table["reference_record_db"] = sweep["reference_record_db"]
                 record = sweep["record"]
                 fixed_sweep = {k: v for k, v in sweep.items()
                                if k not in ("record", "p_flat_db", "reference_record_db")}
-                fixed_sweep["gain"] = int(req.fixed_gain)
-                op_raw = op_applied = int(req.fixed_gain)
+                fixed_sweep["gain"] = int(a_req.fixed_gain)
+                op_raw = op_applied = int(a_req.fixed_gain)
                 op_clamped = fixed_sweep.get("clamped_at")
-                print(f"S3 fixed Gain {sweep['base_gain']} -> {int(req.fixed_gain)}  (per-Gain "
+                gain_override = int(a_req.fixed_gain)
+                print(f"S3 fixed Gain {sweep['base_gain']} -> {int(a_req.fixed_gain)}  (per-Gain "
                       f"record, p_flat row {sweep['p_flat_row']['between']}"
                       + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
             elif gain_mode == "map":
                 # The single Gain rule: one continuous map from the source's own H3 growth slope.
-                slope_measure = measure_h3_growth(req.nam, nam_rate, work, nam_core=nam_core)
+                slope_measure = measure_h3_growth(a_req.nam, nam_rate, work, nam_core=nam_core)
                 map_slope = slope_measure["slope_db_per_db"]
                 if map_slope is None:
                     raise Refusal("the H3 growth slope is unmeasurable (no fundamental in the "
                                   "220 Hz tone render); --gain flat uses the fixed base Gain")
                 map_gain = gain_from_slope(map_slope)
-                sweep = compose_fixed_gain(p_nam, table, map_gain, cab_add,
-                                           want_fine=req.record_fit)
+                sweep = compose_fixed_gain(p_nam, table, map_gain, a_cab_add,
+                                           want_fine=a_req.record_fit)
                 table = dict(table)
                 table["p_flat_db"] = sweep["p_flat_db"]
                 table["reference_record_db"] = sweep["reference_record_db"]
@@ -1570,189 +1813,323 @@ def _run(argv=None) -> int:
                                            "levels_dbfs": slope_measure["levels_dbfs"]}
                 op_raw = op_applied = map_gain
                 op_clamped = fixed_sweep.get("clamped_at")
+                gain_override = map_gain
                 print(f"S3 gain map  H3 slope {map_slope:+.3f} dB/dB (-40..-12 dBFS @ "
                       f"{GAIN_MAP_HZ:g} Hz)  ->  Gain {map_gain}  (per-Gain record, p_flat row "
                       f"{sweep['p_flat_row']['between']}"
                       + (f"; clamped at {sweep['clamped_at']}" if sweep["clamped_at"] else "") + ")")
             else:
                 record = compose_record(p_nam, table)
+                gain_override = None          # the rig ships the table's fixed base Gain
                 op_applied = int(table["params"]["1280:4"])
-        _LAW_ACTIVE["active"] = False
-        if (gain_mode == "compression" and req.record_fit
-                and isinstance(fine_spec, dict)
-                and p_nam_fine is not None and p_flat_fine_target is not None
-                and req.record_eq_json is None
-                and req.record_json is None):
-            centres = fine_spec.get("centres_hz") or []
-            pf = list(p_flat_fine_target)
-            if cab_row is not None:
-                if (cab_add_fine is not None and len(cab_add_fine) == len(pf)):
-                    pf = [a + b for a, b in zip(pf, cab_add_fine)]
-                else:
-                    pf = None
-            if (pf is not None and len(centres) == len(pf) == len(p_nam_fine)
-                    and abs(float(table.get("shelf_db", 0.0))) <= 1e-9):
-                level = float(table.get("level_offset_db", 0.0))
-                target_fine = [p_nam_fine[i] - pf[i] + level for i in range(len(centres))]
-                # The reference DI carries little energy below ~86 Hz, so pure power weighting
-                # lets the fit trade the sub-first-bin band (60-86 Hz) away to fit 100-160 Hz.
-                # A +10 dB weight floor for bands below 90 Hz keeps that band's residual near
-                # the old point-sampled record's while retaining most of the 86-8000 gain.
-                fit_weights = [v + RECORD_FIT_LOW_BOOST_DB if c < RECORD_FIT_LOW_HZ else v
-                               for v, c in zip(p_nam_fine, centres)]
-                rec2, info = rf.refine_record(
-                    record, target_fine, fit_weights, centres,
-                    int(fine_spec.get("rate", req.rate)),
-                    fine_spec.get("bin1_response_db"))
-                record_fine = info
-                if info.get("applied"):
-                    record = rec2
-                    print(f"   record fine  {info['n_bands']} bands 86-8000 Hz: predicted residual "
-                          f"{info['fit_rms_before_db']:.2f} -> {info['fit_rms_after_db']:.2f} dB; "
-                          f"record change rms {info['rms_change_db']:.2f} dB "
-                          f"(max {info['max_change_db']:.2f})")
-        if req.record_eq_json is not None:
-            try:
-                spec = json.loads(Path(req.record_eq_json).read_text())
-            except (OSError, json.JSONDecodeError) as exc:
-                raise Refusal(f"--record-eq-json: cannot read {req.record_eq_json} ({exc})")
-            record, record_eq = apply_record_eq(record, spec, req.rate)
-            record_eq["path"] = str(req.record_eq_json)
-            print(f"note: --record-eq-json applied ({record_eq['points']} points, "
-                  f"{record_eq['min_db']:+.2f}..{record_eq['max_db']:+.2f} dB, mean removed "
-                  f"{record_eq['mean_removed_db']:+.2f})")
-        print(f"S3 composed  bin0=0  min {min(record[1:]):+.2f}  max {max(record[1:]):+.2f} dB "
-              f"(band power, offset {float(table['level_offset_db']):+.1f}, shelf "
-              f"{float(table.get('shelf_db', 0.0)):+.2f}, "
-              + (f"cabinet {req.cab}: {CAB_SPLIT}" if cab_row else "cabinet off") + ")")
-        # ---- guards: characteristic coverage + composed record + class ------------
-        measured = nam_metrics(paths["nam_out"], paths["probe_out"], nam_rate, table)
-        guards = guard_values(h_nam, record, table)
-        guard_reasons = check_class(measured, table, guards) if guards_enforced else []
-        if not guards_enforced:
-            guards["enforced"] = False
-            guards["note"] = ("reported only: the clean cell is not calibrated for the high cell's "
-                              "characteristic/composed-record envelope")
-        lim = table["guards"]
-        print(f"   guards  d {guards['model_d_db']:+.2f} dB (limit "
-              f"{float(lim['model_transfer_d_max_db']):.1f})  mean "
-              f"{guards['record_mean_shift_db']:+.2f} dB (limit "
-              f"+-{float(lim['record_mean_shift_max_db']):.1f})  rms "
-              f"{guards['record_rms_dist_db']:.2f} dB (limit "
-              f"{float(lim['record_rms_dist_max_db']):.1f})")
-        print(f"   class   ss_gain {measured['ss_gain_db']:+.2f} dB  crest {measured['crest']:.3f}  "
-              f"decay {measured['decay_2_8k_dbs']:.1f} dB/s (n={measured['decay_n']})")
-        # The characteristic envelope is a **warning by default**: it measures the
-        # distance from the Mesa-1 calibration, and the listening test found 7 of 10 refused sources
-        # rated 7-9 with 0 false accepts. Refusal is opt-in.
-        if guard_reasons:
-            if req.strict_envelope and not req.force:
-                for reason in guard_reasons:
-                    print(f"REFUSED: {reason}")
-                print("this source is outside the calibrated characteristic envelope/class; "
-                      "pass --force to convert anyway, or drop --strict-envelope for a warning.")
-                write_refusal(out, json_path, prov_path, req, rail, guard_reasons, guards,
-                              measured, reason="guards", cab=cab_prov, drive=drive_prov)
-                return 2
-            guards["policy"] = "force" if req.force else "warn"
-            guards["envelope_warning"] = not req.force
-            if req.force:
-                forced = True
-                for reason in guard_reasons:
-                    print(f"forced past: {reason}")
+            def _fixed_prov(value, policy):
+                return {"mode": "fixed", "value": value, "cell": "high",
+                        "record_policy": policy, "requested": a_req.gain,
+                        "fallback_reason": (state["law_detail"]
+                                            or ("; ".join(law_block_local)
+                                                if law_block_local else None)),
+                        "why": ("the compiled base cell's Gain; `--gain h3` forces the per-NAM law, "
+                                "`--gain auto` (default) uses it where it applies")}
+
+            if a_req.fixed_gain is not None:
+                gain_prov = _fixed_prov(int(a_req.fixed_gain), "per_gain_fixed")
+            elif gain_mode == "map":
+                gain_prov = {"mode": "map", "value": map_gain, "cell": "high",
+                             "record_policy": "per_gain_map", "requested": a_req.gain,
+                             "h3_slope_db_per_db": map_slope,
+                             "h3_growth_dbc": slope_measure["h3_dbc"],
+                             "hz": GAIN_MAP_HZ, "levels_dbfs": list(GAIN_MAP_LEVELS),
+                             "fallback_reason": ((state["law_detail"]
+                                                  or ("; ".join(law_block_local) or None))
+                                                 if req.gain in (None, "auto") else None),
+                             "why": ("the single Gain map: Gain = f(the source's H3 growth slope), a "
+                                     "continuous source-only rule ear-confirmed on far and shoulder pairs")}
             else:
-                for reason in guard_reasons:
-                    print(f"WARNING: {reason}")
-                print("continuing: this source is outside the calibrated characteristic envelope "
-                      "(a warning, not a refusal) — pass --strict-envelope to refuse, --force to "
-                      "silence")
+                gain_prov = _fixed_prov(int(table["params"]["1280:4"]), "base_cell")
+        if a_req.record_json is None:
+            # ---- fine spectral refinement (optional stage; never measure what policy will not read)
+            if (gain_mode == "compression" and a_req.record_fit
+                    and isinstance(fine_spec, dict)
+                    and p_nam_fine is not None and p_flat_fine_target is not None
+                    and a_req.record_eq_json is None
+                    and a_req.record_json is None):
+                centres = fine_spec.get("centres_hz") or []
+                pf = list(p_flat_fine_target)
+                if a_cab_row is not None:
+                    if (a_cab_add_fine is not None and len(a_cab_add_fine) == len(pf)):
+                        pf = [x + y for x, y in zip(pf, a_cab_add_fine)]
+                    else:
+                        pf = None
+                if (pf is not None and len(centres) == len(pf) == len(p_nam_fine)
+                        and abs(float(table.get("shelf_db", 0.0))) <= 1e-9):
+                    level = float(table.get("level_offset_db", 0.0))
+                    target_fine = [p_nam_fine[i] - pf[i] + level for i in range(len(centres))]
+                    # The reference DI carries little energy below ~86 Hz, so pure power weighting
+                    # lets the fit trade the sub-first-bin band (60-86 Hz) away for the 100-160 Hz
+                    # region. A +10 dB weight floor for bands below 90 Hz keeps the fit's residual
+                    # near the old point-sampled record's while retaining most of the 86-8000 gain.
+                    fit_weights = [v + RECORD_FIT_LOW_BOOST_DB if c < RECORD_FIT_LOW_HZ else v
+                                   for v, c in zip(p_nam_fine, centres)]
+                    rec2, info = rf.refine_record(
+                        record, target_fine, fit_weights, centres,
+                        int(fine_spec.get("rate", a_req.rate)),
+                        fine_spec.get("bin1_response_db"))
+                    record_fine = info
+                    if info.get("applied"):
+                        record = rec2
+                        print(f"   record fine  {info['n_bands']} bands 86-8000 Hz: predicted residual "
+                              f"{info['fit_rms_before_db']:.2f} -> {info['fit_rms_after_db']:.2f} dB; "
+                              f"record change rms {info['rms_change_db']:.2f} dB "
+                              f"(max {info['max_change_db']:.2f})")
+            if a_req.record_eq_json is not None:
+                try:
+                    eq_spec = json.loads(Path(a_req.record_eq_json).read_text())
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise Refusal(f"--record-eq-json: cannot read {a_req.record_eq_json} ({exc})")
+                record, record_eq = apply_record_eq(record, eq_spec, a_req.rate)
+                record_eq["path"] = str(a_req.record_eq_json)
+                print(f"note: --record-eq-json applied ({record_eq['points']} points, "
+                      f"{record_eq['min_db']:+.2f} .. {record_eq['max_db']:+.2f} dB, mean removed "
+                      f"{record_eq['mean_removed_db']:+.2f})")
+            print(f"S3 composed  bin0=0  min {min(record[1:]):+.2f}  max {max(record[1:]):+.2f} dB "
+                  f"(band power, offset {float(table['level_offset_db']):+.1f}, shelf "
+                  f"{float(table.get('shelf_db', 0.0)):+.2f}, "
+                  + (f"cabinet {a_req.cab}: {CAB_SPLIT}" if a_cab_row else "cabinet off") + ")")
+            # ---- guards: characteristic coverage + composed record + class ------------
+            a_measured = nam_metrics(paths["nam_out"], paths["probe_out"], nam_rate, table)
+            a_guards = guard_values(h_nam, record, table)
+            a_guard_reasons = check_class(a_measured, table, a_guards) if guards_enforced else []
+            if not guards_enforced:
+                a_guards["enforced"] = False
+                a_guards["note"] = ("reported only: the clean cell is not calibrated for the high cell's "
+                                    "characteristic/composed-record envelope")
+            lim = table["guards"]
+            print(f"   guards  d {a_guards['model_d_db']:+.2f} dB (limit "
+                  f"{float(lim['model_transfer_d_max_db']):.1f})  mean "
+                  f"{a_guards['record_mean_shift_db']:+.2f} dB (limit "
+                  f"+-{float(lim['record_mean_shift_max_db']):.1f})  rms "
+                  f"{a_guards['record_rms_dist_db']:.2f} dB (limit "
+                  f"{float(lim['record_rms_dist_max_db']):.1f})")
+            print(f"   class   ss_gain {a_measured['ss_gain_db']:+.2f} dB  crest {a_measured['crest']:.3f}  "
+                  f"decay {a_measured['decay_2_8k_dbs']:.1f} dB/s (n={a_measured['decay_n']})")
+            # The characteristic envelope is a **warning by default**: it measures the
+            # distance from the Mesa-1 calibration, and the listening test found 7 of 10 refused sources
+            # rated 7-9 with 0 false accepts. Refusal is opt-in.
+            if a_guard_reasons:
+                if a_req.strict_envelope and not a_req.force:
+                    for reason in a_guard_reasons:
+                        print(f"REFUSED: {reason}")
+                    print("this source is outside the calibrated characteristic envelope/class; "
+                          "pass --force to convert anyway, or drop --strict-envelope for a warning.")
+                    write_refusal(out, json_path, prov_path, a_req, rail, a_guard_reasons,
+                                  a_guards, a_measured, reason="guards", cab=cab_prov,
+                                  drive=drive_prov)
+                    raise _RefusedSilently(" | ".join(a_guard_reasons))
+                a_guards["policy"] = "force" if a_req.force else "warn"
+                a_guards["envelope_warning"] = not a_req.force
+                if a_req.force:
+                    forced_local = True
+                    for reason in a_guard_reasons:
+                        print(f"forced past: {reason}")
+                else:
+                    for reason in a_guard_reasons:
+                        print(f"WARNING: {reason}")
+                    print("continuing: this source is outside the calibrated characteristic envelope "
+                          "(a warning, not a refusal) — pass --strict-envelope to refuse, --force to "
+                          "silence")
+            else:
+                a_guards["policy"] = "ok" if not a_guard_reasons else a_guards.get("policy")
+            print("   guards satisfied" + ("  [FORCED: values above were overridden]" if forced_local else ""))
         else:
-            guards["policy"] = "ok" if not guard_reasons else guards.get("policy")
-        print("   guards satisfied" + ("  [FORCED: values above were overridden]" if forced else ""))
+            # The supplied-record path measured nothing itself: S0 computed its guards
+            # on the record verbatim, and there is no probe to characterise.
+            a_measured = {}
+            a_guards = s0_guards
+            a_guard_reasons = s0_guard_reasons
 
-    # ---- the per-NAM Gain law (opt-in; `--gain h3`) / the Gain map --------------------
-    if gain_mode == "h3":
-        gain_override = gain_prov["value"]
-    elif gain_mode == "compression":
-        gain_override = gain_prov["value"]
-    elif gain_mode == "map":
-        gain_override = map_gain
-        gain_prov = {"mode": "map", "value": map_gain, "cell": "high",
-                     "record_policy": "per_gain_map", "requested": req.gain,
-                     "h3_slope_db_per_db": map_slope,
-                     "h3_growth_dbc": slope_measure["h3_dbc"],
-                     "hz": GAIN_MAP_HZ, "levels_dbfs": list(GAIN_MAP_LEVELS),
-                     "fallback_reason": (os.environ.get("NAM_GAIN_FALLBACK_REASON")
-                                         or (("; ".join(law_block) or None)
-                                             if req.gain == "auto" else None)),
-                     "why": ("the single Gain map: Gain = f(the source's H3 growth slope), a "
-                             "continuous source-only rule ear-confirmed on far and shoulder pairs")}
-    else:
-        fixed_value = (int(req.fixed_gain) if req.fixed_gain is not None
-                       else int(table["params"]["1280:4"]))
-        gain_override = fixed_value if req.fixed_gain is not None else None
-        gain_prov = {"mode": "fixed", "value": fixed_value,
-                     "cell": "high",
-                     "record_policy": ("per_gain_fixed" if req.fixed_gain is not None
-                                       else "base_cell"),
-                     "requested": req.gain,
-                     "fallback_reason": (os.environ.get("NAM_GAIN_FALLBACK_REASON")
-                                         or ("; ".join(law_block) if law_block else None)),
-                     "why": ("the compiled base cell's Gain; `--gain h3` forces the per-NAM law, "
-                             "`--gain auto` (default) uses it where it applies")}
+        # ---- range fit: shift a record that is outside the bank's window -------------------
+        # Range fitting (`nam2krig.record.fit_record_range`) lowers an over-ceiling record and
+        # compensates with Volume; it is distinct from the optional --record-fit spectral
+        # refinement above. The arithmetic lives in the module; only the console stays here.
+        try:
+            fit = record_ops.fit_record_range(
+                record, ceiling_db=RECORD_CEILING_DB, param_units=table["param_units"],
+                units_per_db=VOLUME_UNITS_PER_DB, strict=a_req.strict_record)
+        except record_ops.RecordError as exc:
+            raise Refusal(str(exc))
+        a_fit = fit.as_dict()
+        # Task 07: expose the Volume bookkeeping from the result (requested vs
+        # actually stored vs saturated at the 14-bit rail); `as_dict()` stays legacy.
+        a_fit["volume_applied"] = fit.volume_applied
+        a_fit["volume_saturated"] = fit.volume_saturated
+        if fit.applied:
+            record = fit.bins
+            table = dict(table)
+            table["param_units"] = fit.param_units
+            print(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window {RECORD_CEILING_DB:+.0f}); "
+                  f"shifted it by {fit.shift_db:.1f} dB and added {fit.volume_units} units to Volume "
+                  f"({fit.volume_value}) — automatic record fit. If the source is "
+                  f"hot the delivered peak can reach full scale; check the render")
+            print("warning: a record this far above the window is the **boost sub-class** — on the "
+                  "99-source corpus it held 14 of its 17 far builds (82 % recall, 9 % false flags there), "
+                  "but it does not fire on railed high-cell sources, which are far the other way. "
+                  "The fit recovers buildability, not the drive")
+        elif fit.skip_reason == "strict-record":
+            print(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window "
+                  f"{RECORD_CEILING_DB:+.0f}); --strict-record given, so it will not be fitted "
+                  f"(the build will refuse)")
 
-    # ---- range fit: shift a record that is outside the bank's window -------------------
-    # Range fitting (`nam2krig.record.fit_record_range`) lowers an over-ceiling record and
-    # compensates with Volume; it is distinct from the optional --record-fit spectral
-    # refinement further down. The arithmetic lives in the module; only the console stays here.
-    try:
-        fit = record_ops.fit_record_range(
-            record, ceiling_db=RECORD_CEILING_DB, param_units=table["param_units"],
-            units_per_db=VOLUME_UNITS_PER_DB, strict=req.strict_record)
-    except record_ops.RecordError as exc:
-        raise Refusal(str(exc))
-    record_offset = fit.as_dict()
-    # Task 07: expose the Volume bookkeeping from the result (requested vs
-    # actually stored vs saturated at the 14-bit rail) alongside the legacy
-    # report field; `as_dict()` itself stays purely legacy.
-    record_offset["volume_applied"] = fit.volume_applied
-    record_offset["volume_saturated"] = fit.volume_saturated
-    if fit.applied:
-        record = fit.bins
-        table = dict(table)
-        table["param_units"] = fit.param_units
-        print(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window {RECORD_CEILING_DB:+.0f}); "
-              f"shifted it by {fit.shift_db:.1f} dB and added {fit.volume_units} units to Volume "
-              f"({fit.volume_value}) — automatic record fit. If the source is "
-              f"hot the delivered peak can reach full scale; check the render")
-        print("warning: a record this far above the window is the **boost sub-class** — on the "
-              "99-source corpus it held 14 of its 17 far builds (82 % recall, 9 % false flags there), "
-              "but it does not fire on railed high-cell sources, which are far the other way. "
-              "The fit recovers buildability, not the drive")
-    elif fit.skip_reason == "strict-record":
-        print(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window "
-              f"{RECORD_CEILING_DB:+.0f}); --strict-record given, so it will not be fitted "
-              f"(the build will refuse)")
+        return AttemptResult(
+            spec=spec, gain_mode=gain_mode, cell_mode=cell_mode, a_req=a_req, table=table,
+            gain_prov=gain_prov, gain_override=gain_override, record=record,
+            measured=a_measured, guards=a_guards, guard_reasons=a_guard_reasons,
+            guards_enforced=guards_enforced, forced=forced_local,
+            record_offset=a_fit, fixed_sweep=fixed_sweep, p_flat_fine_target=p_flat_fine_target,
+            record_fine=record_fine, record_eq=record_eq,
+            op_cell=op_cell, op_switch=op_switch, op_knee=op_knee,
+            op_raw=op_raw, op_applied=op_applied, op_clamped=op_clamped,
+            op_cell_requested=op_cell_requested, op_cell_reason=op_cell_reason,
+            gain_decision=a_gain_decision, law_block=tuple(law_block_local),
+            cab_row=a_cab_row, drive_entry=a_drive_entry, drive_row=a_drive_row)
 
-    # The far-build score: fitted on 758 conversions, leave-one-out AUC 0.929. Advice only (the label is
-    # the listening distance, which over-calls ~24 % of the sources the ear finds usable).
-    far = fs.advice({"fit": record_offset.get("shift_db") or 0.0,
-                     "r_mean": record_offset.get("before_mean_db"),
-                     "rail_slope": (rail or {}).get("slope_db_per_db"),
-                     "residual": (gain_prov or {}).get("predicted_residual_dbc"),
-                     "crest": measured.get("crest"),
-                     "model_d": guards.get("model_d_db")})
-    if cab_row is not None and far.get("score") is not None:
-        # The score was fitted on **cab-off** conversions (2026-12-10). In the cab-on path its
-        # record features shift by the asset's own contribution and it saturates (2026-12-13: 158
-        # of 220 applications scored 0.70-1.00), so report the number but do not advise on it.
-        far = suppress_far_advice(far)
+    def _next_transition(spec, gu, state):
+        """The finite policy table: which transition follows which recoverable failure.
 
-    # ---- S3d: `--hot-clean` — the clean cell's far fix, gated on the score ---------------------
-    if hot_clean_applies(req, gain_prov, table, far):
-        err = hot_row_drive_error(table, (gain_prov or {}).get("h3_playing_level"))
-        mode = ("fitted" if err is not None and abs(err) > HOT_DRIVE_ERR_DB else "hot")
-        raise HotCleanSwitch(far["score"], req.hot_clean_cut, mode=mode, drive_error_db=err)
+        Returns the next SelectionSpec -- printing its one-time note -- or None when
+        the failure stands as a refusal. The *context* (which attempt failed, what
+        was requested) decides recovery; exception messages are never matched."""
+        auto_cell = req.cell in (None, "auto")
+        if spec.hot_alt is not None:
+            return None                        # keep-original handled at the catch site
+        if state["switched"] and req.gain in (None, "auto", "compression") and auto_cell \
+                and not spec.legacy_chain:
+            if spec.cell is None:
+                print(f"note: the switched high-cell compression build refused ({gu.detail}); "
+                      f"retrying the clean cell at its clamped Gain")
+                return SelectionSpec(cell="clean")
+            # the clamped-clean retry itself failed: broader fallback now -- but only
+            # where the request was automatic. An explicit --gain compression has no
+            # legacy chain to fall into (it would resolve to compression again), so it
+            # terminates once its permitted alternative is exhausted.
+            if req.gain not in (None, "auto"):
+                return None
+            print(f"note: compression Gain cannot build this source ({gu.detail}); falling back to "
+                  f"the legacy Gain law / map / fixed-base chain")
+            return SelectionSpec(legacy_chain=True)
+        if (not spec.legacy_chain and state["mode"] == "compression"
+                and req.gain in (None, "auto") and auto_cell):
+            print(f"note: compression Gain cannot build this source ({gu.detail}); falling back to "
+                  f"the legacy Gain law / map / fixed-base chain")
+            return SelectionSpec(legacy_chain=True)
+        if state["mode"] == "h3" and auto_cell and req.gain in (None, "auto"):
+            state["law_detail"] = gu.detail[:400]
+            print(f"note: the per-NAM Gain law cannot resolve this source ({gu.detail}); falling "
+                  f"back to the source's Gain map (H3 growth slope -> Gain) in the high cell")
+            return SelectionSpec(gain="map", cell="high")
+        return None
+
+    history: list[dict] = []
+    hot_info: dict | None = None
+    sequence: list[SelectionSpec] = [SelectionSpec()]
+    tried: set = {()}
+    winner: "AttemptResult | None" = None
+    fallback_winner: "AttemptResult | None" = None
+    hot_tried = False
+    far: dict | None = None
+    idx = 0
+    while idx < len(sequence):
+        spec = sequence[idx]
+        idx += 1
+        key = (spec.gain, spec.cell, spec.ds, spec.clean_ds, spec.legacy_chain)
+        if key in tried:
+            continue                           # never repeat identical settings
+        tried.add(key)
+        history.append({"selection": spec.describe(), "outcome": "attempted"})
+        try:
+            result = select_and_compose(spec)
+        except _RefusedSilently:
+            history[-1]["outcome"] = "refused"
+            raise
+        except GainUnavailable as gu:
+            history[-1]["outcome"] = f"unavailable:{gu.code}"
+            if spec.hot_alt is not None and fallback_winner is not None:
+                print(f"note: the hot knee row cannot build this source ({gu.detail}); "
+                      f"keeping the clean-cell build")
+                winner = fallback_winner
+                break
+            nxt = _next_transition(spec, gu, state)
+            if nxt is None:
+                raise Refusal(gu.detail) from None
+            sequence.append(nxt)
+            continue
+        except Refusal:
+            history[-1]["outcome"] = "refused"
+            raise
+        history[-1]["outcome"] = "ok"
+        far = far_for(result)
+        if spec.hot_alt is not None:
+            winner = result                    # the alternative composed: it replaces the original
+            break
+        # hot-clean: an eligible clean-cell H3 build gets ONE alternative attempt;
+        # its failure keeps the viable original (the kill switch stays honoured).
+        if not hot_tried and hot_clean_applies(req, result.gain_prov, result.table, far):
+            err = hot_row_drive_error(result.table,
+                                      (result.gain_prov or {}).get("h3_playing_level"))
+            mode = ("fitted" if err is not None and abs(err) > HOT_DRIVE_ERR_DB else "hot")
+            why = ((f"the hot row's fixed `Gain` 12000 is {err:+.1f} dB from the source's "
+                    f"playing-level H3, so it is rebuilt on the **fitted clean cell** "
+                    f"(`--cell clean --clean-ds 12288`, per-source Gain) instead")
+                   if mode == "fitted" else
+                   ("it is rebuilt on the **hot knee row** (`--ds 12288`: `Gain` 12000, "
+                    f"`DS` 12288, `Comp` 16383)"))
+            print(f"note: hot-clean — the clean-cell build scores {far['score']:.2f} on the "
+                  f"far-build scale (cut {req.hot_clean_cut:.2f}), so {why}; `--no-hot-clean` "
+                  f"keeps the clean cell")
+            hot_tried = True
+            fallback_winner = result
+            hot_info = {"score": float(f"{far['score']:.4f}"),
+                        "cut": float(f"{req.hot_clean_cut:.2f}"), "mode": mode,
+                        "drive_error_db": (None if err is None else round(err, 2)),
+                        "from_cell": "clean"}
+            sequence.append(SelectionSpec(cell="clean", clean_ds=12288, hot_alt="fitted")
+                           if mode == "fitted" else SelectionSpec(ds=12288, hot_alt="hot"))
+            continue
+        winner = result
+        break
+
+    # ---- the winning attempt's values feed S4 and the report ------------------------------
+    record = winner.record
+    table = winner.table
+    gain_prov = winner.gain_prov
+    gain_override = winner.gain_override
+    measured = winner.measured
+    guards = winner.guards
+    guard_reasons = winner.guard_reasons
+    forced = forced or winner.forced
+    record_offset = winner.record_offset
+    fixed_sweep = winner.fixed_sweep
+    p_flat_fine_target = winner.p_flat_fine_target
+    record_fine = winner.record_fine
+    record_eq = winner.record_eq
+    op_cell = winner.op_cell
+    op_switch = winner.op_switch
+    op_knee = winner.op_knee
+    op_raw, op_applied, op_clamped = (winner.op_raw, winner.op_applied,
+                                      winner.op_clamped)
+    op_cell_requested = winner.op_cell_requested
+    op_cell_reason = winner.op_cell_reason
+    gain_mode = winner.gain_mode
+    cell_mode = winner.cell_mode
+    guards_enforced = winner.guards_enforced
+    gain_decision = winner.gain_decision
+    law_block = list(winner.law_block)
+    # S4 and the provenance describe the winning attempt's rung, not the proposal
+    cab_row = winner.cab_row
+    drive_entry = winner.drive_entry
+    drive_row = winner.drive_row
+    cab_prov = cab_provision(cab_row) if cab_row is not None else None
+    drive_prov = (drive_provision(drive_entry, drive_row)
+                  if drive_entry is not None else None)
 
     if req.volume_db:
         # a level-only trim on the *cell's* Volume, after the cell (and any clean block) is resolved
@@ -1839,6 +2216,7 @@ def _run(argv=None) -> int:
         "tool": "nam_to_krig",
         "schema": "nam-krig-build/2",
         "status": "converted",
+        "selection_attempts": history,
         "operating_point": operating_point_dict(
             operating_point, requested_gain_mode=req.gain,
             fallback_reason=("; ".join(law_block) or None) if gain_decision.note else None),
@@ -1885,13 +2263,11 @@ def _run(argv=None) -> int:
         "instrument": instrument,
         "metadata_written": {f"{k:#08x}": v for k, v in meta_written.items()},
         "far_score": far,
-        "hot_clean": ({"applied": True, "score": float(os.environ["NAM_HOT_CLEAN_SCORE"]),
-                       "cut": float(os.environ.get("NAM_HOT_CLEAN_CUT", 0.7)),
-                       "mode": os.environ.get("NAM_HOT_CLEAN_MODE", "hot"),
-                       "drive_error_db": (float(os.environ["NAM_HOT_CLEAN_ERR"])
-                                          if os.environ.get("NAM_HOT_CLEAN_ERR") else None),
-                       "from_cell": "clean", "row_ds": int(table["ds"])}
-                      if os.environ.get("NAM_HOT_CLEAN_SCORE") else {"applied": False}),
+        # applied only when the alternative itself became the build; its row_ds is the
+        # rung that actually composed (task 08 review)
+        "hot_clean": ((dict(hot_info, applied=True, row_ds=int(table["ds"]))
+                       if hot_info and winner.spec.hot_alt is not None
+                       else {"applied": False})),
         "record": {"kind": "band_power",
                    "source": ("supplied" if req.record_json is not None else "composed"),
                    "cabinet": table.get("cabinet"),
@@ -2039,122 +2415,22 @@ def register_open_case(req, nam_info: dict, record: list[float], gain_prov: dict
     OPEN_REGISTER.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
 
 
-def _argv_value(argv: list[str], flag: str) -> str | None:
-    """The value the caller gave for `flag` (`--flag V` or `--flag=V`), or None if absent."""
-    out = None
-    for i, a in enumerate(argv):
-        if a == flag:
-            out = argv[i + 1] if i + 1 < len(argv) else None
-        elif a.startswith(flag + "="):
-            out = a.split("=", 1)[1]
-    return out
 
 
-def _argv_without_switch(argv: list[str], flag: str) -> list[str]:
-    """Drop a **value-less** flag (e.g. `--hot-clean`); `_argv_without` would eat the next token."""
-    return [a for a in argv if a != flag and not a.startswith(flag + "=")]
 
+def main(argv=None):
+    """CLI wrapper: turn a `Refusal` into a reason and exit status 2.
 
-def _argv_without(argv: list[str], flag: str) -> list[str]:
-    out: list[str] = []
-    skip = False
-    for a in argv:
-        if skip:
-            skip = False
-            continue
-        if a == flag:
-            skip = True
-            continue
-        if a.startswith(flag + "="):
-            continue
-        out.append(a)
-    return out
-
-
-def main(argv=None) -> int:
-    """CLI wrapper: turn a S0 `Refusal` into a reason and exit status 2.
-
-    `--gain auto` (the default) is a *default*, not a request: when the per-NAM law cannot resolve
-    the source (outside the compiled segment, the ambiguous band, or a cell it has no row for) the
-    build falls back to the fixed base Gain in the high cell instead of refusing. An explicit
-    `--gain h3` still refuses, and a guard/input refusal is never retried.
+    The bounded selection sequence inside `_run` owns every retry (task 08); this
+    wrapper only maps the terminal outcomes: a refusal prints once and exits 2, a
+    refusal whose report is already written exits quietly.
     """
     args_list = list(sys.argv[1:] if argv is None else argv)
     try:
         return _run(args_list)
-    except HotCleanSwitch as sw:
-        if sw.mode == "fitted":
-            why = (f"the hot row's fixed `Gain` 12000 is {sw.drive_error_db:+.1f} dB from the source's "
-                   f"playing-level H3, so it is rebuilt on the **fitted clean cell** (`--cell clean "
-                   f"--clean-ds 12288`, per-source Gain) instead")
-        else:
-            why = ("it is rebuilt on the **hot knee row** (`--ds 12288`: `Gain` 12000, `DS` 12288, "
-                   "`Comp` 16383)")
-        print(f"note: hot-clean — the clean-cell build scores {sw.score:.2f} on the far-build scale "
-              f"(cut {sw.cut:.2f}), so {why}; `--no-hot-clean` keeps the clean cell")
-        child = _argv_without(_argv_without(_argv_without_switch(args_list, "--hot-clean"), "--ds"),
-                              "--hot-clean-cut")
-        child = _argv_without_switch(child, "--no-hot-clean")
-        if sw.mode == "fitted":
-            # the clean block carries its own parameters (DS 12288 inside), so the *record* cell must
-            # stay at the law's DS — passing --ds 12288 here would drop the clean law and refuse
-            child += ["--cell", "clean", "--clean-ds", "12288"]
-        else:
-            child += ["--ds", "12288"]
-        os.environ["NAM_HOT_CLEAN_MODE"] = sw.mode
-        os.environ["NAM_HOT_CLEAN_ERR"] = "" if sw.drive_error_db is None else f"{sw.drive_error_db:.2f}"
-        os.environ["NAM_HOT_CLEAN_SCORE"] = f"{sw.score:.4f}"
-        os.environ["NAM_HOT_CLEAN_CUT"] = f"{sw.cut:.2f}"
-        try:
-            return _run(child)
-        except Refusal as exc2:
-            print(f"note: the hot knee row cannot build this source ({exc2}); keeping the clean-cell build")
-            os.environ["NAM_HOT_CLEAN_OFF"] = "1"
-            del os.environ["NAM_HOT_CLEAN_SCORE"]
-            try:
-                return _run(args_list)
-            finally:
-                os.environ.pop("NAM_HOT_CLEAN_OFF", None)
-        finally:
-            os.environ.pop("NAM_HOT_CLEAN_SCORE", None)
-            os.environ.pop("NAM_HOT_CLEAN_CUT", None)
-            os.environ.pop("NAM_HOT_CLEAN_MODE", None)
-            os.environ.pop("NAM_HOT_CLEAN_ERR", None)
+    except _RefusedSilently:
+        return 2
     except Refusal as exc:
-        gain = _argv_value(args_list, "--gain")
-        cell = _argv_value(args_list, "--cell")
-        if (gain in (None, "auto", "compression") and cell in (None, "auto")
-                and os.environ.get("NAM_COMPRESSION_SWITCHED") == "1"):
-            os.environ.pop("NAM_COMPRESSION_SWITCHED", None)
-            print(f"note: the switched high-cell compression build refused ({exc}); "
-                  f"retrying the clean cell at its clamped Gain")
-            child = _argv_without(args_list, "--cell") + ["--cell", "clean"]
-            return _run(child)
-        auto_gain = gain is None or gain == "auto"
-        if auto_gain and os.environ.get("NAM_GAIN_AUTO_COMPRESSION") == "1":
-            os.environ.pop("NAM_GAIN_AUTO_COMPRESSION", None)
-            print(f"note: compression Gain cannot build this source ({exc}); falling back to the "
-                  f"legacy Gain law / map / fixed-base chain")
-            os.environ["NAM_GAIN_LEGACY_AUTO"] = "1"
-            try:
-                return main(args_list)
-            finally:
-                os.environ.pop("NAM_GAIN_LEGACY_AUTO", None)
-        if auto_gain and _LAW_ACTIVE["active"] and cell in (None, "auto"):
-            print(f"note: the per-NAM Gain law cannot resolve this source ({exc}); falling back "
-                  f"to the source's Gain map (H3 growth slope -> Gain) in the high cell")
-            fallback = _argv_without(_argv_without(args_list, "--gain"), "--cell")
-            fallback += ["--gain", "map", "--cell", "high"]
-            # the child's report must say *why* the law refused, not just that it fell back
-            os.environ["NAM_GAIN_FALLBACK_REASON"] = str(exc)[:400]
-            try:
-                return _run(fallback)
-            except Refusal as exc2:
-                # the fixed build can still fail on a *known* reason (e.g. the record does not fit)
-                print(f"REFUSED: {exc2}")
-                return 2
-            finally:
-                os.environ.pop("NAM_GAIN_FALLBACK_REASON", None)
         print(f"REFUSED: {exc}")
         return 2
 
