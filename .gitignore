@@ -22,6 +22,9 @@ out/
 .*.krig.*.partial
 .*.kipr.*.partial
 
+# Scratch handover notes (not part of the repository)
+handover/
+
 # Local secrets
 .env
 .env.*
