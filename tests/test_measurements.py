@@ -121,11 +121,13 @@ class HarmonicsAvailabilityTest(unittest.TestCase):
         nam.write_bytes(b"dummy")
         work = Path(d) / "w"
         work.mkdir()
-        # pre-create the content-keyed output so the renderer is not invoked
+        # pre-create the content- and renderer-keyed output so the renderer is
+        # not invoked (the cache key namespace carries the renderer digest)
         tag = f"{abs(int(round(ms.GAIN_REF_LEVEL_DBFS)))}"
-        (work / f"h3_tone_out_{tag}_44100_{ms.sha256_file(nam)[:12]}.wav").write_bytes(b"0" * 2048)
+        (work / f"h3_tone_out_{tag}_44100_{ms.sha256_file(nam)[:12]}"
+                f"_{ms.renderer_identity()[:12]}.wav").write_bytes(b"0" * 2048)
         with mock.patch.object(ms, "read_wav", return_value=y), \
-                mock.patch.object(ms, "run") as run:
+                mock.patch.object(ms, "run", side_effect=_fake_run) as run:
             rec = ms.harmonics(nam, 44100, work)
         run.assert_not_called()
         return rec
@@ -159,7 +161,7 @@ class HarmonicsAvailabilityTest(unittest.TestCase):
             tag = f"{abs(int(round(ms.GAIN_REF_LEVEL_DBFS)))}"
             (work / f"h3_tone_out_{tag}_44100_{ms.sha256_file(nam)[:12]}.wav").write_bytes(b"0" * 2048)
             with mock.patch.object(ms, "read_wav", return_value=np.zeros(44100 * 2)), \
-                    mock.patch.object(ms, "run"):
+                    mock.patch.object(ms, "run", side_effect=_fake_run):
                 rec = ms.harmonics(nam, 44100, work)
                 legacy = converter.measure_h3_target(nam, 44100, work)
         self.assertEqual(rec.as_dict(), legacy)
@@ -178,7 +180,7 @@ class TruncatedRenderTest(unittest.TestCase):
             (work / f"swell_out_{tag}_{ms.SWELL_HZ:g}_44100_"
                     f"{ms.sha256_file(nam)[:12]}.wav").write_bytes(b"0" * 2048)
             with mock.patch.object(ms, "read_wav", return_value=np.zeros(16)), \
-                    mock.patch.object(ms, "run"):
+                    mock.patch.object(ms, "run", side_effect=_fake_run):
                 with self.assertRaises(ms.MeasurementError):
                     ms.acquire_swell(nam, 44100, work)
                 with self.assertRaises(nk.Refusal) as ctx:
@@ -211,7 +213,7 @@ class RateHandlingTest(unittest.TestCase):
         (work / f"swell_out_{tag}_{ms.SWELL_HZ:g}_{rate}_"
                 f"{ms.sha256_file(nam)[:12]}.wav").write_bytes(b"0" * 2048)
         with mock.patch.object(ms, "read_wav", return_value=self._synthetic_swell(rate)), \
-                mock.patch.object(ms, "run"):
+                mock.patch.object(ms, "run", side_effect=_fake_run):
             return ms.swell_pairs(nam, rate, work)
 
     def test_measurements_match_across_rates(self):
@@ -231,7 +233,7 @@ class RateHandlingTest(unittest.TestCase):
             tag = f"{abs(int(round(ms.GAIN_REF_LEVEL_DBFS)))}"
             (work / f"h3_tone_out_{tag}_48000_{ms.sha256_file(nam)[:12]}.wav").write_bytes(b"x" * 2048)
             with mock.patch.object(ms, "read_wav", return_value=np.zeros(48000)), \
-                    mock.patch.object(ms, "run"):
+                    mock.patch.object(ms, "run", side_effect=_fake_run):
                 rec = ms.harmonics(nam, 48000, work)
         self.assertEqual(rec.nam_rate, 48000)
 
@@ -298,6 +300,13 @@ class OptionalStageCallCountTest(unittest.TestCase):
             spies["measure_h3_growth"].assert_not_called()
 
 
+
+def _fake_run(argv):
+    """Stand-in for the renderer/ffmpeg seam: publish a deterministic file at the
+    destination the command was given (the last argv element), so atomic-publish
+    staging names behave like the real binaries."""
+    Path(argv[-1]).write_bytes(b"0" * 2048)
+
 class ColdWarmEqualityTest(unittest.TestCase):
     """Cold and warm acquisition agree; the work cache proves identity, not trust."""
 
@@ -307,7 +316,7 @@ class ColdWarmEqualityTest(unittest.TestCase):
             for f in (nam, di, probe):
                 f.write_bytes(b"input" * 512)
             work = Path(d) / "w"
-            with mock.patch.object(ms, "run"), \
+            with mock.patch.object(ms, "run", side_effect=_fake_run), \
                     mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
                 cold = ms.render_work(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", cold)
@@ -315,7 +324,7 @@ class ColdWarmEqualityTest(unittest.TestCase):
             for name in ("di_44100.wav", "nam_44100.wav", "probe_m30.wav",
                          "probe_44100.wav", "nam_probe_44100.wav"):
                 (work / name).write_bytes(b"0" * 2048)
-            with mock.patch.object(ms, "run") as run, \
+            with mock.patch.object(ms, "run", side_effect=_fake_run) as run, \
                     mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
                 warm = ms.render_work(nam, di, probe, 44100, 44100, work)
             self.assertTrue(warm.get("cached"))
@@ -340,7 +349,7 @@ class ColdWarmEqualityTest(unittest.TestCase):
                 t = np.arange(n) / 44100
                 y[i0:i0 + n] = a * np.sin(2 * np.pi * ms.SWELL_HZ * t)
             with mock.patch.object(ms, "read_wav", return_value=y), \
-                    mock.patch.object(ms, "run"):
+                    mock.patch.object(ms, "run", side_effect=_fake_run):
                 first = ms.acquire_swell(nam, 44100, work)
                 second = ms.acquire_swell(nam, 44100, work)
         self.assertEqual(first, second)          # frozen records: equality is exact
@@ -427,3 +436,165 @@ class SourceMeasurementsOptionalStagesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class RendererCacheIdentityTest(unittest.TestCase):
+    """Task 13 section B: every work-dir cache family carries the renderer's
+    content identity, and a failed render never poisons a later warm build.
+
+    Fake renderers are temporary shell scripts copying deterministic wav files;
+    no private fixture is needed for any of these."""
+
+    def _setup(self, d):
+        nam = Path(d) / "x.nam"
+        nam.write_bytes(b"dummy-model")
+        wav_a = Path(d) / "a.wav"
+        wav_b = Path(d) / "b.wav"
+        ms.wav32(wav_a, ms.tone(44100, 950.0, -30.0), 44100)
+        ms.wav32(wav_b, ms.tone(44100, 1300.0, -30.0), 44100)
+        return nam, wav_a, wav_b
+
+    def _core(self, d, tag, wav):
+        p = Path(d) / f"core_{tag}.sh"
+        counter = Path(d) / f"calls_{tag}"
+        p.write_text(f'#!/bin/sh\necho x >> "{counter}"\ncp "{wav}" "$3"\n')
+        p.chmod(0o755)
+        return p, counter
+
+    def _calls(self, counter):
+        return len(counter.read_text().splitlines()) if counter.is_file() else 0
+
+    def test_cold_then_warm_same_renderer_reuses_without_re_running(self):
+        with tempfile.TemporaryDirectory() as d:
+            nam, wav_a, _ = self._setup(d)
+            core, counter = self._core(d, "a", wav_a)
+            work = Path(d) / "w"
+            first = ms.harmonics(nam, 44100, work, nam_core=core)
+            second = ms.harmonics(nam, 44100, work, nam_core=core)
+            self.assertEqual(self._calls(counter), 1)
+            self.assertEqual(first.h3_dbc, second.h3_dbc)
+            self.assertEqual(first.fundamental_dbfs, second.fundamental_dbfs)
+
+    def test_a_different_renderer_in_the_same_work_dir_runs_and_matches_cold(self):
+        with tempfile.TemporaryDirectory() as d:
+            nam, wav_a, wav_b = self._setup(d)
+            core_a, cnt_a = self._core(d, "a", wav_a)
+            core_b, cnt_b = self._core(d, "b", wav_b)
+            core_b2, cnt_b2 = self._core(d, "b2", wav_b)
+            work = Path(d) / "w"
+            ms.harmonics(nam, 44100, work, nam_core=core_a)
+            warm_b = ms.harmonics(nam, 44100, work, nam_core=core_b)
+            cold_work = Path(d) / "cold"
+            cold_b = ms.harmonics(nam, 44100, cold_work, nam_core=core_b2)
+            self.assertEqual(self._calls(cnt_b), 1, "B must run in A's work dir")
+            self.assertEqual(self._calls(cnt_b2), 1)
+            self.assertEqual(warm_b.h3_dbc, cold_b.h3_dbc)
+            self.assertNotEqual(warm_b.h3_dbc, ms.harmonics(
+                nam, 44100, Path(d) / "colda", nam_core=core_a).h3_dbc)
+
+    def test_in_place_renderer_replacement_invalidates_the_warm_entry(self):
+        with tempfile.TemporaryDirectory() as d:
+            nam, wav_a, wav_b = self._setup(d)
+            core, _ = self._core(d, "x", wav_a)
+            size = core.stat().st_size
+            work = Path(d) / "w"
+            first = ms.harmonics(nam, 44100, work, nam_core=core)
+            # same path, same file size, different bytes: the digest changed
+            body = f'#!/bin/sh\ncp "{wav_b}" "$3"\n'
+            core.write_text(body + "#" * max(0, size - len(body)))
+            self.assertEqual(core.stat().st_size, size)
+            second = ms.harmonics(nam, 44100, work, nam_core=core)
+            cold_b = ms.harmonics(nam, 44100, Path(d) / "cold", nam_core=core)
+            self.assertNotEqual(first.h3_dbc, second.h3_dbc)
+            self.assertEqual(second.h3_dbc, cold_b.h3_dbc)
+
+    def test_legacy_manifest_and_legacy_cache_filenames_miss(self):
+        with tempfile.TemporaryDirectory() as d:
+            nam, di, probe = (Path(d) / n for n in ("m.nam", "d.wav", "p.wav"))
+            for f in (nam, di, probe):
+                f.write_bytes(b"input" * 512)
+            work = Path(d) / "w"
+            work.mkdir()
+            for name in ("di_44100.wav", "nam_44100.wav", "probe_m30.wav",
+                         "probe_44100.wav", "nam_probe_44100.wav"):
+                (work / name).write_bytes(b"0" * 2048)
+            legacy = {"schema": "nam2krig-work/1", "nam": ms.sha256_file(nam),
+                      "di": ms.sha256_file(di), "probe": ms.sha256_file(probe),
+                      "rate": 44100, "nam_rate": 44100}
+            (work / "renders.json").write_text(json.dumps(legacy))
+            # legacy-named H3 output must not be served either
+            tag = f"{abs(int(round(ms.GAIN_REF_LEVEL_DBFS)))}"
+            (work / f"h3_tone_out_{tag}_44100_{ms.sha256_file(nam)[:12]}.wav"
+                     ).write_bytes(b"garbage")
+            with mock.patch.object(ms, "run", side_effect=_fake_run), \
+                    mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
+                ms.render_work(nam, di, probe, 44100, 44100, work)
+            manifest = json.loads((work / "renders.json").read_text())
+            self.assertEqual(manifest["schema"], "nam2krig-work/2")
+            self.assertIn("renderer", manifest)
+            core = Path(d) / "core_any.sh"
+            core.write_text('#!/bin/sh\nexit 0\n')
+            core.chmod(0o755)
+            with mock.patch.object(ms, "run", side_effect=_fake_run) as run, \
+                    mock.patch.object(ms, "read_wav", return_value=np.zeros(44100)):
+                ms.harmonics(nam, 44100, work, nam_core=core)
+            run.assert_called_once()
+
+    def test_a_partial_renderer_failure_cannot_mix_cached_audio(self):
+        # reviewer's sequence: A populates the cache; B replaces the DI output and
+        # then fails on the probe; A must rebuild cold rather than hit a manifest
+        # that describes audio the directory no longer holds.
+        with tempfile.TemporaryDirectory() as d:
+            nam = Path(d) / "x.nam"
+            nam.write_bytes(b"dummy-model")
+            di = Path(d) / "di.wav"
+            probe = Path(d) / "probe.wav"
+            ms.wav32(di, ms.tone(44100, 440.0, -20.0), 44100)
+            ms.wav32(probe, ms.tone(44100, 1000.0, -30.0), 44100)
+            wav_a = Path(d) / "a.wav"
+            wav_b = Path(d) / "b.wav"
+            ms.wav32(wav_a, ms.tone(44100, 950.0, -30.0), 44100)
+            ms.wav32(wav_b, ms.tone(44100, 1300.0, -30.0), 44100)
+            core_a, _ = self._core(d, "a", wav_a)
+            core_b = Path(d) / "core_b.sh"
+            core_b.write_text(f'#!/bin/sh\n'
+                              f'case "$2" in *probe*) exit 7;; esac\n'
+                              f'cp "{wav_b}" "$3"\n')
+            core_b.chmod(0o755)
+            work = Path(d) / "w"
+            first = ms.render_work(nam, di, probe, 48000, 44100, work, nam_core=core_a)
+            self.assertNotIn("cached", first)
+            with self.assertRaises(SystemExit):
+                ms.render_work(nam, di, probe, 48000, 44100, work, nam_core=core_b)
+            again = ms.render_work(nam, di, probe, 48000, 44100, work, nam_core=core_a)
+            self.assertNotIn("cached", again,
+                             "a partially failed renderer must not leave a warm hit")
+            cold = Path(d) / "cold"
+            ms.render_work(nam, di, probe, 48000, 44100, cold, nam_core=core_a)
+            compared = 0
+            for f in sorted(work.glob("*.wav")):
+                twin = cold / f.name
+                if twin.is_file():
+                    self.assertEqual(f.read_bytes(), twin.read_bytes(),
+                                     f"{f.name} differs from an independent cold build")
+                    compared += 1
+            self.assertGreater(compared, 0)
+
+    def test_a_failing_renderer_leaves_no_stale_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            nam, wav_a, wav_b = self._setup(d)
+            core_a, _ = self._core(d, "a", wav_a)
+            core_b, cnt_b = self._core(d, "b", wav_b)
+            core_b2, _ = self._core(d, "b2", wav_b)
+            work = Path(d) / "w"
+            ms.harmonics(nam, 44100, work, nam_core=core_a)
+            failing = Path(d) / "core_fail.sh"
+            failing.write_text(f'#!/bin/sh\nprintf partial > "$3"\nexit 3\n')
+            failing.chmod(0o755)
+            with self.assertRaises(SystemExit):
+                ms.harmonics(nam, 44100, work, nam_core=failing)
+            self.assertEqual(sorted(p.name for p in work.glob("*.part")), [],
+                             "staging files must not be left behind")
+            recovered = ms.harmonics(nam, 44100, work, nam_core=core_b)
+            cold_b = ms.harmonics(nam, 44100, Path(d) / "cold", nam_core=core_b2)
+            self.assertEqual(recovered.h3_dbc, cold_b.h3_dbc)
+            self.assertEqual(self._calls(cnt_b), 1)

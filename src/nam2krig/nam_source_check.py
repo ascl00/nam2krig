@@ -39,10 +39,12 @@ hard exclusion, because attenuation cannot undo samples already at full scale.
 
 Cache
 -----
-Results are cached by ``(nam sha256, di sha256, drop_db, level_db)`` in
-``out/nam_check/<sha>.json`` so a pack rebuild or a converter run is a file read.  The
-decision is re-evaluated from the stored measurements when ``threshold_db`` changes, so a
-cached result is not tied to one threshold.  ``--force`` recomputes.
+Results are cached by ``(nam sha256, di sha256, drop_db, level_db, renderer content
+digest)`` in ``out/nam_check/<sha>.json`` so a pack rebuild or a converter run is a file
+read.  The verdict threshold is deliberately not part of the key: the decision is
+re-evaluated from the stored measurements when ``threshold_db`` changes, so a cached
+result is not tied to one threshold while a different renderer always misses.
+``--force`` recomputes.
 
 CLI::
 
@@ -170,16 +172,25 @@ def decide(delta_db: float, drop_db: float, threshold_db: float) -> dict:
             "slope_db_per_db": None if slope is None else round(slope, 6)}
 
 
-def _cache_key(nam_sha: str, di_sha: str, drop_db: float, level_db: float) -> str:
+def _cache_key(nam_sha: str, di_sha: str, drop_db: float, level_db: float,
+               renderer: str) -> str:
+    # the verdict threshold is deliberately absent: changing only the cut reuses
+    # the measured delta and recomputes the verdict (the pre-registered rule).
+    # The renderer content digest joins the key so a warm cache can never serve
+    # rail measurements produced by a different executable.
     return hashlib.sha256(
-        f"{nam_sha}|{di_sha}|{abs(float(drop_db)):.6f}|{float(level_db):.6f}".encode()
+        f"{nam_sha}|{di_sha}|{abs(float(drop_db)):.6f}|{float(level_db):.6f}"
+        f"|{renderer}".encode()
     ).hexdigest()
 
 
 def cache_path(nam: Path, di: Path | None = None, drop_db: float = 6.0,
-               level_db: float = REFERENCE_LEVEL_DB, cache_dir: Path | None = None) -> Path:
+               level_db: float = REFERENCE_LEVEL_DB, cache_dir: Path | None = None,
+               renderer: str | None = None) -> Path:
+    from nam2krig import measurements as ms
     di = DEFAULT_DI if di is None else Path(di)
-    key = _cache_key(sha256_file(nam), sha256_file(di), drop_db, level_db)
+    key = _cache_key(sha256_file(nam), sha256_file(di), drop_db, level_db,
+                     renderer or ms.renderer_identity())
     return Path(cache_dir or CACHE_DIR) / f"{key}.json"
 
 
@@ -212,9 +223,14 @@ def _result(nam: Path, di: Path, drop_db: float, threshold_db: float, level_db: 
 
 def cached(nam: Path, di: Path | None = None, drop_db: float = 6.0,
            threshold_db: float = 1.0, level_db: float = REFERENCE_LEVEL_DB,
-           cache_dir: Path | None = None) -> dict | None:
-    """Read a cache entry only; `None` when it has not been computed.  Never renders."""
-    p = cache_path(nam, di, drop_db, level_db, cache_dir)
+           cache_dir: Path | None = None, nam_core: Path | None = None) -> dict | None:
+    """Read a cache entry only; `None` when it has not been computed.  Never renders.
+
+    ``nam_core`` selects the renderer whose entry is read, exactly as in ``check``:
+    the rail key carries the renderer's content digest."""
+    from nam2krig import measurements as ms
+    p = cache_path(nam, di, drop_db, level_db, cache_dir,
+                   renderer=None if nam_core is None else ms.renderer_identity(nam_core))
     if not p.is_file():
         return None
     data = json.loads(p.read_text())
@@ -239,7 +255,9 @@ def check(nam: Path, di: Path | None = None, drop_db: float = 6.0,
         raise FileNotFoundError(f"NAM not found: {nam}")
     if not di.is_file():
         raise FileNotFoundError(f"DI not found: {di}")
-    p = cache_path(nam, di, drop_db, level_db, cache_dir)
+    from nam2krig import measurements as ms
+    renderer = ms.renderer_identity(nam_core)
+    p = cache_path(nam, di, drop_db, level_db, cache_dir, renderer=renderer)
     if p.is_file() and not force and json.loads(p.read_text()).get("schema") == SCHEMA:
         data = json.loads(p.read_text())
         out = _result(nam, di, drop_db, threshold_db, level_db, {
@@ -248,6 +266,7 @@ def check(nam: Path, di: Path | None = None, drop_db: float = 6.0,
             "crest_0": data["crest_0"], "crest_drop": data["crest_drop"],
             "rate": data.get("rate")})
         out["created_utc"] = data.get("created_utc")
+        out["renderer_sha256"] = renderer
         out["cached"] = True
         return out
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -255,6 +274,7 @@ def check(nam: Path, di: Path | None = None, drop_db: float = 6.0,
         raw = measure_pair(nam, di, drop_db, level_db, Path(tmp), nam_core=nam_core)
     out = _result(nam, di, drop_db, threshold_db, level_db, raw)
     out["created_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out["renderer_sha256"] = renderer
     out["cached"] = False
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out, indent=1) + "\n")

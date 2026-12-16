@@ -38,12 +38,14 @@ Cache identity
 --------------
 
 `render_work` keeps the work-dir manifest (`renders.json`, schema
-`nam2krig-work/1`): it proves a warm hit by the **digests of nam/di/probe and
-both rates**. It does **not** include the renderer binary's identity — two
-cores with different behaviour sharing a work dir would trust the cache. Tone
-and swell outputs are content-keyed by model digest, stimulus parameters
-(frequency, level window, step geometry in the file names) and rate; again the
-renderer identity is not part of the key; cache formats stay as shipped.
+`nam2krig-work/2`): a warm hit is proved by the **digests of nam/di/probe, both
+rates and the renderer executable's content identity**. The manifest is
+invalidated before any cached file is modified and republished only after the
+whole render sequence succeeds, so a failed run cannot leave a directory that
+looks warm for another renderer. Tone and swell outputs are content-keyed by
+model digest, stimulus parameters (frequency, level window, step geometry in the
+file names), rate and the renderer digest; older manifests lack that identity
+and therefore miss.
 
 Low-level DSP helpers stay where they are (`nam2krig.dsp_utils`,
 `nam2krig.n1_measure`); the railed-source check stays in `nam2krig.nam_source_check` —
@@ -55,6 +57,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import struct
 import subprocess
 from dataclasses import dataclass, replace
@@ -390,14 +393,47 @@ class SourceMeasurements:
 
 
 # ------------------------------------------------------------------ acquisition
+def renderer_identity(nam_core: Path | None = None) -> str:
+    """Content sha256 of the render executable this acquisition will use.
+
+    Path or mtime alone misses an in-place replacement, so every work-dir cache
+    key carries this digest: a warm build can never serve audio that a different
+    renderer produced than the one being asked for now."""
+    core = DEFAULT_NAM_CORE if nam_core is None else Path(nam_core)
+    try:
+        return hashlib.sha256(Path(core).read_bytes()).hexdigest()
+    except OSError:
+        # no executable to digest (clean checkout, renamed core): acquisition
+        # will refuse later; the key still has to be stable, filesystem-safe
+        # and unable to collide with a real renderer's digest
+        return "absent-" + hashlib.sha256(str(core).encode()).hexdigest()[:12]
+
+
+def _render_with_core(core: Path, nam: Path, src: Path, out: Path) -> None:
+    """Render through the NAM core and publish only completed output.
+
+    The core writes to a staging name and the finished file is published by
+    rename, so a failed or partial render cannot poison a later warm build."""
+    stage = out.with_name(f"{out.name}.{os.getpid()}.part")
+    try:
+        run([str(core), str(nam), str(src), str(stage)])
+        os.replace(stage, out)
+    finally:
+        if stage.exists():
+            stage.unlink()
+
+
 def render_work(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
                 work: Path, nam_core: Path | None = None) -> dict:
     """Render the DI and the probe through the model; reuse a verified warm cache.
 
     Returns the legacy path dict (keys `nam_out`, `nam_native`, `probe_out`; a
     warm hit adds `di_nam`, `probe44`, `probe_nam` and `cached: True`). The
-    work-dir manifest (`renders.json`) carries the input digests and both
-    rates — see the module docstring for what the cache key does *not* cover.
+    work-dir manifest (`renders.json`) carries the input digests, both rates and
+    the renderer content digest (`renderer_identity`); an older manifest without
+    one is a miss. Core renders publish through a staging path, so a failed
+    render cannot poison a later warm build. See the module docstring for what
+    the cache key does *not* cover.
     """
     core = DEFAULT_NAM_CORE if nam_core is None else Path(nam_core)
     work.mkdir(parents=True, exist_ok=True)
@@ -415,8 +451,11 @@ def render_work(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
             return hashlib.sha256(Path(p).read_bytes()).hexdigest()
         except OSError:
             return None
-    identity = {"schema": "nam2krig-work/1", "nam": _digest(nam), "di": _digest(di),
-                "probe": _digest(probe), "rate": rate, "nam_rate": nam_rate}
+    # schema 2 adds the renderer content digest: a work dir warmed by another
+    # executable (or by an older manifest without one) is a miss, never stale audio
+    identity = {"schema": "nam2krig-work/2", "nam": _digest(nam), "di": _digest(di),
+                "probe": _digest(probe), "rate": rate, "nam_rate": nam_rate,
+                "renderer": renderer_identity(core)}
     if all(f.is_file() and f.stat().st_size > 1000 for f in (di_nam, nam_48, nam_out,
                                                              probe44, probe_nam, probe_out)):
         try:
@@ -428,10 +467,15 @@ def render_work(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
             return {"di_nam": di_nam, "nam_native": nam_48, "nam_out": nam_out,
                     "probe44": probe44, "probe_nam": probe_nam, "probe_out": probe_out,
                     "cached": True}
+    # Invalidate any earlier manifest before touching cached work files: if the
+    # sequence below fails partway, the directory must not look warm for the
+    # *previous* renderer (audio from two cores in one directory). The fresh
+    # manifest is published only after every render succeeds.
+    (work / "renders.json").unlink(missing_ok=True)
     run(["ffmpeg", "-v", "error", "-y", "-i", str(di),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(nam_rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(di_nam)])
-    run([str(core), str(nam), str(di_nam), str(nam_48)])
+    _render_with_core(core, nam, di_nam, nam_48)
     run(["ffmpeg", "-v", "error", "-y", "-i", str(nam_48),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(nam_out)])
@@ -445,7 +489,7 @@ def render_work(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
     run(["ffmpeg", "-v", "error", "-y", "-i", str(probe44),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(nam_rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(probe_nam)])
-    run([str(core), str(nam), str(probe_nam), str(probe_out)])
+    _render_with_core(core, nam, probe_nam, probe_out)
     if all(identity[k] is not None for k in ("nam", "di", "probe")):
         (work / "renders.json").write_text(json.dumps(identity, indent=1, sort_keys=True) + "\n")
     return {"nam_out": nam_out, "nam_native": nam_48, "probe_out": probe_out}
@@ -518,10 +562,11 @@ def harmonics(nam: Path, nam_rate: int, work: Path,
     tag = f"{abs(int(round(level_dbfs)))}"
     src = work / f"h3_tone_in_{tag}.wav"
     # keyed by the model's content: two converts sharing one work dir must not reuse an H3
-    out = work / f"h3_tone_out_{tag}_{nam_rate}_{sha256_file(nam)[:12]}.wav"
+    out = work / f"h3_tone_out_{tag}_{nam_rate}_{sha256_file(nam)[:12]}" \
+                 f"_{renderer_identity(core)[:12]}.wav"
     wav32(src, tone(nam_rate, GAIN_REF_HZ, level_dbfs), nam_rate)
     if not out.is_file():
-        run([str(core), str(nam), str(src), str(out)])
+        _render_with_core(core, nam, src, out)
     y = read_wav(out, nam_rate)
     a, b = GAIN_TONE_WINDOW
     seg = np.asarray(y[int(a * nam_rate):int(b * nam_rate)], float)
@@ -550,14 +595,15 @@ def h3_growth(nam: Path, nam_rate: int, work: Path,
     core = DEFAULT_NAM_CORE if nam_core is None else Path(nam_core)
     work.mkdir(parents=True, exist_ok=True)
     sha = sha256_file(nam)[:12]
+    rid = renderer_identity(core)[:12]     # one digest per acquisition, not per level
     h3: dict[str, float | None] = {}
     for lvl in GAIN_MAP_LEVELS:
         tag = f"{GAIN_MAP_HZ:g}_{abs(int(round(lvl)))}"
         src = work / f"grow_tone_in_{tag}.wav"
-        out = work / f"grow_tone_out_{tag}_{nam_rate}_{sha}.wav"
+        out = work / f"grow_tone_out_{tag}_{nam_rate}_{sha}_{rid}.wav"
         if not out.is_file():
             wav32(src, tone(nam_rate, GAIN_MAP_HZ, lvl), nam_rate)
-            run([str(core), str(nam), str(src), str(out)])
+            _render_with_core(core, nam, src, out)
         y = read_wav(out, nam_rate)
         a, b = GAIN_TONE_WINDOW
         seg = np.asarray(y[int(a * nam_rate):int(b * nam_rate)], float)
@@ -586,10 +632,11 @@ def swell_pairs(nam: Path, nam_rate: int, work: Path,
                                        / SWELL_STEP_DB)) + 1)]
     tag = f"{abs(int(round(SWELL_START_DBFS)))}-{abs(int(round(SWELL_STOP_DBFS)))}"
     src = work / f"swell_in_{tag}_{SWELL_HZ:g}.wav"
-    out = work / f"swell_out_{tag}_{SWELL_HZ:g}_{nam_rate}_{sha256_file(nam)[:12]}.wav"
+    out = work / f"swell_out_{tag}_{SWELL_HZ:g}_{nam_rate}_{sha256_file(nam)[:12]}" \
+                 f"_{renderer_identity(core)[:12]}.wav"
     wav32(src, swell_wave(levels, nam_rate), nam_rate)
     if not out.is_file():
-        run([str(core), str(nam), str(src), str(out)])
+        _render_with_core(core, nam, src, out)
     y = read_wav(out, nam_rate)
     pairs: list[tuple[float, float]] = []
     for k, lvl in enumerate(levels):

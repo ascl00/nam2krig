@@ -666,6 +666,12 @@ RAILED = {"railed": True, "delta_db": -0.85, "slope_db_per_db": 0.142,
           "drop_db": 6.0, "level_db": -20.0, "threshold_db": 1.0}
 
 
+def _fake_run_writes_dest(cmd):
+    """Seam fake that behaves like a real binary: publish a file at the
+    destination the command was given (the last argv element)."""
+    Path(str(cmd[-1])).write_bytes(b"0" * 2048)
+
+
 class StandaloneGuardTest(unittest.TestCase):
     """Structural guards: the shipped tree depends on nothing external.
 
@@ -708,6 +714,7 @@ class StandaloneGuardTest(unittest.TestCase):
 
         def fake(cmd, **kwargs):
             recorded.append([str(c) for c in cmd])
+            Path(str(cmd[-1])).write_bytes(b"0" * 64)
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         with tempfile.TemporaryDirectory() as d, \
@@ -1314,6 +1321,10 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("NAM not found", text)
 
 
+def rep_source(out: Path) -> str:
+    return json.loads(Path(str(out) + ".json").read_text())["record"]["source"]
+
+
 @unittest.skipUnless(NAM.is_file() and DI.is_file() and CONTAINER.is_file()
                      and TABLE.is_file(), "Mesa NAM/DI fixtures absent")
 class SuppliedRecordValidationTest(unittest.TestCase):
@@ -1397,6 +1408,25 @@ class SuppliedRecordValidationTest(unittest.TestCase):
             self.assertEqual(rc, 0, text)
             rep = json.loads(Path(str(out) + ".json").read_text())
             self.assertEqual(rep["record"]["source"], "supplied")
+
+    def test_a_supplied_record_needs_no_renderer_at_all(self):
+        # task 13 section B: the supplied path performs no acquisition, so a
+        # missing --nam-core must not matter and no renderer hashing happens
+        base = calibration.load_table(TABLE, 44100)["reference_record_db"]
+        with tempfile.TemporaryDirectory() as d:
+            rec = Path(d) / "rec.json"
+            rec.write_text(json.dumps({"record_db": list(base)}))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = nk.main(["--nam", str(NAM), "--di", str(DI),
+                              "--out", str(Path(d) / "rig.krig"),
+                              "--work", str(Path(d) / "work"),
+                              "--record-json", str(rec),
+                              "--nam-core", str(Path(d) / "no_such_render")])
+            text = buf.getvalue()
+            out = Path(d) / "rig.krig"
+            self.assertEqual(rc, 0, text)
+            self.assertEqual(rep_source(out), "supplied")
 
     def test_a_refusal_leaves_a_pre_existing_output_untouched(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1537,15 +1567,17 @@ class WorkCacheManifestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             nam, di, probe = self._inputs(d)
             work = Path(d) / "w"
-            with mock.patch.object(measurements, "run"), \
+            with mock.patch.object(measurements, "run", side_effect=_fake_run_writes_dest), \
                     mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
                 cold = converter.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", cold)
             man = json.loads((work / "renders.json").read_text())
-            self.assertEqual(man["schema"], "nam2krig-work/1")
+            self.assertEqual(man["schema"], "nam2krig-work/2")
+            self.assertIn("renderer", man,
+                          "the manifest carries the renderer content digest")
             self.assertEqual(man["di"], hashlib.sha256(di.read_bytes()).hexdigest())
             self._seed(work)
-            with mock.patch.object(measurements, "run") as run, \
+            with mock.patch.object(measurements, "run", side_effect=_fake_run_writes_dest) as run, \
                     mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
                 warm = converter.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertTrue(warm.get("cached"))
@@ -1557,7 +1589,7 @@ class WorkCacheManifestTest(unittest.TestCase):
             work = Path(d) / "w"
             self._seed(work)
             # no manifest at all (the old behaviour trusted the files): must re-render
-            with mock.patch.object(measurements, "run") as run, \
+            with mock.patch.object(measurements, "run", side_effect=_fake_run_writes_dest) as run, \
                     mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
                 r = converter.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", r)
@@ -1570,7 +1602,7 @@ class WorkCacheManifestTest(unittest.TestCase):
                    "rate": 44100, "nam_rate": 44100}
             (work / "renders.json").write_text(json.dumps(man))
             self._seed(work)
-            with mock.patch.object(measurements, "run") as run2, \
+            with mock.patch.object(measurements, "run", side_effect=_fake_run_writes_dest) as run2, \
                     mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
                 r2 = converter.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", r2)
@@ -2034,7 +2066,7 @@ class CompressionGainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             nam = Path(d) / "x.nam"
             nam.write_bytes(b"dummy")
-            with mock.patch.object(measurements, "run"), mock.patch.object(measurements, "read_wav", return_value=x):
+            with mock.patch.object(measurements, "run", side_effect=_fake_run_writes_dest), mock.patch.object(measurements, "read_wav", return_value=x):
                 got = converter.measure_swell_knee(nam, rate, Path(d) / "w")
         self.assertAlmostEqual(got["small_signal_gain_db"], 10.0, places=1)
         self.assertIsNotNone(got["knee_dbfs"])

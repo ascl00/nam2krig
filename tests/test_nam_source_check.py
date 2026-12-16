@@ -7,6 +7,8 @@ A real-render validation is opt-in with ``NAM_RAIL_RENDER=1``.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -147,3 +149,40 @@ class RealRenderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RailCacheRendererIdentityTest(unittest.TestCase):
+    """Task 13 section B: the rail cache carries the renderer content identity,
+    and changing only the verdict threshold still reuses the measured delta."""
+
+    def test_threshold_only_change_reuses_the_measurement(self):
+        with tempfile.TemporaryDirectory() as d:
+            nam = Path(d) / "m.nam"; nam.write_bytes(b"nam")
+            di = Path(d) / "d.wav"; di.write_bytes(b"di")
+            calls = []
+
+            def counted(*a, **k):
+                calls.append(1)
+                return fake_raw(0.0, -1.5)
+
+            with mock.patch.object(nsc, "measure_pair", side_effect=counted), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                first = nsc.check(nam, di, cache_dir=Path(d) / "cache", threshold_db=1.0)
+                second = nsc.check(nam, di, cache_dir=Path(d) / "cache", threshold_db=5.0)
+            self.assertFalse(first["cached"])
+            self.assertTrue(second["cached"], "the delta is reused across thresholds")
+            self.assertEqual(len(calls), 1, "only one measurement for both verdicts")
+            self.assertNotEqual(first["railed"], second["railed"],
+                                "the verdict still follows the threshold")
+
+    def test_renderer_identity_is_part_of_the_rail_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            nam = Path(d) / "m.nam"; nam.write_bytes(b"nam")
+            di = Path(d) / "d.wav"; di.write_bytes(b"di")
+            cache = Path(d) / "cache"
+            pa = nsc.cache_path(nam, di, cache_dir=cache, renderer="a" * 64)
+            pb = nsc.cache_path(nam, di, cache_dir=cache, renderer="b" * 64)
+            self.assertNotEqual(pa, pb, "renderer identity is part of the rail key")
+            default = nsc.cache_path(nam, di, cache_dir=cache)
+            self.assertEqual(default.parent, cache)
+            self.assertNotIn(default.name, (pa.name, pb.name))

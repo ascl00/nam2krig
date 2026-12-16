@@ -327,7 +327,11 @@ For `--out out/amp.krig`, read `out/amp.krig.json` for measurements, settings,
 bank checks and the `decisions` trace. `--verbose` prints that trace.
 `--json PATH` relocates the report. The text provenance file stays alongside
 the rig. `--work PATH` overrides `out/amp_work` and lets repeated builds
-share cached renders and measurements.
+share cached renders and measurements. Every cache family carries the content
+digest of the NAM core executable that produced the audio (work-dir manifests,
+per-measurement cache filenames and the rail key), so a warm build can never
+serve audio a different renderer produced; a failed render leaves only staging
+files behind and publishes completed output by rename.
 
 For testing, `--record-json PATH` takes a 256-entry record and skips source
 rendering and measurement. The NAM and DI are still validated. Automatic
