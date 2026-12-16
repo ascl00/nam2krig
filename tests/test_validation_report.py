@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+from nam2krig import calibration
 
 from nam2krig import decisions, report, validation
 from nam2krig.measurements import HFRatio
@@ -316,15 +317,20 @@ class VerboseJsonSharedEventsTest(unittest.TestCase):
 
 
 class ValidationMoveTest(unittest.TestCase):
-    def test_the_root_re_exports_the_moved_policy(self):
+    def test_the_moved_policy_lives_in_validation_and_not_in_the_cli(self):
+        # task 09: the guard/class policy is owned by `nam2krig.validation`; the CLI
+        # neither re-implements nor re-exports it (the runtime package never imports
+        # the CLI, and callers target the owning module).
         import importlib.util
         spec = importlib.util.spec_from_file_location("nk_t07", ROOT / "nam_to_krig.py")
         mod = importlib.util.module_from_spec(spec)
         sys.modules.setdefault(spec.name, mod)   # before exec: dataclass annotation lookup
         spec.loader.exec_module(mod)
-        self.assertIs(mod.guard_values, validation.guard_values)
-        self.assertIs(mod.check_class, validation.check_class)
-        self.assertIs(mod.BAND, validation.BAND)
+        for gone in ("guard_values", "check_class", "BAND"):
+            self.assertFalse(hasattr(mod, gone),
+                             f"the CLI must not carry the moved policy as {gone}")
+        self.assertTrue(callable(validation.guard_values))
+        self.assertTrue(callable(validation.check_class))
 
 
 @unittest.skipUnless(NAM.is_file() and DI.is_file() and PROBE.is_file(), "fixtures absent")
@@ -535,7 +541,7 @@ class SuppliedRecordReportTest(unittest.TestCase):
         nk = importlib.util.module_from_spec(spec)
         sys.modules.setdefault(spec.name, nk)
         spec.loader.exec_module(nk)
-        table = nk.load_table(ROOT / "char/table.json", 44100)
+        table = calibration.load_table(ROOT / "char/table.json", 44100)
         with tempfile.TemporaryDirectory() as d:
             rec = Path(d) / "rec.json"
             rec.write_text(json.dumps({"record_db": table["reference_record_db"]}))

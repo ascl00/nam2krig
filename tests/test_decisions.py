@@ -13,6 +13,7 @@ test_nam_to_krig.py.
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -607,8 +608,15 @@ class PlanAutomaticTest(unittest.TestCase):
 
     def test_the_default_chain_reproduces_the_mesa_decisions(self):
         req = decisions.AutomaticRequest(metadata_gain=0.797, gear_type=None)
-        op = decisions.plan_automatic(req, self.cal, self._obs(),
-                                      default_preset=self.cal.default_cab_preset())
+        # A synthetic *available* preset: the compiled cabinet asset is a private,
+        # user-supplied file, so this pure decision test must not depend on it --
+        # on a public checkout the real lookup returns None and the decision is
+        # correctly cab-off (there is a dedicated test for that fallback).
+        with tempfile.TemporaryDirectory() as d:
+            preset = Path(d) / "synthetic-cab.kpreset"
+            preset.write_bytes(b"synthetic asset stand-in")
+            op = decisions.plan_automatic(req, self.cal, self._obs(),
+                                          default_preset=preset)
         # 1. cabinet: measured cab-in takes the compiled preset
         self.assertEqual(op.cab.effective, "on")
         self.assertIn("auto-preset", op.cab.codes)

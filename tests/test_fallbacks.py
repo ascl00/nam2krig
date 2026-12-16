@@ -36,6 +36,13 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+from nam2krig import decisions
+from nam2krig import far_score as fs
+from nam2krig import record as record_ops
+from nam2krig import converter
+
 
 def _load():
     spec = importlib.util.spec_from_file_location("nk_fallbacks", ROOT / "nam_to_krig.py")
@@ -138,7 +145,7 @@ class TransitionCAutoCompressionLegacy(FallbackCase):
                     "p_flat_db": [0.0] * 256, "reference_record_db": [0.0] * 256,
                     "clamped_at": None, "requested_gain": gain}
 
-        with mock.patch.object(nk, "compose_cell_gain", side_effect=refuse_high):
+        with mock.patch.object(converter, "compose_cell_gain", side_effect=refuse_high):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.runs["n"], 1, "the retry is an attempt inside one run")
@@ -166,14 +173,15 @@ class TransitionBSwitchedClampedClean(FallbackCase):
         return d.decide_cell_compression_auto(*args, **kwargs)
 
     def test_switched_failure_retries_clean_before_legacy(self):
-        real_decide = nk.decisions.decide_cell_compression_auto
-        calls = {"n": 0}
+        real_decide = decisions.decide_cell_compression_auto
 
         def clean_first(**kw):
-            calls["n"] += 1
+            # Pretend the gate put clean first so the post-check switch fires. The
+            # automatic chain (plan_automatic) resolves before the attempts and
+            # reads the same seam, so this must hold for every cascade call --
+            # the converter re-resolves per attempt either way.
             dec = real_decide(**kw)
-            if calls["n"] == 1 and dec.chosen == "high":
-                # pretend the gate put clean first so the post-check switch fires
+            if dec.chosen == "high":
                 return type(dec)(**{**dec.__dict__, "chosen": "clean",
                                     "order": ("clean", "high"), "fallback": False})
             return dec
@@ -185,8 +193,8 @@ class TransitionBSwitchedClampedClean(FallbackCase):
                     "p_flat_db": [0.0] * 256, "reference_record_db": [0.0] * 256,
                     "clamped_at": "max", "requested_gain": gain}
 
-        with mock.patch.object(nk.decisions, "decide_cell_compression_auto", side_effect=clean_first), \
-             mock.patch.object(nk, "compose_cell_gain", side_effect=refuse_high):
+        with mock.patch.object(decisions, "decide_cell_compression_auto", side_effect=clean_first), \
+             mock.patch.object(converter, "compose_cell_gain", side_effect=refuse_high):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
         self.assertIn("the switched high-cell compression build refused "
@@ -219,8 +227,8 @@ class TransitionDAutoH3ToMap(FallbackCase):
         from nam2krig import decisions as d
         # the chain is driven for real: auto compression cannot compose -> legacy law
         # cannot resolve -> the Gain map takes over (no env hook, no argv rewriting)
-        with mock.patch.object(nk, "compose_cell_gain", side_effect=self._refuse_high_compose), \
-             mock.patch.object(nk.decisions, "decide_cell_h3_auto",
+        with mock.patch.object(converter, "compose_cell_gain", side_effect=self._refuse_high_compose), \
+             mock.patch.object(decisions, "decide_cell_h3_auto",
                                side_effect=d.DecisionsError("synthetic law failure")):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
@@ -239,10 +247,10 @@ class TransitionDAutoH3ToMap(FallbackCase):
 
     def test_a_map_refusal_does_not_fall_through_to_fixed(self):
         from nam2krig import decisions as d
-        with mock.patch.object(nk, "compose_cell_gain", side_effect=self._refuse_high_compose), \
-             mock.patch.object(nk.decisions, "decide_cell_h3_auto",
+        with mock.patch.object(converter, "compose_cell_gain", side_effect=self._refuse_high_compose), \
+             mock.patch.object(decisions, "decide_cell_h3_auto",
                                side_effect=d.DecisionsError("synthetic law failure")), \
-             mock.patch.object(nk, "compose_fixed_gain",
+             mock.patch.object(converter, "compose_fixed_gain",
                                side_effect=nk.Refusal("synthetic map refusal")):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 2)
@@ -288,10 +296,10 @@ class TransitionAHotClean(FallbackCase):
     def test_fitted_alternative_kept_when_the_original_builds(self):
         far = {"score": 0.9, "cut": 0.7, "auc": 0.91, "far_advised": True,
                "refine_advised": False}
-        with mock.patch.object(nk.fs, "advice", return_value=far), \
-             mock.patch.object(nk, "hot_clean_applies", side_effect=self._one_shot_eligible(None)), \
-             mock.patch.object(nk, "hot_row_drive_error", return_value=10.0), \
-             mock.patch.object(nk, "compose_cell_gain",
+        with mock.patch.object(fs, "advice", return_value=far), \
+             mock.patch.object(converter, "hot_clean_applies", side_effect=self._one_shot_eligible(None)), \
+             mock.patch.object(converter, "hot_row_drive_error", return_value=10.0), \
+             mock.patch.object(converter, "compose_cell_gain",
                                side_effect=self._refuse_clean):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
@@ -312,9 +320,9 @@ class TransitionAHotClean(FallbackCase):
     def test_hot_row_alternative_runs_at_ds_12288(self):
         far = {"score": 0.9, "cut": 0.7, "auc": 0.91, "far_advised": True,
                "refine_advised": False}
-        with mock.patch.object(nk.fs, "advice", return_value=far), \
-             mock.patch.object(nk, "hot_clean_applies", side_effect=self._one_shot_eligible(None)), \
-             mock.patch.object(nk, "hot_row_drive_error", return_value=0.0):
+        with mock.patch.object(fs, "advice", return_value=far), \
+             mock.patch.object(converter, "hot_clean_applies", side_effect=self._one_shot_eligible(None)), \
+             mock.patch.object(converter, "hot_row_drive_error", return_value=0.0):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.runs["n"], 1, "the alternative is an attempt inside one run")
@@ -335,7 +343,8 @@ class MissingRendererTerminates(FallbackCase):
     no retry, exit 2 -- runnable on a clean checkout."""
 
     def test_a_missing_renderer_terminates_without_retry(self):
-        with mock.patch.object(nk, "NAM_CORE", Path(self._shared.name) / "no-renderer"):
+        with mock.patch.object(converter, "NAM_CORE",
+                               Path(self._shared.name) / "no-renderer"):
             rc, text, out = self.run_main(out=Path(self._shared.name) / "missing.krig",
                                           work=None)
         self.assertEqual(rc, 2)
@@ -372,7 +381,7 @@ class TerminalFailuresTerminate(FallbackCase):
     def test_a_strict_record_refusal_announces_no_legacy_retry(self):
         # the range-fit seam refusing under --strict-record is a guard failure,
         # not an unresolved composition: it must terminate without a retry
-        with mock.patch.object(nk.record_ops, "fit_record_range",
+        with mock.patch.object(record_ops, "fit_record_range",
                                side_effect=nk.Refusal("synthetic strict-record refusal")):
             rc, text, out = self.run_main("--strict-record")
         self.assertEqual(rc, 2)
@@ -381,7 +390,7 @@ class TerminalFailuresTerminate(FallbackCase):
 
     def test_explicit_h3_failure_keeps_its_refusal_semantics(self):
         from nam2krig import decisions as d
-        with mock.patch.object(nk.decisions, "decide_cell_h3_auto",
+        with mock.patch.object(decisions, "decide_cell_h3_auto",
                                side_effect=d.DecisionsError("synthetic law failure")):
             rc, text, out = self.run_main("--gain", "h3")
         self.assertEqual(rc, 2, "an explicit --gain h3 never falls back")
@@ -435,10 +444,10 @@ class RetryStateLeakTest(FallbackCase):
             seen["raised"] = True
             return True
 
-        with mock.patch.object(nk.fs, "advice", return_value=far), \
-             mock.patch.object(nk, "hot_clean_applies", side_effect=eligible), \
-             mock.patch.object(nk, "hot_row_drive_error", return_value=10.0), \
-             mock.patch.object(nk, "compose_cell_gain",
+        with mock.patch.object(fs, "advice", return_value=far), \
+             mock.patch.object(converter, "hot_clean_applies", side_effect=eligible), \
+             mock.patch.object(converter, "hot_row_drive_error", return_value=10.0), \
+             mock.patch.object(converter, "compose_cell_gain",
                                side_effect=nk.Refusal("synthetic fitted refusal")):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
@@ -447,3 +456,113 @@ class RetryStateLeakTest(FallbackCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+@NEED_FIXTURES
+class SingleExecutionTest(FallbackCase):
+    """Task 09b review: the automatic algorithm runs exactly once per conversion.
+
+    Counted at the *owner* modules (measurements / decisions / record), not at the
+    converter's wrappers, so a wrapper-level mock cannot hide a duplicate run.
+    """
+
+    def _counted_run(self, extra=()):
+        from nam2krig import decisions as dec, measurements as ms
+        from nam2krig import record as rec
+        counts = {"h3": 0, "cascade": 0, "compose": 0, "swell": 0}
+        real = (ms.harmonics, dec.decide_cell_compression_auto,
+                rec.compose_cell_gain, ms.acquire_swell)
+
+        def wrap(key, fn):
+            def f(*a, **k):
+                counts[key] += 1
+                return fn(*a, **k)
+            return f
+
+        out = Path(self._shared.name) / f"single{self.runs['n']}.krig"
+        argv = ["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                "--work", str(self.work)] + list(extra)
+        buf = io.StringIO()
+        with mock.patch.object(ms, "harmonics", side_effect=wrap("h3", real[0])), \
+             mock.patch.object(dec, "decide_cell_compression_auto",
+                               side_effect=wrap("cascade", real[1])), \
+             mock.patch.object(rec, "compose_cell_gain",
+                               side_effect=wrap("compose", real[2])), \
+             mock.patch.object(ms, "acquire_swell", side_effect=wrap("swell", real[3])), \
+             contextlib.redirect_stdout(buf):
+            rc = nk.main(argv)
+        return rc, buf.getvalue(), out, counts
+
+    def test_the_default_build_measures_and_decides_each_thing_once(self):
+        rc, text, out, counts = self._counted_run()
+        self.assertEqual(rc, 0, text)
+        # two H3 levels (reference + playing), one cascade, one compose, one swell
+        self.assertEqual(counts, {"h3": 2, "cascade": 1, "compose": 1, "swell": 1})
+
+    def test_a_composition_failure_at_the_owner_still_falls_back(self):
+        # the reviewer's injection point: the underlying record module, which the
+        # preliminary planning pass must not compose through (task 09b review)
+        from nam2krig import record as rec
+
+        def boom(*a, **k):
+            raise rec.RecordError("synthetic owner-level compose refusal")
+
+        out = Path(self._shared.name) / f"ownerfail{self.runs['n']}.krig"
+        buf = io.StringIO()
+        with mock.patch.object(rec, "compose_cell_gain", side_effect=boom), \
+             contextlib.redirect_stdout(buf):
+            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                          "--work", str(self.work)])
+        text = buf.getvalue()
+        self.assertEqual(rc, 0, text)
+        self.assertIn("falling back to the legacy", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_an_unavailable_h3_target_is_a_normal_refusal_not_a_traceback(self):
+        from dataclasses import replace as rp
+        from nam2krig import measurements as ms
+        real = ms.harmonics
+
+        def no_fundamental(*a, **k):
+            return rp(real(*a, **k), h3_dbc=None)
+
+        out = Path(self._shared.name) / f"noh3{self.runs['n']}.krig"
+        buf = io.StringIO()
+        with mock.patch.object(ms, "harmonics", side_effect=no_fundamental), \
+             contextlib.redirect_stdout(buf):
+            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--gain", "h3",
+                          "--out", str(out), "--work", str(self.work)])
+        text = buf.getvalue()
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_acquisition_follows_the_effective_mode_not_the_request(self):
+        from nam2krig import measurements as ms
+        counts = {"h3": 0, "swell": 0}
+
+        def wrap(key, fn):
+            def f(*a, **k):
+                counts[key] += 1
+                return fn(*a, **k)
+            return f
+
+        for extra, want_h3, want_swell in ([("--gain", "flat"), 0, 0],
+                                           [("--gain", "compression", "--cell", "high"), 0, 1]):
+            counts = {"h3": 0, "swell": 0}
+            out = Path(self._shared.name) / f"lazy{abs(hash(extra)) % 999}.krig"
+            buf = io.StringIO()
+            with mock.patch.object(ms, "harmonics", side_effect=wrap("h3", ms.harmonics)), \
+                 mock.patch.object(ms, "acquire_swell", side_effect=wrap("swell", ms.acquire_swell)), \
+                 contextlib.redirect_stdout(buf):
+                rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                              "--work", str(self.work)] + list(extra))
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertEqual(counts["h3"], want_h3, extra)
+            self.assertGreaterEqual(counts["swell"], want_swell, extra)
+
+    def test_the_winning_cascades_cell_reason_reaches_the_report(self):
+        rc, text, out, _ = self._counted_run()
+        self.assertEqual(rc, 0, text)
+        rep = json.loads((out.parent / (out.name + ".json")).read_text())
+        # the cascade ran for this source: the report says so instead of guessing
+        self.assertEqual(rep["operating_point"]["cell_reason"], "cascade")

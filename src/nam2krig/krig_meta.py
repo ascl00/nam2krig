@@ -149,3 +149,43 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def nam_strings(meta: dict, nam: Path, table: dict, rate: int,
+                cab_asset: str | None = None) -> dict[int, str]:
+    """The container's string slots, filled from the NAM's metadata (slot addresses follow the container format).
+
+    The date is the **model's own** (`metadata.date`), not "now": a build must stay byte-deterministic, and two
+    runs of the same NAM are the same rig. Missing dates are left blank.
+    """
+    name = str(meta.get("name") or nam.stem)[:40]
+    author = str(meta.get("modeled_by") or "")[:40]
+    amp = str(meta.get("gear_model") or meta.get("gear_make") or name)[:40]
+    gear = str(meta.get("gear_type") or "")
+    if cab_asset:
+        short = str(cab_asset).split(" - ")[0][:34]
+        cab = f"cab on: {short} (chosen; swap it)"
+    else:
+        cab = ("cab baked, cab module off" if gear == "amp_cab" else "DI, no cab")
+    comment = f"NAM {nam.stem} / {author or 'unknown'} / {amp} / {cab} / {rate // 1000} k"
+    return {
+        0x000001: name,                       # Rig Name
+        0x000002: author,                     # Rig Author
+        0x000003: _nam_date(meta),              # Rig Date (the model's own, for determinism)
+        0x000004: comment[:120],              # Rig Comment
+        # No source for the template's extra attribution and cabinet timestamps.
+        0x000006: "", 0x000021: "", 0x000022: "", 0x000023: "",
+        0x000010: amp,                        # Amp Name
+        0x000011: author,                     # Amp Author
+        0x000020: ((str(cab_asset).split(" - ")[0][:40] if cab_asset else "")
+                   or ("NAM cabinet (baked)" if gear == "amp_cab" else "")),  # Cabinet Name
+    }
+
+
+def _nam_date(meta: dict) -> str:
+    d = meta.get("date") or {}
+    try:
+        return (f"{int(d['year']):04d}-{int(d['month']):02d}-{int(d['day']):02d} "
+                f"{int(d.get('hour', 0)):02d}:{int(d.get('minute', 0)):02d}:{int(d.get('second', 0)):02d}")
+    except (KeyError, TypeError, ValueError):
+        return ""

@@ -24,6 +24,13 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+from nam2krig import converter
+from nam2krig import measurements
+from nam2krig import n1_measure as m
+from nam2krig import nam_source_check as nsc
+
 
 def _load(name, rel):
     spec = importlib.util.spec_from_file_location(name, ROOT / rel)
@@ -34,7 +41,7 @@ def _load(name, rel):
 
 
 nk = _load("nam_to_krig", "nam_to_krig.py")
-ms = nk.measurements
+ms = measurements
 
 NAM = ROOT / "fixtures/Mesa 1.nam"
 DI = ROOT / "fixtures/di441.wav"
@@ -154,7 +161,7 @@ class HarmonicsAvailabilityTest(unittest.TestCase):
             with mock.patch.object(ms, "read_wav", return_value=np.zeros(44100 * 2)), \
                     mock.patch.object(ms, "run"):
                 rec = ms.harmonics(nam, 44100, work)
-                legacy = nk.measure_h3_target(nam, 44100, work)
+                legacy = converter.measure_h3_target(nam, 44100, work)
         self.assertEqual(rec.as_dict(), legacy)
         self.assertEqual(sorted(legacy), ["fundamental_dbfs", "h3_dbc", "hz",
                                           "level_dbfs", "nam_rate", "tone_s", "window_s"])
@@ -175,7 +182,7 @@ class TruncatedRenderTest(unittest.TestCase):
                 with self.assertRaises(ms.MeasurementError):
                     ms.acquire_swell(nam, 44100, work)
                 with self.assertRaises(nk.Refusal) as ctx:
-                    nk.measure_swell_knee(nam, 44100, work)
+                    converter.measure_swell_knee(nam, 44100, work)
             self.assertIn("the stepped-swell output is shorter than expected", str(ctx.exception))
 
 
@@ -239,35 +246,37 @@ class OptionalStageCallCountTest(unittest.TestCase):
         swell = {"hz": ms.SWELL_HZ, "levels_dbfs": [-100.0, -6.0], "step_db": 2.0,
                  "small_signal_gain_db": 17.0, "knee_dbfs": -50.0,
                  "compression_at_30_db": 13.0}
-        patches = [
-            mock.patch.object(nk.m, "rd", return_value=np.zeros(10 * 44100 + 1)),
-            mock.patch.object(nk, "render_nam", return_value={
+        patchers = [
+            mock.patch.object(m, "rd", return_value=np.zeros(10 * 44100 + 1)),
+            mock.patch.object(converter, "render_nam", return_value={
                 "nam_out": Path(d) / "n.wav", "nam_native": Path(d) / "n2.wav",
                 "probe_out": Path(d) / "p.wav"}),
-            mock.patch.object(nk, "measure_nam", return_value=[0.0] * 256),
-            mock.patch.object(nk, "measure_nam_power", return_value=[0.0] + [30.0] * 255),
-            mock.patch.object(nk.nsc, "check", return_value=dict(OK_RAIL)),
-            mock.patch.object(nk, "nam_metrics", return_value={
+            mock.patch.object(converter, "measure_nam", return_value=[0.0] * 256),
+            mock.patch.object(converter, "measure_nam_power", return_value=[0.0] + [30.0] * 255),
+            mock.patch.object(nsc, "check", return_value=dict(OK_RAIL)),
+            mock.patch.object(converter, "nam_metrics", return_value={
                 "ss_gain_db": -9.2, "crest": 5.83, "decay_2_8k_dbs": -87.5,
                 "decay_n": 5, "frames": 1}),
-            mock.patch.object(nk, "measure_h3_target", return_value={"h3_dbc": -25.0}),
-            mock.patch.object(nk, "measure_swell_knee", return_value=swell),
+            mock.patch.object(converter, "measure_h3_target", return_value={"h3_dbc": -25.0}),
         ]
-        for name in ("measure_nam_fine_power", "measure_h3_growth", "measure_swell_knee"):
-            spy = mock.patch.object(nk, name)
-            patches.append(spy)
+        # one lifecycle for every patch: enter and exit together (an earlier hand
+        # rolled enter/stop mix leaked the swell stub into later tests)
+        with contextlib.ExitStack() as stack:
+            for pt in patchers:
+                stack.enter_context(pt)
+            spies_here = {}
+            for name in ("measure_nam_fine_power", "measure_h3_growth", "measure_swell_knee"):
+                spy = stack.enter_context(mock.patch.object(converter, name))
+                if spies is not None:
+                    # inert downstream; the test counts calls. The swell stub doubles as
+                    # the positive control that the compression stage really ran.
+                    spy.return_value = swell if name == "measure_swell_knee" else None
+                    spies_here[name] = spy
             if spies is not None:
-                mocked = spy.__enter__()
-                # inert downstream; the test counts calls. The swell stub doubles as
-                # the positive control that the compression stage really ran.
-                mocked.return_value = swell if name == "measure_swell_knee" else None
-                spies[name] = mocked
-        try:
+                spies.update(spies_here)
             with contextlib.redirect_stdout(buf):
                 rc = nk.main(["--nam", str(NAM), "--out", str(out), "--cab", "off", *extra])
-        finally:
-            for pt in reversed(patches):
-                pt.stop()
+        return rc, buf.getvalue()
         return rc, buf.getvalue()
 
     def test_default_build_skips_the_optional_stages(self):
@@ -299,7 +308,7 @@ class ColdWarmEqualityTest(unittest.TestCase):
                 f.write_bytes(b"input" * 512)
             work = Path(d) / "w"
             with mock.patch.object(ms, "run"), \
-                    mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
+                    mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
                 cold = ms.render_work(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", cold)
             # seed the warm files; the manifest written by the cold run must match
@@ -307,7 +316,7 @@ class ColdWarmEqualityTest(unittest.TestCase):
                          "probe_44100.wav", "nam_probe_44100.wav"):
                 (work / name).write_bytes(b"0" * 2048)
             with mock.patch.object(ms, "run") as run, \
-                    mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
+                    mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
                 warm = ms.render_work(nam, di, probe, 44100, 44100, work)
             self.assertTrue(warm.get("cached"))
             run.assert_not_called()

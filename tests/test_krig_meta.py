@@ -58,8 +58,8 @@ class NamStringsTest(unittest.TestCase):
         meta = {"name": "Mesa 1", "modeled_by": "gotzonxxl", "gear_type": "amp_cab",
                 "gear_model": "Mesa Boogie Dual Rectifier",
                 "date": {"year": 2026, "month": 7, "day": 6, "hour": 18, "minute": 46, "second": 28}}
-        a = nk.nam_strings(meta, pathlib.Path("Mesa 1.nam"), {}, 44100)
-        b = nk.nam_strings(meta, pathlib.Path("Mesa 1.nam"), {}, 44100)
+        a = km.nam_strings(meta, pathlib.Path("Mesa 1.nam"), {}, 44100)
+        b = km.nam_strings(meta, pathlib.Path("Mesa 1.nam"), {}, 44100)
         self.assertEqual(a, b)                        # no "now" anywhere: builds stay byte-deterministic
         for slot in (6, 0x21, 0x22, 0x23):
             self.assertEqual(a[slot], "")
@@ -71,7 +71,7 @@ class NamStringsTest(unittest.TestCase):
 
     def test_a_di_model_says_no_cab(self):
         import nam_to_krig as nk
-        a = nk.nam_strings({"name": "DI", "gear_type": "amp"}, pathlib.Path("d.nam"), {}, 44100)
+        a = km.nam_strings({"name": "DI", "gear_type": "amp"}, pathlib.Path("d.nam"), {}, 44100)
         self.assertIn("DI, no cab", a[0x000004])
         self.assertEqual(a[0x000020], "")
 

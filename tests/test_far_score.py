@@ -50,7 +50,7 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("advice, not a verdict", advice["basis"])
 
     def test_the_report_carries_the_score(self):
-        src = (ROOT / "nam_to_krig.py").read_text()
+        src = (ROOT / "src" / "nam2krig" / "converter.py").read_text()
         self.assertIn('"far_score": far', src)
         self.assertIn("from nam2krig import far_score as fs", src)
 

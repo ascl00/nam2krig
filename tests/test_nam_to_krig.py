@@ -12,7 +12,6 @@ import hashlib
 import importlib.util
 import io
 import json
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +21,21 @@ from unittest import mock
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
+
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+from nam2krig import converter
+from nam2krig import calibration
+from nam2krig import record as record_ops
+from nam2krig import decisions
+from nam2krig import validation
+from nam2krig import build_rig as br
+import subprocess
+from nam2krig import krig_meta as km
+from nam2krig import measurements
+from nam2krig import n1_measure as m
+from nam2krig import nam_source_check as nsc
+from tonekemper.formats import inspect_file
 
 
 def _load():
@@ -76,20 +90,20 @@ def row(**overrides) -> dict:
 class ComposeRecordTest(unittest.TestCase):
     def test_bin_zero_is_flat_and_length_is_256(self):
         p_nam = [99.0] + [10.0] * 255
-        rec = nk.compose_record(p_nam, row())
+        rec = record_ops.compose_record(p_nam, row())
         self.assertEqual(len(rec), 256)
         self.assertEqual(rec[0], 0.0)
 
     def test_band_power_minus_flat(self):
         p_nam = [0.0] + [10.0] * 255
         p_flat = [0.0] + [2.0] * 255
-        rec = nk.compose_record(p_nam, row(p_flat_db=p_flat))
+        rec = record_ops.compose_record(p_nam, row(p_flat_db=p_flat))
         for k in range(1, 256):
             self.assertAlmostEqual(rec[k], 8.0, places=9)
 
     def test_held_curve_holds_above_15_5_khz(self):
         curve = [None] + [10.0] * 179 + [0.0] * 76   # 0 above the support
-        held = nk.measurements._held(curve)
+        held = measurements._held(curve)
         k_hold = int(15500.0 // BIN_HZ)              # 179
         self.assertLessEqual(k_hold * BIN_HZ, 15500.0)
         self.assertGreater((k_hold + 1) * BIN_HZ, 15500.0)
@@ -99,12 +113,12 @@ class ComposeRecordTest(unittest.TestCase):
             self.assertAlmostEqual(held[k], 10.0, places=6)
 
     def test_level_offset_shifts_every_bin(self):
-        rec = nk.compose_record([0.0] * 256, row(level_offset_db=3.0))
+        rec = record_ops.compose_record([0.0] * 256, row(level_offset_db=3.0))
         for k in range(1, 256):
             self.assertAlmostEqual(rec[k], 3.0, places=9)
 
     def test_shelf_is_a_cosine_taper_from_2k_to_4k(self):
-        rec = nk.compose_record([0.0] * 256, row(shelf_db=-2.0))
+        rec = record_ops.compose_record([0.0] * 256, row(shelf_db=-2.0))
         at = lambda hz: rec[int(round(hz / BIN_HZ))]
         self.assertAlmostEqual(at(1000.0), 0.0, places=9)      # below the taper
         self.assertAlmostEqual(at(1900.0), 0.0, places=9)
@@ -117,7 +131,7 @@ class ComposeRecordTest(unittest.TestCase):
         self.assertTrue(all(d <= 1e-12 for d in diffs), "shelf taper must be monotone")
 
     def test_zero_shelf_is_identity(self):
-        rec = nk.compose_record([0.0] + [7.0] * 255, row(shelf_db=0.0))
+        rec = record_ops.compose_record([0.0] + [7.0] * 255, row(shelf_db=0.0))
         for k in range(1, 256):
             self.assertAlmostEqual(rec[k], 7.0, places=9)
 
@@ -131,17 +145,17 @@ class GainMapTest(unittest.TestCase):
     """
 
     def test_endpoints_and_clamps(self):
-        self.assertEqual(nk.gain_from_slope(-0.5), 12000)
-        self.assertEqual(nk.gain_from_slope(0.0), 12000)
-        self.assertEqual(nk.gain_from_slope(0.05), 12000)
-        self.assertEqual(nk.gain_from_slope(1.054), 6571)
-        self.assertEqual(nk.gain_from_slope(1.551), 6000)
-        self.assertEqual(nk.gain_from_slope(5.0), 6000)
+        self.assertEqual(decisions.gain_from_slope(-0.5), 12000)
+        self.assertEqual(decisions.gain_from_slope(0.0), 12000)
+        self.assertEqual(decisions.gain_from_slope(0.05), 12000)
+        self.assertEqual(decisions.gain_from_slope(1.054), 6571)
+        self.assertEqual(decisions.gain_from_slope(1.551), 6000)
+        self.assertEqual(decisions.gain_from_slope(5.0), 6000)
 
     def test_monotone_non_increasing(self):
         prev = None
         for i in range(-50, 300):
-            g = nk.gain_from_slope(i / 100.0)
+            g = decisions.gain_from_slope(i / 100.0)
             if prev is not None:
                 self.assertLessEqual(g, prev)
             prev = g
@@ -149,13 +163,13 @@ class GainMapTest(unittest.TestCase):
     def test_shoulder_is_the_ear_confirmed_8000(self):
         # round 2: 12000 vs 8000 was 3/3 for 8000 at slope 0.17-0.185; round 3: 8000 vs 6000 2:1
         for s in (0.13, 0.17, 0.185, 0.30, 0.49):
-            self.assertLessEqual(nk.gain_from_slope(s), 8000)
-        self.assertEqual(nk.gain_from_slope(0.13), 8000)
-        self.assertEqual(nk.gain_from_slope(0.49), 8000)
+            self.assertLessEqual(decisions.gain_from_slope(s), 8000)
+        self.assertEqual(decisions.gain_from_slope(0.13), 8000)
+        self.assertEqual(decisions.gain_from_slope(0.49), 8000)
 
     def test_steep_sources_get_lower_values(self):
-        self.assertLess(nk.gain_from_slope(0.85), nk.gain_from_slope(0.35))
-        self.assertLess(nk.gain_from_slope(0.35), nk.gain_from_slope(0.10))
+        self.assertLess(decisions.gain_from_slope(0.85), decisions.gain_from_slope(0.35))
+        self.assertLess(decisions.gain_from_slope(0.35), decisions.gain_from_slope(0.10))
 
     def test_map_needs_per_gain_rows_at_the_rung(self):
         # compose_fixed_gain must use the p_flat rows measured at THIS ds, never another rung's
@@ -163,17 +177,17 @@ class GainMapTest(unittest.TestCase):
              "gain_flat_for_ds": None, "gain_flat_rungs": [12288, 14336, 16383],
              "params": {"1280:4": 12000}, "reference_record_db": [0.0] * 256}
         with self.assertRaises(nk.Refusal) as cm:
-            nk.compose_fixed_gain([None] + [30.0] * 255, t, 8000)
+            converter.compose_fixed_gain([None] + [30.0] * 255, t, 8000)
         self.assertIn("12288", str(cm.exception))
 
     def test_map_records_exist_at_the_three_rungs(self):
         # the shipped table carries p_flat(Gain) rows at 16383 / 14336 / 12288 — the hot row is
         # where 159 of the 215 fixed-Gain sources are built, and it had no rows (the 12288 defect)
         for ds in (16383, 14336, 12288):
-            t = nk.load_table(TABLE, 44100, ds)
+            t = calibration.load_table(TABLE, 44100, ds)
             self.assertIsNotNone(t.get("gain_flat_for_ds"), f"no p_flat rows at --ds {ds}")
             self.assertEqual(len(t["gain_flat_for_ds"]["rows"]), 29)
-        t = nk.load_table(TABLE, 44100, 10240)
+        t = calibration.load_table(TABLE, 44100, 10240)
         self.assertIsNone(t.get("gain_flat_for_ds"))
         self.assertEqual(t.get("gain_flat_rungs"), [16383, 14336, 12288])
 
@@ -199,8 +213,8 @@ class FixedGainSweepTest(unittest.TestCase):
     def test_record_moves_by_the_flat_term(self):
         t = self._table()
         p_nam = [None] + [30.0] * 255
-        base = nk.compose_record(p_nam, t)
-        sw = nk.compose_fixed_gain(p_nam, t, 8000)
+        base = record_ops.compose_record(p_nam, t)
+        sw = converter.compose_fixed_gain(p_nam, t, 8000)
         # R(G) = p_nam - p_flat(G): p_flat falls 4 dB from 12000 to 8000, so the record rises 4
         for k in range(1, 256):
             self.assertAlmostEqual(sw["record"][k] - base[k], 4.0, places=6)
@@ -208,16 +222,16 @@ class FixedGainSweepTest(unittest.TestCase):
     def test_guard_reference_moves_with_it_so_the_class_check_is_a_no_op(self):
         t = self._table()
         p_nam = [None] + [30.0] * 255
-        base_shift = nk.guard_values(None, nk.compose_record(p_nam, t), t)["record_mean_shift_db"]
-        sw = nk.compose_fixed_gain(p_nam, t, 8000)
-        swept_shift = nk.guard_values(None, sw["record"], {**t, "reference_record_db":
+        base_shift = validation.guard_values(None, record_ops.compose_record(p_nam, t), t)["record_mean_shift_db"]
+        sw = converter.compose_fixed_gain(p_nam, t, 8000)
+        swept_shift = validation.guard_values(None, sw["record"], {**t, "reference_record_db":
                                                           sw["reference_record_db"]})
         self.assertAlmostEqual(base_shift, 0.0, places=6)
         self.assertAlmostEqual(swept_shift["record_mean_shift_db"], 0.0, places=6)
 
     def test_out_of_grid_is_flagged_not_silent(self):
         t = self._table()
-        sw = nk.compose_fixed_gain([None] + [30.0] * 255, t, 20000)
+        sw = converter.compose_fixed_gain([None] + [30.0] * 255, t, 20000)
         self.assertEqual(sw["clamped_at"], "max")
         self.assertEqual(sw["p_flat_row"]["between"], [16000, 16000])
 
@@ -225,7 +239,7 @@ class FixedGainSweepTest(unittest.TestCase):
         t = self._table()
         del t["gain_flat"]
         with self.assertRaises(nk.Refusal):
-            nk.compose_fixed_gain([None] + [30.0] * 255, t, 8000)
+            converter.compose_fixed_gain([None] + [30.0] * 255, t, 8000)
 
 
 class LoadTableTest(unittest.TestCase):
@@ -236,33 +250,33 @@ class LoadTableTest(unittest.TestCase):
 
     def test_rejects_wrong_schema(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(nk.Refusal):
-                nk.load_table(self._write(d, {"schema": "x", "rate": 44100, "cells": [row()]}), 44100)
+            with self.assertRaises(calibration.CalibrationError):
+                calibration.load_table(self._write(d, {"schema": "x", "rate": 44100, "cells": [row()]}), 44100)
 
     def test_rejects_wrong_rate(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(nk.Refusal):
-                nk.load_table(self._write(d, {"schema": "nam-krig-char/1", "rate": 48000,
+            with self.assertRaises(calibration.CalibrationError):
+                calibration.load_table(self._write(d, {"schema": "nam-krig-char/1", "rate": 48000,
                                               "cells": [row()]}), 44100)
 
     def test_rejects_empty_and_duplicate_cells(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(nk.Refusal):
-                nk.load_table(self._write(d, {"schema": "nam-krig-char/2", "rate": 44100,
+            with self.assertRaises(calibration.CalibrationError):
+                calibration.load_table(self._write(d, {"schema": "nam-krig-char/2", "rate": 44100,
                                               "cells": []}), 44100)
             dup = [row(ds=16383), row(ds=16383)]
-            with self.assertRaises(nk.Refusal):
-                nk.load_table(self._write(d, {"schema": "nam-krig-char/2", "rate": 44100,
+            with self.assertRaises(calibration.CalibrationError):
+                calibration.load_table(self._write(d, {"schema": "nam-krig-char/2", "rate": 44100,
                                               "cells": dup}), 44100)
 
     def test_selects_a_cell_by_ds(self):
         cells = [dict(row(ds=16383), cell="hi"), dict(row(ds=8192), cell="lo")]
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/2", "rate": 44100, "cells": cells})
-            self.assertEqual(nk.load_table(p, 44100, 16383)["cell"], "hi")
-            self.assertEqual(nk.load_table(p, 44100, 8192)["cell"], "lo")
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_table(p, 44100, 12288)
+            self.assertEqual(calibration.load_table(p, 44100, 16383)["cell"], "hi")
+            self.assertEqual(calibration.load_table(p, 44100, 8192)["cell"], "lo")
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_table(p, 44100, 12288)
             self.assertIn("8192", str(ctx.exception))
             self.assertIn("16383", str(ctx.exception))
 
@@ -270,28 +284,28 @@ class LoadTableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/1", "rate": 44100,
                                 "cells": [row()]})
-            self.assertEqual(nk.load_table(p, 44100, 16383)["ds"], 16383)
-            with self.assertRaises(nk.Refusal):
-                nk.load_table(p, 44100, 8192)
+            self.assertEqual(calibration.load_table(p, 44100, 16383)["ds"], 16383)
+            with self.assertRaises(calibration.CalibrationError):
+                calibration.load_table(p, 44100, 8192)
 
     def test_rejects_a_short_curve(self):
         bad = row()
         bad["h_ref_db"] = [0.0] * 10
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(nk.Refusal):
-                nk.load_table(self._write(d, {"schema": "nam-krig-char/1", "rate": 44100,
+            with self.assertRaises(calibration.CalibrationError):
+                calibration.load_table(self._write(d, {"schema": "nam-krig-char/1", "rate": 44100,
                                               "cells": [bad]}), 44100)
 
     def test_accepts_the_committed_table(self):
         if not TABLE.is_file():
             self.skipTest("characterisation table absent")
-        loaded = nk.load_table(TABLE, 44100, nk.DEFAULT_DS)
+        loaded = calibration.load_table(TABLE, 44100, nk.DEFAULT_DS)
         self.assertEqual(len(loaded["p_flat_db"]), 256)
         self.assertEqual(loaded["record_kind"], "band_power")
         self.assertEqual(loaded["cabinet"], {"1536:2": 0})
         self.assertEqual(loaded["ds"], nk.DEFAULT_DS)
         for ds in nk.DS_LADDER:
-            cell = nk.load_table(TABLE, 44100, ds)
+            cell = calibration.load_table(TABLE, 44100, ds)
             self.assertEqual(cell["ds"], ds)
             self.assertEqual(len(cell["p_flat_db"]), 256)
 
@@ -329,7 +343,7 @@ def real_cab_row(kind: str = "preset") -> dict:
     preset = CAB_PRESET if kind == "preset" else FLAT_PRESET
     if not preset.is_file():
         raise unittest.SkipTest("cab preset absent")
-    blocks = nk.br.asset_banks(preset)
+    blocks = br.asset_banks(preset)
     return cab_row(kind=kind, asset={
         "name": preset.name, "path": str(preset), "sha256": hashlib.sha256(
             preset.read_bytes()).hexdigest(),
@@ -349,36 +363,36 @@ class CabTableTest(unittest.TestCase):
                    "cells": [row(ds=16383)], "cabs": [real_cab_row("flat")]}
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, payload)
-            self.assertEqual(nk.load_table(p, 44100, 16383)["ds"], 16383)
-            got = nk.load_cab_row(p, 44100, 16383, "flat")
+            self.assertEqual(calibration.load_table(p, 44100, 16383)["ds"], 16383)
+            got = calibration.load_cab_row(p, 44100, 16383, "flat")
             self.assertEqual(got["id"], "ds16383_cab_deadbeef")
 
     def test_schema_2_still_loads_but_has_no_cab_rows(self):
         payload = {"schema": "nam-krig-char/2", "rate": 44100, "cells": [row(ds=16383)]}
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, payload)
-            self.assertEqual(nk.load_table(p, 44100, 16383)["ds"], 16383)
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_cab_row(p, 44100, 16383, "flat")
+            self.assertEqual(calibration.load_table(p, 44100, 16383)["ds"], 16383)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_cab_row(p, 44100, 16383, "flat")
             self.assertIn("no compiled cab rows", str(ctx.exception))
 
     def test_schema_1_still_loads(self):
         payload = {"schema": "nam-krig-char/1", "rate": 44100, "cells": [row()]}
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(nk.load_table(self._write(d, payload), 44100, 16383)["ds"], 16383)
+            self.assertEqual(calibration.load_table(self._write(d, payload), 44100, 16383)["ds"], 16383)
 
     def test_off_returns_no_row(self):
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/3", "rate": 44100,
                                 "cells": [row()], "cabs": [cab_row()]})
-            self.assertIsNone(nk.load_cab_row(p, 44100, 16383, "off"))
+            self.assertIsNone(calibration.load_cab_row(p, 44100, 16383, "off"))
 
     def test_missing_ds_row_refuses_without_a_path_offset(self):
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/3", "rate": 44100,
                                 "cells": [row()], "cabs": [cab_row(kind="flat")]})
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_cab_row(p, 44100, 8192, "flat")
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_cab_row(p, 44100, 8192, "flat")
             self.assertIn("8192", str(ctx.exception))
 
     def test_missing_ds_row_composes_from_the_asset_and_the_path_offset(self):
@@ -394,7 +408,7 @@ class CabTableTest(unittest.TestCase):
                                 "offset_db": {"8192": [0.0] + [0.5] * 255}}}
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, payload)
-            got = nk.load_cab_row(p, 44100, 8192, "flat")
+            got = calibration.load_cab_row(p, 44100, 8192, "flat")
             self.assertTrue(got["composed"])
             self.assertEqual(got["measured_ds"], 16383)
             # p_flat = cab-off(8192) + C + offset = 7.0 + 1.0 + 0.5
@@ -416,7 +430,7 @@ class CabTableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "t.json"
             p.write_text(json.dumps(table))
-            got = nk.load_cab_row(p, 44100, 8192, "on", CAB_PRESET)
+            got = calibration.load_cab_row(p, 44100, 8192, "on", CAB_PRESET)
             self.assertTrue(got["composed"])
             diff = [abs(got["p_flat_db"][k] - measured["p_flat_db"][k]) for k in range(1, 180)]
             self.assertLess(max(diff), 0.05, f"composition differs by {max(diff):.3f} dB")
@@ -425,8 +439,8 @@ class CabTableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/3", "rate": 44100,
                                 "cells": [row()], "cabs": [cab_row()]})
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_cab_row(p, 44100, 16383, "on", None)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_cab_row(p, 44100, 16383, "on", None)
             self.assertIn("--cab-preset", str(ctx.exception))
 
     def test_uncompiled_preset_refuses_and_names_the_asset(self):
@@ -435,8 +449,8 @@ class CabTableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/3", "rate": 44100,
                                 "cells": [row()], "cabs": [cab_row()]})
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_cab_row(p, 44100, 16383, "on", CAB_PRESET)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_cab_row(p, 44100, 16383, "on", CAB_PRESET)
             self.assertIn(CAB_PRESET.name, str(ctx.exception))
 
     def test_committed_cab_rows_load(self):
@@ -445,13 +459,13 @@ class CabTableTest(unittest.TestCase):
         table = json.loads(TABLE.read_text())
         if not table.get("cabs"):
             self.skipTest("no compiled cab rows")
-        rowd = nk.load_cab_row(TABLE, 44100, 16383, "on", CAB_PRESET)
+        rowd = calibration.load_cab_row(TABLE, 44100, 16383, "on", CAB_PRESET)
         self.assertEqual(rowd["kind"], "preset")
         self.assertEqual(rowd["cabinet"], {"1536:0": 1, "1536:2": 1})
         self.assertEqual(len(rowd["p_flat_db"]), 256)
         self.assertEqual(len(rowd["reference_record_db"]), 256)
         self.assertTrue(rowd["preset_path"].endswith(CAB_PRESET.name))
-        flat = nk.load_cab_row(TABLE, 44100, 16383, "flat")
+        flat = calibration.load_cab_row(TABLE, 44100, 16383, "flat")
         self.assertEqual(flat["kind"], "flat")
 
     def test_a_changed_preset_refuses(self):
@@ -465,8 +479,8 @@ class CabTableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             changed = Path(d) / CAB_PRESET.name
             changed.write_bytes(bytes(data))
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_cab_row(TABLE, 44100, 16383, "on", changed)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_cab_row(TABLE, 44100, 16383, "on", changed)
             # a changed file has a different sha256 -> no compiled row, refused by name
             self.assertIn(CAB_PRESET.name, str(ctx.exception))
 
@@ -476,8 +490,8 @@ class CabTableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/3", "rate": 44100,
                                 "cells": [row(ds=16383)], "cabs": [rowd]})
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_cab_row(p, 44100, 16383, "flat")
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_cab_row(p, 44100, 16383, "flat")
             self.assertIn("asset is missing", str(ctx.exception))
 
     def test_a_row_whose_block_md5_differs_refuses(self):
@@ -494,8 +508,8 @@ class CabTableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = self._write(d, {"schema": "nam-krig-char/3", "rate": 44100,
                                 "cells": [row(ds=16383)], "cabs": [rowd]})
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_cab_row(p, 44100, 16383, "on", CAB_PRESET)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_cab_row(p, 44100, 16383, "on", CAB_PRESET)
             self.assertIn("differs from the compiled row", str(ctx.exception))
 
 
@@ -513,10 +527,10 @@ class CabFlagTest(unittest.TestCase):
 
     def test_the_measured_cab_rule(self):
         # Mesa 1 is cab_in: its 5-10k/1-3k sits far below the gain trend (the corpus measurement)
-        self.assertEqual(nk.cab_class_from(-25.0, 0.797)["class"], "cab_in")
-        self.assertEqual(nk.cab_class_from(-2.0, 0.797)["class"], "cab_out")
-        self.assertEqual(nk.cab_class_from(-25.0, 0.797)["threshold_db"], -6.0)
-        self.assertEqual(nk.cab_class_from(-25.0, 0.797)["residual_db"], -19.481)
+        self.assertEqual(decisions.cabinet_class_from(-25.0, 0.797)["class"], "cab_in")
+        self.assertEqual(decisions.cabinet_class_from(-2.0, 0.797)["class"], "cab_out")
+        self.assertEqual(decisions.cabinet_class_from(-25.0, 0.797)["threshold_db"], -6.0)
+        self.assertEqual(decisions.cabinet_class_from(-25.0, 0.797)["residual_db"], -19.481)
 
     def test_auto_with_a_supplied_record_stays_off(self):
         """`--cab auto` is the default; a supplied record is a Direct-Amp artifact and no render
@@ -524,7 +538,7 @@ class CabFlagTest(unittest.TestCase):
         if not (NAM.is_file() and TABLE.is_file() and CONTAINER.is_file()):
             self.skipTest("NAM/table/container absent")
         seen = []
-        real = nk.calibration.Calibration.cab_row
+        real = calibration.Calibration.cab_row
 
         def spy(self, cab, preset=None, asset_root=None):
             seen.append(cab)
@@ -533,10 +547,10 @@ class CabFlagTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec_json = Path(d) / "rec.json"
             rec_json.write_text(json.dumps(
-                {"record_db": nk.load_table(TABLE, 44100)["reference_record_db"]}))
+                {"record_db": calibration.load_table(TABLE, 44100)["reference_record_db"]}))
             # _run shares one parse per conversion (task 05), so the double patches
             # the method on the call site rather than the standalone loader
-            with mock.patch.object(nk.calibration.Calibration, "cab_row", spy):
+            with mock.patch.object(calibration.Calibration, "cab_row", spy):
                 rc = nk.main(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"),
                               "--record-json", str(rec_json)])
             self.assertEqual(rc, 0)
@@ -545,7 +559,7 @@ class CabFlagTest(unittest.TestCase):
 
 class GateTest(unittest.TestCase):
     def test_the_default_gate_is_the_owners_value(self):
-        self.assertEqual(nk.DEFAULT_GATE, 10100)
+        self.assertEqual(converter.DEFAULT_GATE, 10100)
 
     def test_the_default_asset_is_the_legacy_mesa_cab(self):
         # measured better than the modern MesaOversizedSM57VR2 on all six tested sources
@@ -560,7 +574,7 @@ class GateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec_json = Path(d) / "rec.json"
             rec_json.write_text(json.dumps(
-                {"record_db": nk.load_table(TABLE, 44100)["reference_record_db"]}))
+                {"record_db": calibration.load_table(TABLE, 44100)["reference_record_db"]}))
             params = {}
             for gate in (0, 10100):
                 out = Path(d) / f"g{gate}.krig"
@@ -581,7 +595,7 @@ class GateTest(unittest.TestCase):
 class CheckClassTest(unittest.TestCase):
     def test_reference_like_metrics_pass(self):
         metrics = {"ss_gain_db": -9.2, "crest": 5.83, "decay_2_8k_dbs": -87.5, "decay_n": 5}
-        self.assertEqual(nk.check_class(metrics, row()), [])
+        self.assertEqual(validation.check_class(metrics, row()), [])
 
     def test_class_reference_overrides_the_cell_stats(self):
         # A fast-decay source that would fail against a low-DS cell's delivered decay must
@@ -589,40 +603,40 @@ class CheckClassTest(unittest.TestCase):
         cell = row(decay_flat_dbs=-125.5, crest_flat=6.639)
         cell["guards"] = {"class": {"crest": 5.964, "decay_2_8k_dbs": -94.26}}
         metrics = {"ss_gain_db": -9.2, "crest": 5.83, "decay_2_8k_dbs": -72.4, "decay_n": 1}
-        self.assertEqual(nk.check_class(metrics, cell), [])
+        self.assertEqual(validation.check_class(metrics, cell), [])
         # ... and the same cell's own stats alone would have refused it
         without = dict(cell, guards={})
-        self.assertTrue(any("decay" in r for r in nk.check_class(metrics, without)))
+        self.assertTrue(any("decay" in r for r in validation.check_class(metrics, without)))
 
     def test_out_of_class_metrics_produce_reasons(self):
         metrics = {"ss_gain_db": 0.0, "crest": 4.0, "decay_2_8k_dbs": -40.0, "decay_n": 3}
-        reasons = nk.check_class(metrics, row())
+        reasons = validation.check_class(metrics, row())
         self.assertGreaterEqual(len(reasons), 3)
 
     def test_missing_note_is_a_reason(self):
         metrics = {"ss_gain_db": -9.2, "crest": 5.83, "decay_2_8k_dbs": -87.5, "decay_n": 0}
-        self.assertTrue(any("note" in r for r in nk.check_class(metrics, row())))
+        self.assertTrue(any("note" in r for r in validation.check_class(metrics, row())))
 
 
 class GuardValuesTest(unittest.TestCase):
     def test_identity_gives_zero(self):
-        g = nk.guard_values([0.0] * 256, [0.0] * 256, row())
+        g = validation.guard_values([0.0] * 256, [0.0] * 256, row())
         self.assertAlmostEqual(g["model_d_db"], 0.0, places=6)
         self.assertAlmostEqual(g["record_mean_shift_db"], 0.0, places=6)
         self.assertAlmostEqual(g["record_rms_dist_db"], 0.0, places=6)
 
     def test_mode_is_none_without_h_nam(self):
-        g = nk.guard_values(None, [0.0] * 256, row())
+        g = validation.guard_values(None, [0.0] * 256, row())
         self.assertNotIn("model_d_db", g)
 
     def test_a_transfer_offset_raises_d(self):
         h_nam = [0.0] + [20.0] * 255
-        g = nk.guard_values(h_nam, [0.0] * 256, row())
+        g = validation.guard_values(h_nam, [0.0] * 256, row())
         self.assertAlmostEqual(g["model_d_db"], 20.0, places=6)
 
     def test_record_shift_and_distance(self):
         record = [0.0] + [5.0] * 255
-        g = nk.guard_values([0.0] * 256, record, row())
+        g = validation.guard_values([0.0] * 256, record, row())
         self.assertAlmostEqual(g["record_mean_shift_db"], 5.0, places=6)
         self.assertAlmostEqual(g["record_rms_dist_db"], 5.0, places=6)
 
@@ -632,16 +646,16 @@ class GuardRefusalTest(unittest.TestCase):
 
     def test_within_limits_passes(self):
         g = {"model_d_db": 1.0, "record_mean_shift_db": 0.5, "record_rms_dist_db": 2.0}
-        self.assertEqual(nk.check_class(self.METRICS_OK, row(), g), [])
+        self.assertEqual(validation.check_class(self.METRICS_OK, row(), g), [])
 
     def test_characteristic_distance_refused(self):
         g = {"model_d_db": 20.0, "record_mean_shift_db": 0.0, "record_rms_dist_db": 0.0}
-        reasons = nk.check_class(self.METRICS_OK, row(), g)
+        reasons = validation.check_class(self.METRICS_OK, row(), g)
         self.assertTrue(any("characteristic envelope" in r for r in reasons), reasons)
 
     def test_record_guards_refused(self):
         g = {"model_d_db": 0.0, "record_mean_shift_db": 9.0, "record_rms_dist_db": 20.0}
-        reasons = nk.check_class(self.METRICS_OK, row(), g)
+        reasons = validation.check_class(self.METRICS_OK, row(), g)
         self.assertTrue(any("mean shift" in r for r in reasons), reasons)
         self.assertTrue(any("rms from the calibrated record" in r for r in reasons), reasons)
 
@@ -697,9 +711,9 @@ class StandaloneGuardTest(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         with tempfile.TemporaryDirectory() as d, \
-                mock.patch.object(nk.m, "rd", return_value=np.full(8 * 44100, 0.1)), \
-                mock.patch.object(nk.subprocess, "run", side_effect=fake):
-            nk.render_nam(NAM, DI, PROBE, 48000, 44100, Path(d))
+                mock.patch.object(m, "rd", return_value=np.full(8 * 44100, 0.1)), \
+                mock.patch.object(subprocess, "run", side_effect=fake):
+            converter.render_nam(NAM, DI, PROBE, 48000, 44100, Path(d))
         heads = {cmd[0] for cmd in recorded}
         self.assertEqual(heads, {"ffmpeg", str(nk.NAM_CORE)})
         self.assertTrue(any(cmd[0] == str(nk.NAM_CORE) for cmd in recorded))
@@ -709,10 +723,10 @@ class StandaloneGuardTest(unittest.TestCase):
                      "the NAM, container or characterisation table is absent")
 class BuildPathTest(unittest.TestCase):
     def test_build_writes_four_computed_neutral_banks(self):
-        rowd = nk.load_table(TABLE, 44100)
+        rowd = calibration.load_table(TABLE, 44100)
         with tempfile.TemporaryDirectory() as d:
             rig = Path(d) / "x.krig"
-            report = nk.build_rig(rowd["reference_record_db"], rowd, CONTAINER, rig)
+            report = converter.build_rig(rowd["reference_record_db"], rowd, CONTAINER, rig)
             origins = {b: v["provenance"] for b, v in report["banks"].items()}
             self.assertEqual(set(origins), {"0x11", "0x21", "0x31", "0x41"})
             self.assertEqual(set(origins.values()), {"computed"})
@@ -720,27 +734,27 @@ class BuildPathTest(unittest.TestCase):
                 self.assertEqual(report["banks"][bank]["header"], [1.0, -1.0, -1.0, -1.0])
             self.assertTrue(report["params"]["equal_requested"]["1280"])
             self.assertTrue(report["params"]["equal_requested"]["1152"])
-            info = nk.inspect_file(rig)
+            info = inspect_file(rig)
             self.assertTrue(info["valid"])
             self.assertEqual(info["warnings"], [])
 
     def test_two_builds_from_one_record_are_byte_identical(self):
-        rowd = nk.load_table(TABLE, 44100)
+        rowd = calibration.load_table(TABLE, 44100)
         with tempfile.TemporaryDirectory() as d:
             a, b = Path(d) / "a.krig", Path(d) / "b.krig"
-            nk.build_rig(rowd["reference_record_db"], rowd, CONTAINER, a)
-            nk.build_rig(rowd["reference_record_db"], rowd, CONTAINER, b)
+            converter.build_rig(rowd["reference_record_db"], rowd, CONTAINER, a)
+            converter.build_rig(rowd["reference_record_db"], rowd, CONTAINER, b)
             self.assertEqual(md5(a), md5(b))
 
     def test_build_path_spawns_no_process(self):
-        rowd = nk.load_table(TABLE, 44100)
+        rowd = calibration.load_table(TABLE, 44100)
         with tempfile.TemporaryDirectory() as d:
             rec_json = Path(d) / "rec.json"
             rec_json.write_text(json.dumps({"record_db": rowd["reference_record_db"]}))
             out = Path(d) / "x.krig"
             fake_di = np.zeros(10 * 44100 + 1)
-            with mock.patch.object(nk.m, "rd", return_value=fake_di), \
-                    mock.patch.object(nk.subprocess, "run",
+            with mock.patch.object(m, "rd", return_value=fake_di), \
+                    mock.patch.object(subprocess, "run",
                                       side_effect=AssertionError("subprocess called")):
                 rc = nk.main(["--nam", str(NAM), "--out", str(out),
                               "--record-json", str(rec_json)])
@@ -751,8 +765,8 @@ class BuildPathTest(unittest.TestCase):
         if not CONTAINER.is_file():
             self.skipTest("container absent")
         # a rig carries amp profile banks: the asset path must refuse it
-        with self.assertRaises(nk.br.BuildError) as ctx:
-            nk.br.asset_banks(CONTAINER)
+        with self.assertRaises(br.BuildError) as ctx:
+            br.asset_banks(CONTAINER)
         self.assertIn("amp profile banks", str(ctx.exception))
 
     def test_cab_build_is_asset_banks_plus_computed_amp(self):
@@ -761,10 +775,10 @@ class BuildPathTest(unittest.TestCase):
         table = json.loads(TABLE.read_text())
         if not table.get("cabs"):
             self.skipTest("no compiled cab rows")
-        rowd = nk.load_cab_row(TABLE, 44100, 16383, "on", CAB_PRESET)
+        rowd = calibration.load_cab_row(TABLE, 44100, 16383, "on", CAB_PRESET)
         with tempfile.TemporaryDirectory() as d:
             rig = Path(d) / "cab.krig"
-            report = nk.build_rig(rowd["reference_record_db"], rowd, CONTAINER, rig,
+            report = converter.build_rig(rowd["reference_record_db"], rowd, CONTAINER, rig,
                                   cab_row=rowd)
             prov = {b: v["provenance"] for b, v in report["banks"].items()}
             self.assertEqual(prov, {"0x11": "computed", "0x21": "computed",
@@ -782,29 +796,29 @@ class BuildPathTest(unittest.TestCase):
             units, _ = parse_krig_events(rig)
             self.assertEqual(units[1536][0], 1)     # Type
             self.assertEqual(units[1536][2], 1)     # EnableParam (the live switch)
-            info = nk.inspect_file(rig)
+            info = inspect_file(rig)
             self.assertTrue(info["valid"])
             self.assertEqual(info["warnings"], [])
 
     def _mock_render(self, d):
         return [
-            mock.patch.object(nk.m, "rd", return_value=np.zeros(10 * 44100 + 1)),
-            mock.patch.object(nk, "render_nam", return_value={"nam_out": Path(d) / "n.wav",
+            mock.patch.object(m, "rd", return_value=np.zeros(10 * 44100 + 1)),
+            mock.patch.object(converter, "render_nam", return_value={"nam_out": Path(d) / "n.wav",
                                                               "nam_native": Path(d) / "n2.wav",
                                                               "probe_out": Path(d) / "p.wav"}),
-            mock.patch.object(nk, "measure_nam", return_value=[0.0] * 256),
-            mock.patch.object(nk, "measure_nam_power", return_value=[0.0] * 256),
+            mock.patch.object(converter, "measure_nam", return_value=[0.0] * 256),
+            mock.patch.object(converter, "measure_nam_power", return_value=[0.0] * 256),
         ]
 
     def test_force_records_the_override(self):
-        rowd = nk.load_table(TABLE, 44100)
+        rowd = calibration.load_table(TABLE, 44100)
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "x.krig"
             fake_metrics = {"ss_gain_db": 99.0, "crest": 1.0,
                             "decay_2_8k_dbs": 0.0, "decay_n": 1, "frames": 1}
             patches = self._mock_render(d) + [
-                mock.patch.object(nk, "nam_metrics", return_value=fake_metrics),
-                mock.patch.object(nk.nsc, "check", return_value=dict(OK_RAIL))]
+                mock.patch.object(converter, "nam_metrics", return_value=fake_metrics),
+                mock.patch.object(nsc, "check", return_value=dict(OK_RAIL))]
             for p in patches:
                 p.start()
             try:
@@ -837,7 +851,7 @@ class RepresentabilityTest(unittest.TestCase):
                             for b in ("0x11", "0x21", "0x31", "0x41")}}
         report["banks"]["0x21"]["bins"]["rms_db_vs_request"] = 0.597
         with self.assertRaises(nk.Refusal) as ctx:
-            nk.verify(Path("x.krig"), [0.0] * 256, {}, report)
+            converter.verify(Path("x.krig"), [0.0] * 256, {}, report)
         self.assertIn("cannot be represented", str(ctx.exception))
         self.assertIn("0.597", str(ctx.exception))
 
@@ -846,7 +860,7 @@ class RepresentabilityTest(unittest.TestCase):
                             for b in ("0x11", "0x21", "0x31", "0x41")}}
         # `verify` goes on to structural checks beyond the bins; the read-back gate itself must pass.
         with self.assertRaises(Exception) as ctx:
-            nk.verify(Path("x.krig"), [0.0] * 256, {}, report)
+            converter.verify(Path("x.krig"), [0.0] * 256, {}, report)
         self.assertNotIn("cannot be represented", str(ctx.exception))
 
 
@@ -859,15 +873,15 @@ class FitRecordTest(unittest.TestCase):
         out = Path(d) / "x.krig"
         buf = io.StringIO()
         patches = [
-            mock.patch.object(nk.m, "rd", return_value=np.zeros(10 * 44100 + 1)),
-            mock.patch.object(nk, "render_nam", return_value={"nam_out": Path(d) / "n.wav",
+            mock.patch.object(m, "rd", return_value=np.zeros(10 * 44100 + 1)),
+            mock.patch.object(converter, "render_nam", return_value={"nam_out": Path(d) / "n.wav",
                                                               "nam_native": Path(d) / "n2.wav",
                                                               "probe_out": Path(d) / "p.wav"}),
-            mock.patch.object(nk, "measure_nam", return_value=[0.0] * 256),
+            mock.patch.object(converter, "measure_nam", return_value=[0.0] * 256),
             # a band power 30 dB above the flat cell -> a record whose max is well over +42 dB
-            mock.patch.object(nk, "measure_nam_power", return_value=[0.0] + [30.0] * 255),
-            mock.patch.object(nk.nsc, "check", return_value=dict(OK_RAIL)),
-            mock.patch.object(nk, "nam_metrics",
+            mock.patch.object(converter, "measure_nam_power", return_value=[0.0] + [30.0] * 255),
+            mock.patch.object(nsc, "check", return_value=dict(OK_RAIL)),
+            mock.patch.object(converter, "nam_metrics",
                               return_value={"ss_gain_db": -9.2, "crest": 5.83,
                                             "decay_2_8k_dbs": -87.5, "decay_n": 5, "frames": 1}),
         ]
@@ -885,36 +899,36 @@ class FitRecordTest(unittest.TestCase):
     def test_fitting_is_the_default(self):
         """A record above the window is fitted automatically (shift + Volume), so it builds."""
         with tempfile.TemporaryDirectory() as d:
-            self._register = nk.OPEN_REGISTER
-            nk.OPEN_REGISTER = Path(d) / "refused.json"
+            self._register = converter.OPEN_REGISTER
+            converter.OPEN_REGISTER = Path(d) / "refused.json"
             try:
                 rc, text, out = self._run(d)
             finally:
-                nk.OPEN_REGISTER = self._register
+                converter.OPEN_REGISTER = self._register
             self.assertEqual(rc, 0, text)
             self.assertIn("automatic record fit", text)
             self.assertTrue(out.is_file())
 
     def test_strict_record_refuses_instead_of_fitting(self):
         with tempfile.TemporaryDirectory() as d:
-            self._register = nk.OPEN_REGISTER
-            nk.OPEN_REGISTER = Path(d) / "refused.json"
+            self._register = converter.OPEN_REGISTER
+            converter.OPEN_REGISTER = Path(d) / "refused.json"
             try:
                 rc, text, out = self._run(d, "--strict-record")
             finally:
-                nk.OPEN_REGISTER = self._register
+                converter.OPEN_REGISTER = self._register
             self.assertEqual(rc, 2, text)
             self.assertIn("--strict-record", text)
             self.assertFalse(out.is_file())
 
     def test_a_fitted_record_is_shifted_and_volume_raised(self):
         with tempfile.TemporaryDirectory() as d:
-            self._register = nk.OPEN_REGISTER
-            nk.OPEN_REGISTER = Path(d) / "refused.json"
+            self._register = converter.OPEN_REGISTER
+            converter.OPEN_REGISTER = Path(d) / "refused.json"
             try:
                 rc, text, out = self._run(d)
             finally:
-                nk.OPEN_REGISTER = self._register
+                converter.OPEN_REGISTER = self._register
             self.assertEqual(rc, 0, text)
             self.assertIn("shifted it by", text)
             rep = json.loads(Path(str(out) + ".json").read_text())
@@ -922,25 +936,25 @@ class FitRecordTest(unittest.TestCase):
             self.assertTrue(fit["applied"])
             self.assertGreater(fit["shift_db"], 0)
             self.assertGreater(fit["volume_units"], 0)
-            self.assertLessEqual(fit["before_max_db"] - fit["shift_db"], nk.RECORD_CEILING_DB + 0.01)
+            self.assertLessEqual(fit["before_max_db"] - fit["shift_db"], record_ops.RECORD_CEILING_DB + 0.01)
             # the requested record now sits inside the window
             rec = json.loads(Path(str(out) + ".json").read_text())["record"]
-            self.assertLessEqual(rec["max_db"], nk.RECORD_CEILING_DB + 0.01)
+            self.assertLessEqual(rec["max_db"], record_ops.RECORD_CEILING_DB + 0.01)
 
 
     def test_the_report_carries_the_record_level_stats(self):
         """The corpus studies read the record's *pre-fit* level from the report (`record_fit.before_*`)."""
         with tempfile.TemporaryDirectory() as d:
-            self._register = nk.OPEN_REGISTER
-            nk.OPEN_REGISTER = Path(d) / "refused.json"
+            self._register = converter.OPEN_REGISTER
+            converter.OPEN_REGISTER = Path(d) / "refused.json"
             try:
                 rc, text, out = self._run(d)
             finally:
-                nk.OPEN_REGISTER = self._register
+                converter.OPEN_REGISTER = self._register
             self.assertEqual(rc, 0, text)
             rep = json.loads(Path(str(out) + ".json").read_text())
             fit = rep["record_fit"]
-            self.assertGreater(fit["before_max_db"], nk.RECORD_CEILING_DB)
+            self.assertGreater(fit["before_max_db"], record_ops.RECORD_CEILING_DB)
             self.assertGreater(fit["before_mean_db"], 10.0)
             self.assertLessEqual(fit["before_min_db"], fit["before_mean_db"])
             self.assertLessEqual(fit["before_mean_db"], fit["before_max_db"])
@@ -953,12 +967,12 @@ class FitRecordTest(unittest.TestCase):
     def test_the_fit_warning_names_a_sub_class_not_the_far_class(self):
         """Held out, the rule marks the clean-cell boost cohort only — the warning must say so."""
         with tempfile.TemporaryDirectory() as d:
-            self._register = nk.OPEN_REGISTER
-            nk.OPEN_REGISTER = Path(d) / "refused.json"
+            self._register = converter.OPEN_REGISTER
+            converter.OPEN_REGISTER = Path(d) / "refused.json"
             try:
                 rc, text, out = self._run(d)
             finally:
-                nk.OPEN_REGISTER = self._register
+                converter.OPEN_REGISTER = self._register
             self.assertEqual(rc, 0, text)
             self.assertIn("boost sub-class", text)
             self.assertNotIn("is the **far-build** class", text)
@@ -976,21 +990,21 @@ class HotCleanTest(unittest.TestCase):
     def test_it_fires_only_for_a_gated_clean_law_build(self):
         gain = {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0}
         table = {"ds": nk.DEFAULT_DS}
-        self.assertTrue(nk.hot_clean_applies(self.args(), gain, table, {"score": 0.9}))
-        self.assertFalse(nk.hot_clean_applies(self.args(), gain, table, {"score": 0.69}))
-        self.assertFalse(nk.hot_clean_applies(self.args(), gain, table, {"score": None}))
+        self.assertTrue(converter.hot_clean_applies(self.args(), gain, table, {"score": 0.9}))
+        self.assertFalse(converter.hot_clean_applies(self.args(), gain, table, {"score": 0.69}))
+        self.assertFalse(converter.hot_clean_applies(self.args(), gain, table, {"score": None}))
 
     def test_it_never_fires_for_an_explicit_cell_a_high_cell_or_a_fixed_gain(self):
         table = {"ds": nk.DEFAULT_DS}
-        self.assertFalse(nk.hot_clean_applies(self.args(cell="clean"), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
+        self.assertFalse(converter.hot_clean_applies(self.args(cell="clean"), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
-        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "high", "mode": "h3", "h3_playing_level": -5.0},
+        self.assertFalse(converter.hot_clean_applies(self.args(), {"cell": "high", "mode": "h3", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
-        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "clean", "mode": "fixed", "h3_playing_level": -5.0},
+        self.assertFalse(converter.hot_clean_applies(self.args(), {"cell": "clean", "mode": "fixed", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
-        self.assertFalse(nk.hot_clean_applies(self.args(), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
+        self.assertFalse(converter.hot_clean_applies(self.args(), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
                                              {"ds": 12288}, {"score": 0.99}))
-        self.assertFalse(nk.hot_clean_applies(self.args(hot_clean=False), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
+        self.assertFalse(converter.hot_clean_applies(self.args(hot_clean=False), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0},
                                              table, {"score": 0.99}))
 
     def test_retry_does_not_rewrite_argv(self):
@@ -1011,7 +1025,7 @@ class HotCleanTest(unittest.TestCase):
         gain = {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0}
         os.environ["NAM_HOT_CLEAN_OFF"] = "1"
         try:
-            self.assertFalse(nk.hot_clean_applies(self.args(), gain, {"ds": nk.DEFAULT_DS},
+            self.assertFalse(converter.hot_clean_applies(self.args(), gain, {"ds": nk.DEFAULT_DS},
                                                  {"score": 0.99}))
         finally:
             os.environ.pop("NAM_HOT_CLEAN_OFF", None)
@@ -1023,7 +1037,7 @@ class RecordEqTest(unittest.TestCase):
     def test_the_curve_is_interpolated_and_mean_centred(self):
         rec = [0.0] + [0.0] * 255
         spec = {"hz": [86.0, 172.0, 1000.0], "db": [2.0, 0.0, 0.0]}
-        out, meta = nk.apply_record_eq(rec, spec, 44100)
+        out, meta = converter.apply_record_eq(rec, spec, 44100)
         self.assertEqual(len(out), 256)
         self.assertEqual(out[0], 0.0)                 # bin 0 stays flat
         # `db` is what to add: a +2 dB request raises the record in that band
@@ -1035,14 +1049,14 @@ class RecordEqTest(unittest.TestCase):
 
     def test_the_mean_is_removed_over_the_audible_band(self):
         rec = [0.0] + [10.0] * 255
-        out, meta = nk.apply_record_eq(rec, {"hz": [100.0, 8000.0], "db": [3.0, 3.0]}, 44100)
+        out, meta = converter.apply_record_eq(rec, {"hz": [100.0, 8000.0], "db": [3.0, 3.0]}, 44100)
         # a flat request is entirely a level change -> removed, so the record is unchanged
         self.assertAlmostEqual(sum(out[1:]) / 255, 10.0, places=3)
         self.assertAlmostEqual(meta["mean_removed_db"], 3.0, places=3)
 
     def test_a_malformed_spec_is_refused(self):
         with self.assertRaises(nk.Refusal):
-            nk.apply_record_eq([0.0] + [0.0] * 255, {"hz": [100.0], "db": []}, 44100)
+            converter.apply_record_eq([0.0] + [0.0] * 255, {"hz": [100.0], "db": []}, 44100)
 
 
 @unittest.skipUnless(NAM.is_file() and CONTAINER.is_file(),
@@ -1054,15 +1068,15 @@ class RailPolicyTest(unittest.TestCase):
     def _run(self, d, rail, *extra):
         out = Path(d) / "x.krig"
         patches = [
-            mock.patch.object(nk.m, "rd", return_value=np.zeros(10 * 44100 + 1)),
-            mock.patch.object(nk, "render_nam", return_value={"nam_out": Path(d) / "n.wav",
+            mock.patch.object(m, "rd", return_value=np.zeros(10 * 44100 + 1)),
+            mock.patch.object(converter, "render_nam", return_value={"nam_out": Path(d) / "n.wav",
                                                               "nam_native": Path(d) / "n2.wav",
                                                               "probe_out": Path(d) / "p.wav"}),
-            mock.patch.object(nk, "measure_nam", return_value=[0.0] * 256),
-            mock.patch.object(nk, "measure_nam_power", return_value=[0.0] * 256),
-            mock.patch.object(nk, "nam_metrics", return_value=dict(self.METRICS)),
-            mock.patch.object(nk, "check_class", return_value=[]),
-            mock.patch.object(nk.nsc, "check", return_value=dict(rail)),
+            mock.patch.object(converter, "measure_nam", return_value=[0.0] * 256),
+            mock.patch.object(converter, "measure_nam_power", return_value=[0.0] * 256),
+            mock.patch.object(converter, "nam_metrics", return_value=dict(self.METRICS)),
+            mock.patch.object(validation, "check_class", return_value=[]),
+            mock.patch.object(nsc, "check", return_value=dict(rail)),
         ]
         for p in patches:
             p.start()
@@ -1162,23 +1176,23 @@ class DriveRowTest(unittest.TestCase):
 
     def test_flat_needs_no_row(self):
         with tempfile.TemporaryDirectory() as d:
-            entry, r = nk.load_drive_row(self._table(d, []), 44100, 16383, "flat", None)
+            entry, r = calibration.load_drive_row(self._table(d, []), 44100, 16383, "flat", None)
         self.assertIsNone(entry)
         self.assertIsNone(r)
 
     def test_unknown_drive_is_refused_and_names_the_compile_command(self):
         with tempfile.TemporaryDirectory() as d:
             p = self._table(d, [self._drive()])
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_drive_row(p, 44100, 16383, "hot", None)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_drive_row(p, 44100, 16383, "hot", None)
         self.assertIn("not in", str(ctx.exception))
         self.assertIn("compiled: cool", str(ctx.exception))
 
     def test_a_missing_cell_row_is_refused_not_fallen_back(self):
         with tempfile.TemporaryDirectory() as d:
             p = self._table(d, [self._drive(ds=16383)])
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_drive_row(p, 44100, 8192, "cool", None)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_drive_row(p, 44100, 8192, "cool", None)
         self.assertIn("no compiled row for --ds 8192", str(ctx.exception))
         self.assertIn("--drive cool", str(ctx.exception))
 
@@ -1186,19 +1200,19 @@ class DriveRowTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = self._table(d, [self._drive(kind="preset", asset="a" * 64)])
             cab = {"kind": "preset", "asset": {"sha256": "a" * 64}}
-            entry, r = nk.load_drive_row(p, 44100, 16383, "cool", cab)
+            entry, r = calibration.load_drive_row(p, 44100, 16383, "cool", cab)
             self.assertEqual(r["id"], "cool_row")
             cab2 = {"kind": "preset", "asset": {"sha256": "b" * 64}}
-            with self.assertRaises(nk.Refusal):
-                nk.load_drive_row(p, 44100, 16383, "cool", cab2)
+            with self.assertRaises(calibration.CalibrationError):
+                calibration.load_drive_row(p, 44100, 16383, "cool", cab2)
 
     def test_offset_or_shelf_in_a_row_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             bad = self._drive()
             bad["rows"][0]["shelf_db"] = -1.25
             p = self._table(d, [bad])
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_drive_row(p, 44100, 16383, "cool", None)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_drive_row(p, 44100, 16383, "cool", None)
         self.assertIn("offset/shelf", str(ctx.exception))
 
     def test_the_table_bins_are_the_recipe(self):
@@ -1231,12 +1245,12 @@ class DriveRowTest(unittest.TestCase):
         drive = {"bins_db": [-6.0] * 256}
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "r.krig"
-            rep = nk.build_rig([0.0] * 256, row(), CONTAINER, out, drive=drive)
+            rep = converter.build_rig([0.0] * 256, row(), CONTAINER, out, drive=drive)
             self.assertLess(rep["banks"]["0x11"]["bins"]["rms_db_vs_request"], 0.01)
             self.assertEqual(rep["banks"]["0x11"]["block"]["md5"],
                              rep["banks"]["0x41"]["block"]["md5"])
             flat = Path(d) / "f.krig"
-            repf = nk.build_rig([0.0] * 256, row(), CONTAINER, flat)
+            repf = converter.build_rig([0.0] * 256, row(), CONTAINER, flat)
             self.assertNotEqual(repf["banks"]["0x11"]["block"]["md5"],
                                 rep["banks"]["0x11"]["block"]["md5"])
 
@@ -1323,17 +1337,17 @@ class WorkCacheManifestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             nam, di, probe = self._inputs(d)
             work = Path(d) / "w"
-            with mock.patch.object(nk.measurements, "run"), \
-                    mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
-                cold = nk.render_nam(nam, di, probe, 44100, 44100, work)
+            with mock.patch.object(measurements, "run"), \
+                    mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
+                cold = converter.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", cold)
             man = json.loads((work / "renders.json").read_text())
             self.assertEqual(man["schema"], "nam2krig-work/1")
             self.assertEqual(man["di"], hashlib.sha256(di.read_bytes()).hexdigest())
             self._seed(work)
-            with mock.patch.object(nk.measurements, "run") as run, \
-                    mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
-                warm = nk.render_nam(nam, di, probe, 44100, 44100, work)
+            with mock.patch.object(measurements, "run") as run, \
+                    mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
+                warm = converter.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertTrue(warm.get("cached"))
             run.assert_not_called()
 
@@ -1343,9 +1357,9 @@ class WorkCacheManifestTest(unittest.TestCase):
             work = Path(d) / "w"
             self._seed(work)
             # no manifest at all (the old behaviour trusted the files): must re-render
-            with mock.patch.object(nk.measurements, "run") as run, \
-                    mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
-                r = nk.render_nam(nam, di, probe, 44100, 44100, work)
+            with mock.patch.object(measurements, "run") as run, \
+                    mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
+                r = converter.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", r)
             run.assert_called()
             # a manifest for a *different* DI: must re-render even with the files present
@@ -1356,9 +1370,9 @@ class WorkCacheManifestTest(unittest.TestCase):
                    "rate": 44100, "nam_rate": 44100}
             (work / "renders.json").write_text(json.dumps(man))
             self._seed(work)
-            with mock.patch.object(nk.measurements, "run") as run2, \
-                    mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
-                r2 = nk.render_nam(nam, di, probe, 44100, 44100, work)
+            with mock.patch.object(measurements, "run") as run2, \
+                    mock.patch.object(m, "rd", return_value=np.full(44100, 0.1)):
+                r2 = converter.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", r2)
             run2.assert_called()
 
@@ -1373,19 +1387,19 @@ class EdgeCaseRobustnessTest(unittest.TestCase):
         out = Path(d) / "x.krig"
         buf = io.StringIO()
         patches = [
-            mock.patch.object(nk.m, "rd", return_value=np.zeros(10 * 44100 + 1)),
-            mock.patch.object(nk, "render_nam", return_value={"nam_out": Path(d) / "n.wav",
+            mock.patch.object(m, "rd", return_value=np.zeros(10 * 44100 + 1)),
+            mock.patch.object(converter, "render_nam", return_value={"nam_out": Path(d) / "n.wav",
                                                               "nam_native": Path(d) / "n2.wav",
                                                               "probe_out": Path(d) / "p.wav"}),
-            mock.patch.object(nk, "measure_nam", return_value=[0.0] * 256),
-            mock.patch.object(nk, "measure_nam_power", return_value=[0.0] + [30.0] * 255),
-            mock.patch.object(nk.nsc, "check", return_value=dict(OK_RAIL)),
-            mock.patch.object(nk, "nam_metrics",
+            mock.patch.object(converter, "measure_nam", return_value=[0.0] * 256),
+            mock.patch.object(converter, "measure_nam_power", return_value=[0.0] + [30.0] * 255),
+            mock.patch.object(nsc, "check", return_value=dict(OK_RAIL)),
+            mock.patch.object(converter, "nam_metrics",
                               return_value={"ss_gain_db": -9.2, "crest": 5.83,
                                             "decay_2_8k_dbs": -87.5, "decay_n": 5, "frames": 1}),
         ]
         patches.append(
-            mock.patch.object(nk, "measure_h3_target",
+            mock.patch.object(converter, "measure_h3_target",
                               **({"side_effect": h3_side_effect} if h3_side_effect
                                  else {"return_value": {"h3_dbc": -25.0}})))
         for pt in patches:
@@ -1451,7 +1465,7 @@ class RendererOverrideTest(unittest.TestCase):
 
     @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
     def test_nam_core_override_is_honoured_and_never_sticks(self):
-        saved = (nk.NAM_CORE, nk.nsc.NAM_CORE)
+        saved = (nk.NAM_CORE, nsc.NAM_CORE)
         try:
             with tempfile.TemporaryDirectory() as d:
                 core = Path(d) / "render"
@@ -1467,9 +1481,9 @@ class RendererOverrideTest(unittest.TestCase):
             # neither module global was touched: a second run in this process
             # sees its own (repository) default
             self.assertEqual(nk.NAM_CORE, saved[0])
-            self.assertEqual(nk.nsc.NAM_CORE, saved[1])
+            self.assertEqual(nsc.NAM_CORE, saved[1])
         finally:
-            nk.NAM_CORE, nk.nsc.NAM_CORE = saved
+            nk.NAM_CORE, nsc.NAM_CORE = saved
 
     @unittest.skipUnless(NAM.is_file(), "NAM fixture absent")
     def test_override_reaches_the_rail_check_as_a_parameter(self):
@@ -1480,8 +1494,8 @@ class RendererOverrideTest(unittest.TestCase):
             core.write_bytes(b"#!/bin/sh\nexit 0\n")  # preflight only checks existence
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf), \
-                    mock.patch.object(nk, "render_nam", return_value={"nam_out": Path(d) / "n.wav"}), \
-                    mock.patch.object(nk.nsc, "check", side_effect=sentinel) as spy:
+                    mock.patch.object(converter, "render_nam", return_value={"nam_out": Path(d) / "n.wav"}), \
+                    mock.patch.object(nsc, "check", side_effect=sentinel) as spy:
                 with self.assertRaises(RuntimeError):
                     nk.main(["--nam", str(NAM), "--cab", "off", "--gain", "flat",
                              "--cell", "high", "--out", str(Path(d) / "x.krig"),
@@ -1572,7 +1586,7 @@ class RequestStateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec = Path(d) / "rec.json"
             rec.write_text(json.dumps(
-                {"record_db": nk.load_table(TABLE, 44100)["reference_record_db"]}))
+                {"record_db": calibration.load_table(TABLE, 44100)["reference_record_db"]}))
             out = Path(d) / "rig.krig"
             custom = Path(d) / "nested" / "report.json"
             custom.parent.mkdir()
@@ -1601,18 +1615,18 @@ class CabAssetFallbackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "t.json"
             p.write_text(json.dumps(table))
-            self.assertIsNone(nk.default_cab_preset(p, 16383))
+            self.assertIsNone(calibration.default_cab_preset(p, 16383))
 
     def test_present_asset_resolves(self):
         preset = ROOT / "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
         if not preset.is_file():
             self.skipTest("cab asset absent")
-        self.assertIsNotNone(nk.default_cab_preset(TABLE, 16383))
+        self.assertIsNotNone(calibration.default_cab_preset(TABLE, 16383))
 
     def test_cab_on_builds_do_not_advise(self):
         far = {"schema": "far-score/1", "score": 0.91, "cut": 0.70,
                "far_advised": True, "refine_advised": True}
-        got = nk.suppress_far_advice(far)
+        got = converter.suppress_far_advice(far)
         self.assertFalse(got["far_advised"])       # the flag the output reads
         self.assertFalse(got["refine_advised"])
         self.assertTrue(got["cab_on_uncalibrated"])
@@ -1726,22 +1740,22 @@ class FloorClampTest(unittest.TestCase):
     }
 
     def test_below_the_floor_clamps_to_the_shipped_floor(self):
-        got = nk.gain_from_h3(self.LAW, -100.0, 0.0, clamp_out_of_range=True)
+        got = decisions.gain_from_h3(self.LAW, -100.0, 0.0, clamp_out_of_range=True)
         self.assertEqual(got["clamped_at"], "min")
         self.assertEqual(got["gain"], 4000)
         self.assertLess(got["shortfall_dbc"], 0.0)
 
     def test_above_the_rail_still_refuses(self):
-        with self.assertRaises(nk.Refusal):
-            nk.gain_from_h3(self.LAW, 10.0, 0.0, clamp_out_of_range=True)
+        with self.assertRaises(decisions.DecisionsError):
+            decisions.gain_from_h3(self.LAW, 10.0, 0.0, clamp_out_of_range=True)
 
     def test_explicit_gain_still_refuses_below_the_floor(self):
-        with self.assertRaises(nk.Refusal):
-            nk.gain_from_h3(self.LAW, -100.0, 0.0)        # clamp_out_of_range defaults False
+        with self.assertRaises(decisions.DecisionsError):
+            decisions.gain_from_h3(self.LAW, -100.0, 0.0)        # clamp_out_of_range defaults False
 
     def test_in_range_is_untouched_by_the_flag(self):
-        plain = nk.gain_from_h3(self.LAW, -44.0, 0.0)
-        clamped = nk.gain_from_h3(self.LAW, -44.0, 0.0, clamp_out_of_range=True)
+        plain = decisions.gain_from_h3(self.LAW, -44.0, 0.0)
+        clamped = decisions.gain_from_h3(self.LAW, -44.0, 0.0, clamp_out_of_range=True)
         self.assertEqual(plain, clamped)
 
     def test_the_clean_cell_clamps_at_its_floor_and_says_how_far(self):
@@ -1752,7 +1766,7 @@ class FloorClampTest(unittest.TestCase):
             "h3_playing_floor_dbc": -80.0, "level_dbfs": -30.0,
             "level_offset_db": 0.0, "shelf_db": 0.0,
         }
-        got = nk.choose_gain_play(cell, [0.0] * 256, -80.5, 44100)
+        got = decisions.choose_gain_play(cell, [0.0] * 256, -80.5, 44100)
         self.assertEqual(got["gain"], 2000)
         self.assertEqual(got["clamped_at"], "min")
         self.assertAlmostEqual(got["below_floor_dbc"], -0.5, places=3)
@@ -1768,7 +1782,7 @@ class FloorClampTest(unittest.TestCase):
             "h3_playing_floor_dbc": -80.0, "level_dbfs": -30.0,
             "level_offset_db": 0.0, "shelf_db": 0.0,
         }
-        got = nk.choose_gain_play(cell, [10.0] * 256, -25.0, 44100)
+        got = decisions.choose_gain_play(cell, [10.0] * 256, -25.0, 44100)
         self.assertEqual(got["gain"], 2500)
         self.assertIsNone(got["clamped_at"])
         self.assertAlmostEqual(got["residual_dbc"], 0.0, places=2)
@@ -1786,7 +1800,7 @@ class FloorClampTest(unittest.TestCase):
             "level_offset_db": 0.0, "shelf_db": 0.0,
         }
         cab_add = [0.0] + [1.5] * 255
-        got = nk.choose_gain_play(cell, [10.0] * 256, -25.0, 44100, cab_add=cab_add)
+        got = decisions.choose_gain_play(cell, [10.0] * 256, -25.0, 44100, cab_add=cab_add)
         self.assertEqual(got["gain"], 2500)
         self.assertAlmostEqual(got["p_flat_db"][1], 1.5, places=3)
 
@@ -1795,16 +1809,16 @@ class CompressionGainTest(unittest.TestCase):
     """`--gain compression`: one logistic curve over the 220 Hz swell compression knee."""
 
     def test_gain_from_compression_is_monotone_and_handles_no_knee(self):
-        self.assertEqual(nk.gain_from_compression(None), nk.gain_from_compression(0.0))
-        g_late = nk.gain_from_compression(-14.0)
-        g_mid = nk.gain_from_compression(-40.0)
-        g_early = nk.gain_from_compression(-70.0)
-        self.assertLess(nk.gain_from_compression(0.0), g_late)
+        self.assertEqual(decisions.gain_from_compression(None), decisions.gain_from_compression(0.0))
+        g_late = decisions.gain_from_compression(-14.0)
+        g_mid = decisions.gain_from_compression(-40.0)
+        g_early = decisions.gain_from_compression(-70.0)
+        self.assertLess(decisions.gain_from_compression(0.0), g_late)
         self.assertLess(g_late, g_mid)
         self.assertLess(g_mid, g_early)
         # the krig-sweep refit's cross-checked values (linear rule over the compression knee)
-        self.assertEqual(nk.gain_from_compression(-14.02), 3253)
-        self.assertEqual(nk.gain_from_compression(-44.78), 8776)
+        self.assertEqual(decisions.gain_from_compression(-14.02), 3253)
+        self.assertEqual(decisions.gain_from_compression(-44.78), 8776)
 
     def test_measure_swell_knee_tracks_a_synthetic_compressor(self):
         rate = 8000
@@ -1816,42 +1830,47 @@ class CompressionGainTest(unittest.TestCase):
             out_db = lvl + 10.0 if lvl <= -40.0 else -30.0 + 0.2 * (lvl + 40.0)
             a = 10.0 ** (out_db / 20.0)
             i0 = int(round(k * 0.3 * rate)); i1 = i0 + int(round(0.3 * rate))
-            x[i0:i1] = a * np.sin(2 * np.pi * nk.SWELL_HZ * t[i0:i1])
+            x[i0:i1] = a * np.sin(2 * np.pi * measurements.SWELL_HZ * t[i0:i1])
         with tempfile.TemporaryDirectory() as d:
             nam = Path(d) / "x.nam"
             nam.write_bytes(b"dummy")
-            with mock.patch.object(nk.measurements, "run"), mock.patch.object(nk.measurements, "read_wav", return_value=x):
-                got = nk.measure_swell_knee(nam, rate, Path(d) / "w")
+            with mock.patch.object(measurements, "run"), mock.patch.object(measurements, "read_wav", return_value=x):
+                got = converter.measure_swell_knee(nam, rate, Path(d) / "w")
         self.assertAlmostEqual(got["small_signal_gain_db"], 10.0, places=1)
         self.assertIsNotNone(got["knee_dbfs"])
         self.assertGreater(got["knee_dbfs"], -41.0)
         self.assertLess(got["knee_dbfs"], -36.0)
 
     def test_compression_cell_switch_rule(self):
+        def _compression_switch(cell, cell_mode, gain, cc, knee, comp30):
+            sw = decisions.compression_cell_switch(cell, cell_mode, gain, cc,
+                                                   knee, comp30)
+            return sw.new_cell, sw.why
+
         cc = {"gain_max": 8000}
         # no clamp -> stays clean
-        self.assertEqual(nk.compression_cell_for_auto("clean", "auto", 6000, cc, -50.0, 20.0),
+        self.assertEqual(_compression_switch("clean", "auto", 6000, cc, -50.0, 20.0),
                          ("clean", None))
         # clamped clean, ordinary knee -> switches to high
-        cell, why = nk.compression_cell_for_auto("clean", "auto", 10311, cc, -53.0, 24.0)
+        cell, why = _compression_switch("clean", "auto", 10311, cc, -53.0, 24.0)
         self.assertEqual(cell, "high")
         # extreme-knee snapshot family (knee < -80 and comp@-30 <= 25) stays clean
-        self.assertEqual(nk.compression_cell_for_auto("clean", "auto", 16590, cc, -88.0, 15.0),
+        self.assertEqual(_compression_switch("clean", "auto", 16590, cc, -88.0, 15.0),
                          ("clean", None))
-        self.assertEqual(nk.compression_cell_for_auto("clean", "auto", 16590, cc, -88.0, 25.0),
+        self.assertEqual(_compression_switch("clean", "auto", 16590, cc, -88.0, 25.0),
                          ("clean", None))
         # extreme knee but hard compression at -30 -> switches to high
-        self.assertEqual(nk.compression_cell_for_auto("clean", "auto", 15180, cc, -88.0, 26.0)[0],
+        self.assertEqual(_compression_switch("clean", "auto", 15180, cc, -88.0, 26.0)[0],
                          "high")
         # explicit --cell clean never switches
-        self.assertEqual(nk.compression_cell_for_auto("clean", "clean", 16590, cc, -50.0, 15.0),
+        self.assertEqual(_compression_switch("clean", "clean", 16590, cc, -50.0, 15.0),
                          ("clean", None))
 
     def test_clean_cell_composition_clamps_and_reports(self):
         cc = {"rows": [{"gain": 2000, "p_flat_db": [0.0] * 256},
                        {"gain": 8000, "p_flat_db": [0.0] * 256}],
               "gain_min": 2000, "gain_max": 8000, "level_offset_db": 0.0, "shelf_db": 0.0}
-        got = nk.compose_cell_gain([0.0] * 256, {"ds": 14336}, "clean", cc, 9055)
+        got = converter.compose_cell_gain([0.0] * 256, {"ds": 14336}, "clean", cc, 9055)
         self.assertEqual(got["gain"], 8000)
         self.assertEqual(got["clamped_at"], "max")
 
@@ -1871,13 +1890,13 @@ class HotRowDriveErrorTest(unittest.TestCase):
                                   {"gain": 16000, "A_30_dbc": -9.0}]}}
 
     def test_it_reads_the_nearest_fixed_gain_row(self):
-        self.assertAlmostEqual(nk.hot_row_drive_error(self.TABLE, -23.37), 14.25, places=2)
-        self.assertAlmostEqual(nk.hot_row_drive_error(self.TABLE, -7.0), -2.12, places=2)
+        self.assertAlmostEqual(converter.hot_row_drive_error(self.TABLE, -23.37), 14.25, places=2)
+        self.assertAlmostEqual(converter.hot_row_drive_error(self.TABLE, -7.0), -2.12, places=2)
 
     def test_it_is_none_without_the_data_or_a_source_h3(self):
-        self.assertIsNone(nk.hot_row_drive_error({}, -20.0))
-        self.assertIsNone(nk.hot_row_drive_error({"hot_row": None}, -20.0))
-        self.assertIsNone(nk.hot_row_drive_error(self.TABLE, None))
+        self.assertIsNone(converter.hot_row_drive_error({}, -20.0))
+        self.assertIsNone(converter.hot_row_drive_error({"hot_row": None}, -20.0))
+        self.assertIsNone(converter.hot_row_drive_error(self.TABLE, None))
 
     def test_the_threshold_is_the_documented_one(self):
-        self.assertEqual(nk.HOT_DRIVE_ERR_DB, 8.0)
+        self.assertEqual(converter.HOT_DRIVE_ERR_DB, 8.0)

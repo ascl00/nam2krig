@@ -20,6 +20,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+from nam2krig import converter
+from nam2krig import record as record_ops
+from nam2krig.request import _check_input_collision
+from nam2krig import calibration
+
 
 def _load(name, rel):
     spec = importlib.util.spec_from_file_location(name, ROOT / rel)
@@ -31,7 +38,7 @@ def _load(name, rel):
 
 nk = _load("nam_to_krig", "nam_to_krig.py")
 cal = nk.calibration
-rec = nk.record_ops
+rec = record_ops
 
 TABLE = ROOT / "char/table.json"
 
@@ -117,7 +124,7 @@ class CapabilitiesTest(unittest.TestCase):
         for ds in nk.DS_LADDER:
             with self.subTest(ds=ds):
                 c = cal.Calibration.load(TABLE, 44100, ds)
-                row = nk.load_table(TABLE, 44100, ds)
+                row = calibration.load_table(TABLE, 44100, ds)
                 caps = c.capabilities
                 self.assertEqual(caps.ds, ds)
                 # the loader's fallback behaviour is preserved even where the law
@@ -319,7 +326,7 @@ class CollisionProtectionTest(unittest.TestCase):
             req = nk.parse_request(["--nam", str(Path(d) / "x.nam"), "--out", str(asset)])
             paths = nk.resolve_paths(req)
             with self.assertRaises(nk.Refusal) as ctx:
-                nk._check_input_collision(paths, "the cabinet asset", asset)
+                _check_input_collision(paths, "the cabinet asset", asset)
             self.assertIn("would overwrite an input", str(ctx.exception))
             self.assertIn("the cabinet asset", str(ctx.exception))
 
@@ -329,14 +336,15 @@ class AdapterMappingTest(unittest.TestCase):
         table = _flat_table()
         table.pop("gain_flat_for_ds")
         table["gain_flat"] = None
+        # the pipeline seam maps the record module's error onto the CLI refusal type
         with self.assertRaises(nk.Refusal) as ctx:
-            nk.compose_fixed_gain([0.0] + [10.0] * 255, table, 9000)
+            converter.compose_fixed_gain([0.0] + [10.0] * 255, table, 9000)
         self.assertIn("per-Gain record needs", str(ctx.exception))
 
     def test_load_table_refusals_keep_their_wording(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(nk.Refusal) as ctx:
-                nk.load_table(Path(d) / "nope.json", 44100)
+            with self.assertRaises(calibration.CalibrationError) as ctx:
+                calibration.load_table(Path(d) / "nope.json", 44100)
         self.assertIn("characterisation table not found", str(ctx.exception))
 
 

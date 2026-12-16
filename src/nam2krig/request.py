@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""The typed request and the derived run paths (task 09).
+
+`Request` holds *requested* values only -- omitted options stay None (for example
+`instrument`, which a custom container may later supply). Effective settings (the
+cabinet `auto` resolves to, the cell a cascade picks, retry chains) are derived
+with `dataclasses.replace`; the original request is never mutated. The command
+line keeps its own parsing; this module is the contract the converter consumes.
+
+Path resolution and every collision check live here too, before any write: a
+refusal can still write a report, so an output must never alias an input -- and
+the checks run before that report exists.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from nam2krig.errors import Refusal
+
+
+@dataclass(frozen=True, kw_only=True)
+class Request:
+    """One conversion as requested on the command line."""
+
+    # inputs and assets
+    nam: Path
+    di: Path
+    probe: Path
+    table: Path
+    container: Path | None
+    cab_preset: Path | None
+    record_json: Path | None
+    record_eq_json: Path | None
+    # outputs
+    out: Path
+    report_json: Path | None
+    work: Path | None
+    # runtime paths (None = the repository default, resolved once per run)
+    nam_core: Path | None
+    asset_root: Path | None
+    # signal chain and cell/gain policy
+    rate: int
+    ds: int
+    cab: str
+    drive: str
+    cell: str
+    gain: str
+    fixed_gain: int | None
+    h3_offset_db: float
+    volume_db: float
+    gate: int | None
+    clean_ds: int | None
+    hot_clean: bool
+    hot_clean_cut: float
+    record_fit: bool
+    fit_record: bool
+    # policy switches and report knobs
+    force: bool
+    strict_record: bool
+    strict_envelope: bool
+    strict_rail: bool
+    verbose: bool
+    instrument: str | None
+    no_metadata: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class ResolvedPaths:
+    """Every path the run touches, derived once from the request."""
+
+    out: Path
+    report_json: Path
+    provenance: Path
+    work: Path
+    build: Path  # sibling temp file; renamed over `out` only after verification
+
+
+def _same_file(a, b) -> bool:
+    """True when two paths resolve to the same file (a missing target still resolves)."""
+    try:
+        return Path(a).resolve() == Path(b).resolve() or Path(a).samefile(b)
+    except OSError:
+        return False
+
+
+def _check_input_collision(paths: ResolvedPaths, label: str, value) -> None:
+    """Refuse when an output aliases an input. Symlink/hard-link aliases included."""
+    for side_label, side in (("--out", paths.out), ("--json", paths.report_json),
+                             ("the provenance path", paths.provenance)):
+        if _same_file(side, value):
+            raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
+                          f"converter would overwrite an input. Choose another path.")
+
+
+def resolve_paths(req: Request, nam_core: Path | None = None) -> ResolvedPaths:
+    """Derive out/report/provenance/work/build once and check every collision.
+
+    Refusals can also write reports, so the collision checks must run before
+    any write. Symlink and hard-link aliases are detected (`_same_file`), and
+    an output may never alias an input — including the **effective renderer**
+    when given (cabinet assets are checked where they become effective, in
+    the converter's input stage, because only the loaded table can select them).
+    """
+    out = req.out
+    paths = ResolvedPaths(
+        out=out,
+        report_json=req.report_json if req.report_json is not None
+        else out.with_suffix(out.suffix + ".json"),
+        provenance=out.with_suffix(out.suffix + ".provenance.txt"),
+        work=req.work if req.work is not None else out.parent / (out.stem + "_work"),
+        build=out.with_name(f".{out.name}.{os.getpid()}.partial"),
+    )
+    outputs = (("--out", paths.out), ("--json", paths.report_json),
+               ("the provenance path", paths.provenance))
+    for i, (label, path) in enumerate(outputs):
+        for other_label, other in outputs[:i]:
+            if _same_file(path, other):
+                raise Refusal(f"{label} {path} is the same file as {other_label} {other}. "
+                              "Choose separate output paths.")
+
+    for label, value in (("--nam", req.nam), ("--di", req.di), ("--probe", req.probe),
+                         ("--table", req.table), ("--container", req.container),
+                         ("--cab-preset", req.cab_preset), ("--record-json", req.record_json),
+                         ("--record-eq-json", req.record_eq_json),
+                         ("--nam-core", nam_core)):
+        if value is None:
+            continue
+        _check_input_collision(paths, label, value)
+    return paths

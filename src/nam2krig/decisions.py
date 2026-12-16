@@ -1109,6 +1109,19 @@ class OperatingPoint:
     cell_reason: str | None = None
 
 
+class PlanError(DecisionsError):
+    """A `plan_automatic` failure carrying the stable code the CLI keys on.
+
+    The bounded retry sequence classifies recoverable failures by *code*, never by
+    message text; sites whose old behaviour was a terminal refusal raise plain
+    :class:`DecisionsError` and stay terminal.
+    """
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 @dataclass(frozen=True, kw_only=True)
 class AutomaticRequest:
     """The request-side inputs the automatic chain needs (no CLI objects, no env)."""
@@ -1126,7 +1139,8 @@ class AutomaticRequest:
 
 def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
                    default_preset: Path | None = None,
-                   cab_add: list[float] | None = None) -> OperatingPoint:
+                   cab_add: list[float] | None = None,
+                   want_record: bool = True) -> OperatingPoint:
     """The default conversion's decision chain in one short function (reference
     flow items 1-6): cabinet -> gain mode -> cell cascade -> raw Gain ->
     post-check switch -> clamp-and-compose at the applied Gain.
@@ -1173,19 +1187,23 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
         cell_dec = None
         chosen_cell = cell_mode
         if cell_mode == "auto":
-            cell_dec = decide_cell_compression_auto(
-                class_gate=cg, clean_block=cc, law=law, flat_rows=flat_rows,
-                h3_target_dbc=(obs.harmonics_ref.h3_dbc if obs.harmonics_ref else None),
-                h3_play_dbc=(obs.harmonics_play.h3_dbc if obs.harmonics_play else None),
-                p_nam=p_nam, table=cal.row, rate=cal.rate, cab_add=cab_add)
+            try:
+                cell_dec = decide_cell_compression_auto(
+                    class_gate=cg, clean_block=cc, law=law, flat_rows=flat_rows,
+                    h3_target_dbc=(obs.harmonics_ref.h3_dbc if obs.harmonics_ref else None),
+                    h3_play_dbc=(obs.harmonics_play.h3_dbc if obs.harmonics_play else None),
+                    p_nam=p_nam, table=cal.row, rate=cal.rate, cab_add=cab_add)
+            except DecisionsError as exc:
+                raise PlanError("cascade-unresolved", str(exc)) from exc
             chosen_cell = cell_dec.chosen
         if obs.swell is None:
             # A *skipped* swell stage (never requested or not applicable) is
             # not a measurement that found no knee: refusing is honest, while
             # fabricating the intercept and letting a cell clamp it into a
             # floor would silently build at an unrelated Gain.
-            raise DecisionsError("the compression swell stage was not measured; "
-                                 "--gain compression needs the 220 Hz stepped-swell knee")
+            raise PlanError("swell-unavailable",
+                            "the compression swell stage was not measured; "
+                            "--gain compression needs the 220 Hz stepped-swell knee")
         # A *completed* stage whose slope never crossed 0.5 has knee_dbfs
         # None: the legacy fallback is the intercept, recorded as unavailable
         # (KneeGain.knee_available False) so reports can tell the two apart.
@@ -1196,6 +1214,11 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
         eff_cell = sw.new_cell
         if eff_cell == "clean":
             require_clean_block(cc, for_compression=True)
+        if not want_record:
+            # The caller composes the record; the plan supplies the decisions only
+            # (task 09b: one authoritative chain, composed exactly once).
+            return OperatingPoint(cab=cab, gain_mode=mode, cell=cell_dec, cell_switch=sw,
+                                  knee=knee, raw_gain=knee.raw_gain)
         try:
             comp = record_ops.compose_cell_gain(p_nam, cal.row, eff_cell,
                                                 cc if eff_cell == "clean" else None,
@@ -1222,11 +1245,14 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
         cell_dec = None
         chosen_cell = cell_mode
         if cell_mode == "auto":
-            cell_dec = decide_cell_h3_auto(class_gate=cg, clean_block=cc, law=law,
-                                           flat_rows=flat_rows, h3_target_dbc=h3_target_dbc,
-                                           h3_play_dbc=h3_play, p_nam=p_nam, table=cal.row,
-                                           rate=cal.rate, cab_add=cab_add,
-                                           clamp_out_of_range=True)
+            try:
+                cell_dec = decide_cell_h3_auto(class_gate=cg, clean_block=cc, law=law,
+                                               flat_rows=flat_rows, h3_target_dbc=h3_target_dbc,
+                                               h3_play_dbc=h3_play, p_nam=p_nam, table=cal.row,
+                                               rate=cal.rate, cab_add=cab_add,
+                                               clamp_out_of_range=True)
+            except DecisionsError as exc:
+                raise PlanError("law-unresolved", str(exc)) from exc
             chosen_cell = cell_dec.chosen
             plan = cell_dec.plan
         elif cell_mode == "clean":
@@ -1240,7 +1266,8 @@ def plan_automatic(request: AutomaticRequest, cal, obs: SourceMeasurements, *,
         else:
             gate = decide_class_gate(h3_play, cg)
             if not gate.ok:
-                raise DecisionsError(f"the high cell's class gate rejects this source ({gate.reason})")
+                raise PlanError("class-gate-rejected",
+                                f"the high cell's class gate rejects this source ({gate.reason})")
             applied, clamped = plan["row"]["gain"], plan["row"].get("clamped_at")
         return OperatingPoint(cab=cab, gain_mode=mode, cell=cell_dec, raw_gain=applied,
                               applied_gain=applied, clamped_at=clamped)
