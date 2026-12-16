@@ -524,17 +524,19 @@ class CabFlagTest(unittest.TestCase):
         if not (NAM.is_file() and TABLE.is_file() and CONTAINER.is_file()):
             self.skipTest("NAM/table/container absent")
         seen = []
-        real = nk.load_cab_row
+        real = nk.calibration.Calibration.cab_row
 
-        def spy(path, rate, ds, cab, preset=None, asset_root=None):
+        def spy(self, cab, preset=None, asset_root=None):
             seen.append(cab)
-            return real(path, rate, ds, cab, preset, asset_root=asset_root)
+            return real(self, cab, preset, asset_root)
 
         with tempfile.TemporaryDirectory() as d:
             rec_json = Path(d) / "rec.json"
             rec_json.write_text(json.dumps(
                 {"record_db": nk.load_table(TABLE, 44100)["reference_record_db"]}))
-            with mock.patch.object(nk, "load_cab_row", side_effect=spy):
+            # _run shares one parse per conversion (task 05), so the double patches
+            # the method on the call site rather than the standalone loader
+            with mock.patch.object(nk.calibration.Calibration, "cab_row", spy):
                 rc = nk.main(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"),
                               "--record-json", str(rec_json)])
             self.assertEqual(rc, 0)

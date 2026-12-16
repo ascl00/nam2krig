@@ -36,19 +36,20 @@ from nam2krig import krig_meta as km
 from nam2krig import nam_source_check as nsc  # noqa: E402
 from nam2krig import gen_container  # noqa: E402
 from nam2krig import measurements  # noqa: E402
+from nam2krig import calibration  # noqa: E402  (task 05: table access)
+from nam2krig import record as record_ops  # noqa: E402  (task 05: record arithmetic)
 
-SCHEMA = "nam-krig-char/7"
-LEGACY_SCHEMAS = ("nam-krig-char/1", "nam-krig-char/2", "nam-krig-char/3",
-                  "nam-krig-char/4", "nam-krig-char/5", "nam-krig-char/6")  # /1 one cell; /2 five;
-#                                                         /3 cab rows; /4 drive rows;
-#                                                         /5 the gain law; /6 p_flat(Gain)
-DEFAULT_DS = 14336   # 4 dB less DistortionSense than the rail: the owner's hardware noise floor
+# Table schema/cell constants live in `nam2krig.calibration` (task 05); re-exported here.
+SCHEMA = calibration.SCHEMA
+LEGACY_SCHEMAS = calibration.LEGACY_SCHEMAS   # /1 one cell; /2 five; /3 cab rows; /4 drive rows;
+#                                             /5 the gain law; /6 p_flat(Gain)
+DEFAULT_DS = calibration.DEFAULT_DS   # 4 dB less DistortionSense than the rail
 DS_LADDER = (16383, 14336, 12288, 10240, 8192)
 CAB_MODES = ("off", "on", "flat")
-# The cabinet stage's two live switches: `1536:0` Type
-# selects the stage state and `1536:2` EnableParam is the record switch; a cab-enabled rig sets
-# both. The cabinet identity is the `0x31` record, not the Type number.
-CAB_ON_PARAMS = {"1536:0": 1, "1536:2": 1}
+# The cabinet stage's two live switches (`nam2krig.calibration`): `1536:0` Type selects the
+# stage state and `1536:2` EnableParam is the record switch; a cab-enabled rig sets both.
+CAB_ON_PARAMS = calibration.CAB_ON_PARAMS
+DRIVE_FLAT = calibration.DRIVE_FLAT
 CAB_SPLIT = "R_amp = p_nam - p_flat(cab)"
 NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
 DEFAULT_DI = ROOT / "fixtures/di441.wav"
@@ -88,8 +89,9 @@ HOT_CLEAN_MIN_H3_DBC = -27.0
 #: **fitted** clean cell is used instead. 8 dB is the smallest round value that covers the six
 #: ear-rated cases (8.7-14.9 dB) and leaves the 186 nearest builds on the validated hot row.
 HOT_DRIVE_ERR_DB = 8.0
-RECORD_CEILING_DB = 42.0        # measured: a record whose max is <= +42 dB encodes (45.0 does not)
-VOLUME_UNITS_PER_DB = 700        # amp/Volume: 8 192->16 383 is +11.7 dB (~700 units/dB)
+# Record arithmetic constants live in `nam2krig.record` (task 05).
+RECORD_CEILING_DB = record_ops.RECORD_CEILING_DB      # a record maxing <= +42 dB encodes
+VOLUME_UNITS_PER_DB = record_ops.VOLUME_UNITS_PER_DB  # amp/Volume: ~700 units/dB
 # Stimulus/measurement constants live in `nam2krig.measurements` (task 04); the Gain-policy
 # constants below stay here — they decide what to *do* with the measurements.
 from nam2krig.measurements import (GAIN_REF_HZ, GAIN_REF_LEVEL_DBFS, GAIN_TONE_S,
@@ -164,78 +166,87 @@ def sha256_file(path: Path) -> str:
 
 
 # --------------------------------------------------------------------------- S0 table
-DEFAULT_GUARDS = {"model_transfer_d_max_db": 6.0,
-                  "record_mean_shift_max_db": 4.0,
-                  "record_rms_dist_max_db": 8.0}
+# Table access lives in `nam2krig.calibration` and record composition in
+# `nam2krig.record` (task 05). These adapters keep the legacy call sites and map
+# the modules' errors onto this CLI's refusal type; the runtime package never
+# imports the CLI. DEFAULT_GUARDS is re-exported from calibration.
+DEFAULT_GUARDS = calibration.DEFAULT_GUARDS
 
 
 def load_table(path: Path, rate: int, ds: int = DEFAULT_DS) -> dict:
-    if not path.is_file():
-        raise Refusal(f"characterisation table not found: {path}")
-    table = json.loads(path.read_text())
-    schema = table.get("schema")
-    if schema not in (SCHEMA, *LEGACY_SCHEMAS):
-        raise Refusal(f"table schema is {schema!r}, expected {SCHEMA!r}")
-    if int(table.get("rate", -1)) != rate:
-        raise Refusal(f"table rate is {table.get('rate')}, this run is {rate}; "
-                      f"only {table.get('rate')} is calibrated (pass --rate or --force)")
-    cells = table.get("cells") or []
-    if not cells:
-        raise Refusal("table has no cells")
-    by_ds: dict[int, dict] = {}
-    for cell in cells:
-        cell_ds = int(cell.get("ds", DEFAULT_DS))
-        if cell_ds in by_ds:
-            raise Refusal(f"table has two cells for --ds {cell_ds}")
-        by_ds[cell_ds] = cell
-    if schema == "nam-krig-char/1" and len(cells) != 1:
-        raise Refusal(f"a {schema} table carries exactly one cell, this one has {len(cells)}")
-    if ds not in by_ds:
-        available = ", ".join(str(k) for k in sorted(by_ds, reverse=True))
-        raise Refusal(f"no compiled cell for --ds {ds}; the table has {available}")
-    row = dict(by_ds[ds])
-    row["ds"] = ds
-    for key in ("p_flat_db", "h_ref_db", "reference_record_db", "param_units", "model",
-                "cabinet", "level_offset_db", "hf_excess_db", "shelf_db", "ss_gain_db",
-                "flat_probe_rms_dbfs", "crest_flat", "decay_flat_dbs"):
-        if key not in row:
-            raise Refusal(f"table cell is missing {key!r}")
-    if row.get("record_kind") != "band_power":
-        raise Refusal(f"table record_kind is {row.get('record_kind')!r}, expected 'band_power'")
-    for key in ("p_flat_db", "h_ref_db", "reference_record_db"):
-        if len(row[key]) != 256:
-            raise Refusal(f"table cell {key} has {len(row[key])} entries, expected 256")
-    row["guards"] = dict(DEFAULT_GUARDS)
-    row["guards"].update(table.get("guards") or {})
-    row["guards"]["class"] = dict(table.get("class") or {})
-    row["table_schema"] = schema
-    # the law is compiled per `--ds` rung; fall back to the base block when this rung has none
-    law = table.get("gain_law")
-    per_law = (table.get("gain_law_ds") or {}).get(str(ds))
-    if per_law is not None:
-        law = per_law
-    flat = table.get("gain_flat")
-    per_flat = (table.get("gain_flat_ds") or {}).get(str(ds))
-    if per_flat is not None:
-        flat = per_flat
-    row["gain_law"] = law
-    row["gain_flat"] = flat
-    # `gain_flat` falls back to the table's base block when this rung has none; `gain_flat_for_ds`
-    # is the rows measured **at this rung** (None when there are none) — a per-Gain record composed
-    # at another rung is a different realisation (the DS-12288 `--fixed-gain` defect, 2026-12-14).
-    row["gain_flat_for_ds"] = per_flat
-    row["gain_flat_rungs"] = sorted((int(k) for k in (table.get("gain_flat_ds") or {})),
-                                    reverse=True)
-    # the rungs the law actually has rows for, so a refusal can name them instead of guessing
-    row["gain_law_rungs"] = sorted(
-        {int(k) for k in (table.get("gain_law_ds") or {})}
-        | {int((law or {}).get("ds", DEFAULT_DS))}, reverse=True)
-    row["clean_cell"] = table.get("clean_cell")
-    row["clean_ds"] = table.get("clean_ds")
-    row["hot_row"] = table.get("hot_row")
-    row["fine"] = table.get("fine")
-    row["cab_response_fine_db"] = table.get("cab_response_fine_db")
-    return row
+    """Adapter — `nam2krig.calibration.load_table` (one parse per call)."""
+    try:
+        return calibration.load_table(path, rate, ds)
+    except calibration.CalibrationError as exc:
+        raise Refusal(str(exc))
+
+
+def _load_calibration(path: Path, rate: int, ds: int) -> calibration.Calibration:
+    """One parse per conversion: the cell row, cab row and drive row share it."""
+    try:
+        return calibration.Calibration.load(path, rate, ds)
+    except calibration.CalibrationError as exc:
+        raise Refusal(str(exc))
+
+
+def load_cab_row(path: Path, rate: int, ds: int, cab: str,
+                 preset: Path | None = None, asset_root: Path | None = None) -> dict | None:
+    """Adapter — `nam2krig.calibration.load_cab_row` (standalone; _run shares one parse)."""
+    try:
+        return calibration.load_cab_row(path, rate, ds, cab, preset, asset_root)
+    except calibration.CalibrationError as exc:
+        raise Refusal(str(exc))
+
+
+def load_drive_row(table_path: Path, rate: int, ds: int, drive: str,
+                   cab_row: dict | None) -> tuple[dict, dict] | tuple[None, None]:
+    """Adapter — `nam2krig.calibration.load_drive_row` (standalone)."""
+    try:
+        return calibration.load_drive_row(table_path, rate, ds, drive, cab_row)
+    except calibration.CalibrationError as exc:
+        raise Refusal(str(exc))
+
+
+def compose_record(p_nam, row: dict) -> list[float]:
+    """Adapter — `nam2krig.record.compose_record`."""
+    return record_ops.compose_record(p_nam, row)
+
+
+fine_at_rows = record_ops.fine_at_rows
+p_flat_at = record_ops.p_flat_at
+
+
+def compose_fixed_gain(p_nam, table: dict, gain: int,
+                       cab_add: list[float] | None = None) -> dict:
+    """Adapter — `nam2krig.record.compose_fixed_gain`."""
+    try:
+        return record_ops.compose_fixed_gain(p_nam, table, gain, cab_add)
+    except record_ops.RecordError as exc:
+        raise Refusal(str(exc))
+
+
+def compose_cell_gain(p_nam, table: dict, cell: str, cc: dict | None, gain: int,
+                      cab_add: list[float] | None = None) -> dict:
+    """Adapter — `nam2krig.record.compose_cell_gain`."""
+    try:
+        return record_ops.compose_cell_gain(p_nam, table, cell, cc, gain, cab_add)
+    except record_ops.RecordError as exc:
+        raise Refusal(str(exc))
+
+
+def apply_record_eq(record: list[float], spec: dict, rate: int) -> tuple[list[float], dict]:
+    """Adapter — `nam2krig.record.apply_record_eq`."""
+    try:
+        return record_ops.apply_record_eq(record, spec, rate)
+    except record_ops.RecordError as exc:
+        raise Refusal(str(exc))
+
+
+def math_lerp(xs: list[float], ys: list[float], x: float) -> float:
+    """Piecewise-linear interpolation, flat outside the range (kept local: no numpy here)."""
+    return record_ops.lerp_curve(xs, ys, x)
+
+
 
 
 # ------------------------------------------------------------------- `--gain h3`: the law
@@ -426,179 +437,10 @@ def _resolve(path, asset_root: Path | None = None) -> Path:
     return p if p.is_absolute() else (ASSET_ROOT if asset_root is None else Path(asset_root)) / p
 
 
-def _compose_cab_row(table: dict, candidates: list[dict], ds: int) -> dict | None:
-    """Rebuild a cab row for `ds` from the asset's reference row + the per-DS path offset.
-
-    `p_flat(cab, ds) = p_flat(cab off, ds) + C(asset) + offset(ds)`, and
-    `reference_record(ds) = reference_record(ref) + p_flat(ref) - p_flat(ds)`.
-    Returns None when the asset has never been compiled or the DS cell has no offset.
-    """
-    path = table.get("cab_path") or {}
-    ref_ds = int(path.get("reference_ds", DEFAULT_DS))
-    offset = (path.get("offset_db") or {}).get(str(ds))
-    ref = next((r for r in candidates if int(r.get("ds", DEFAULT_DS)) == ref_ds), None)
-    cell = next((c for c in (table.get("cells") or [])
-                 if int(c.get("ds", DEFAULT_DS)) == ds), None)
-    if offset is None or ref is None or cell is None:
-        return None
-    resp = ref.get("cab_response_db")
-    if not resp or len(resp) != 256:
-        return None
-    p_flat = [0.0] + [round(cell["p_flat_db"][k] + resp[k] + offset[k], 6)
-                      for k in range(1, 256)]
-    ref_rec = ref["reference_record_db"]
-    record = [0.0] + [round(ref_rec[k] + (ref["p_flat_db"][k] - p_flat[k]), 6)
-                      for k in range(1, 256)]
-    row = dict(ref)
-    row.update({"id": f"{ref['id']}@composed{ds}", "ds": ds, "p_flat_db": p_flat,
-                "reference_record_db": record, "composed": True,
-                "measured_ds": ref_ds, "delivered": None,
-                # the ordinary parameters must be the **target** cell's, not the reference
-                # row's: the reference was compiled at `ref_ds`, and its `param_units` would
-                # write the wrong `DistortionSense` into the rig.
-                "param_units": cell.get("param_units") or ref.get("param_units")})
-    return row
 
 
-def load_cab_row(path: Path, rate: int, ds: int, cab: str,
-                 preset: Path | None = None,
-                 asset_root: Path | None = None) -> dict | None:
-    """The compiled cab row for this (`--cab`, asset, `--ds`) triple.
-
-    A cab row is keyed by the **asset's sha256** and the `--ds` cell, because a cab-enabled
-    build is a different realisation of the record and needs its own `p_flat` (E2). Nothing is
-    measured here: a missing row, a missing `--cab-preset`, or a preset whose blocks differ
-    from the compiled ones is a refusal, never a silent fallback.
-    """
-    if cab == "off":
-        return None
-    table = json.loads(Path(path).read_text())
-    schema = table.get("schema")
-    if schema not in (SCHEMA, *LEGACY_SCHEMAS):
-        raise Refusal(f"table schema is {schema!r}, expected {SCHEMA!r}")
-    if int(table.get("rate", -1)) != rate:
-        raise Refusal(f"table rate is {table.get('rate')}, this run is {rate}")
-    cabs = table.get("cabs") or []
-    if not cabs:
-        raise Refusal(
-            "the table has no compiled cab rows; the table must be recompiled offline for "
-            f"--cab-preset PATH at --ds {ds} (the compiler is a development activity, not "
-            "part of this repository)")
-
-    if cab == "flat":
-        candidates = [r for r in cabs if r.get("kind") == "flat"]
-        wanted = f"a flat-cab row (--cab flat) at --ds {ds}"
-    else:
-        if preset is None:
-            raise Refusal("--cab on needs --cab-preset PATH (the cabinet asset to ship)")
-        preset = Path(preset)
-        if not preset.is_file():
-            raise Refusal(f"cab preset not found: {preset}")
-        sha = sha256_file(preset)
-        candidates = [r for r in cabs if (r.get("asset") or {}).get("sha256") == sha]
-        wanted = (f"a cab row for {preset.name} (sha256 {sha[:16]}) at --ds {ds}")
-
-    at_ds = [r for r in candidates if int(r.get("ds", DEFAULT_DS)) == ds]
-    composed = False
-    if not at_ds:
-        # Composition, not a refusal: the cab contribution C = p_flat(cab) - p_flat(cab off) is
-        # asset-independent in its `--ds` drift (<= 0.009 dB rms), so a row compiled at the
-        # table's reference DS plus the device's per-DS path offset reconstructs any other cell.
-        composed = _compose_cab_row(table, candidates, ds)
-        if composed is None:
-            have = ", ".join(f"{(r.get('asset') or {}).get('name', '?')}@ds{r.get('ds')}"
-                             for r in candidates) or "none"
-            supported = sorted({(r.get("asset") or {}).get("name", "?")
-                                for r in cabs if r.get("kind") == "preset"})
-            raise Refusal(
-                f"{wanted}: no row and no composable path offset (the table has {have}, "
-                f"cab_path offsets {(table.get('cab_path') or {}).get('offset_db', {}).keys()}).\n"
-                f"  Only a cabinet whose response was *measured* can be written into a rig; "
-                f"this table has {', '.join(supported) or 'none'}.\n"
-                f"  For any other cabinet, build with `--cab off` (the model's own cabinet, if it "
-                f"has one, is baked into the record) and assign the cabinet on the device or in "
-                f"Rig Manager -- see fixtures/README.md.")
-        at_ds = [composed]
-        composed = True
-    row = dict(at_ds[0])
-    for key in ("p_flat_db", "reference_record_db"):
-        if key not in row or len(row[key]) != 256:
-            raise Refusal(f"cab row {row.get('id')} is missing a 256-entry {key}")
-    row["composed"] = composed
-    row["measured_ds"] = int(row.get("measured_ds", row.get("ds", DEFAULT_DS)))
-    row["level_offset_db"] = float(row.get("level_offset_db", 0.0))
-    row["shelf_db"] = float(row.get("shelf_db", 0.0))
-    row.setdefault("cabinet", dict(CAB_ON_PARAMS))
-    asset = dict(row.get("asset") or {})
-    if not asset.get("sha256") or not asset.get("path"):
-        raise Refusal(f"cab row {row.get('id')} does not name its asset")
-    row["preset_path"] = str(preset) if cab == "on" else (
-        str(_resolve(asset["path"], asset_root)) if cab == "flat" else None)
-    # the asset file must be the one the row was compiled from, block for block
-    if row["preset_path"] is not None and not Path(row["preset_path"]).is_file():
-        raise Refusal(f"the cab row's asset is missing: {row['preset_path']}")
-    if row["preset_path"] is not None:
-        try:
-            blocks = br.asset_banks(row["preset_path"])
-        except br.BuildError as exc:
-            raise Refusal(f"the cab row's asset is not usable: {exc}") from exc
-        for bank in (0x31, 0x41):
-            want = (asset.get("blocks") or {}).get(f"0x{bank:02x}", {}).get("md5")
-            got = hashlib.md5(blocks[bank]).hexdigest() if bank in blocks else None
-            if want != got:
-                raise Refusal(
-                    f"{Path(row['preset_path']).name} 0x{bank:02x} md5 {got} differs from the "
-                    f"compiled row's {want}; the asset changed after the row was compiled -- "
-                    f"recompile that row offline (--cab-preset PATH, --ds {ds})")
-    return row
 
 
-# --------------------------------------------------------------------------- S0b drive row
-DRIVE_FLAT = "flat"
-
-
-def load_drive_row(table_path: Path, rate: int, ds: int, drive: str,
-                   cab_row: dict | None) -> tuple[dict, dict] | tuple[None, None]:
-    """The compiled row for one pre-shaper drive shape (`0x11`), or (None, None) for `flat`.
-
-    A drive row is a 256-bin dB curve applied **before** the amp shaper, so it has its own
-    `p_flat(D)` and its own reference record: the record target must be measured in the path it
-    will be played in (per `--ds` cell and per cab asset), exactly like `p_flat` itself. A
-    missing row is a refusal — never a silent fallback to flat, which would ship a different
-    operating point than the one the record was derived for.
-    """
-    if drive == DRIVE_FLAT:
-        return None, None
-    table = json.loads(Path(table_path).read_text())
-    entries = [d for d in (table.get("drives") or []) if d.get("id") == drive]
-    if not entries:
-        have = ", ".join(sorted(d.get("id", "?") for d in (table.get("drives") or []))) or "none"
-        raise Refusal(f"drive {drive!r} is not in {Path(table_path).name} (compiled: {have}); "
-                      f"`{DRIVE_FLAT}` is the default and needs no row")
-    entry = entries[0]
-    bins = entry.get("bins_db") or []
-    if len(bins) != 256:
-        raise Refusal(f"drive row {drive!r} does not carry 256 bins_db")
-    want_asset = (cab_row or {}).get("asset", {}).get("sha256")
-    want_kind = "caboff" if cab_row is None else cab_row.get("kind")
-    rows = [r for r in (entry.get("rows") or [])
-            if int(r.get("ds", DEFAULT_DS)) == ds
-            and r.get("kind") == want_kind
-            and (want_asset is None or r.get("asset_sha256") == want_asset)]
-    if not rows:
-        raise Refusal(
-            f"drive {drive!r} has no compiled row for --ds {ds} on the "
-            f"{'cab-off' if cab_row is None else (cab_row.get('kind') + ' cab')} path; the table "
-            f"must be recompiled offline for --drive {drive} --ds {ds}"
-            + ("" if cab_row is None else " --cab-preset PATH"))
-    row = dict(rows[0])
-    for key in ("p_flat_db", "reference_record_db"):
-        if key not in row or len(row[key]) != 256:
-            raise Refusal(f"drive row {row.get('id')} is missing a 256-entry {key}")
-    if float(row.get("level_offset_db", 0.0)) != 0.0 or float(row.get("shelf_db", 0.0)) != 0.0:
-        raise Refusal(f"drive row {row.get('id')} carries an offset/shelf; the drive rows are "
-                      f"compiled at the fixed 0 dB rule")
-    return entry, row
 
 
 # --------------------------------------------------------------------------- S1 render
@@ -627,37 +469,8 @@ def measure_nam_fine_power(nam_out: Path, fine: dict) -> list[float] | None:
     return measurements.fine_band_power(nam_out, fine)
 
 
-def fine_at_rows(rows: list[dict], gain: float) -> list[float] | None:
-    """Linearly interpolate `p_flat_fine_db` between compiled rows at `gain` (None if absent)."""
-    rows = sorted(rows, key=lambda r: r["gain"])
-    if not rows or any(not isinstance(r.get("p_flat_fine_db"), list) for r in rows):
-        return None
-    n = len(rows[0]["p_flat_fine_db"])
-    if n == 0 or any(len(r["p_flat_fine_db"]) != n for r in rows):
-        return None
-    if gain <= rows[0]["gain"]:
-        return list(rows[0]["p_flat_fine_db"])
-    if gain >= rows[-1]["gain"]:
-        return list(rows[-1]["p_flat_fine_db"])
-    for a, b in zip(rows, rows[1:]):
-        if a["gain"] <= gain <= b["gain"]:
-            t = (gain - a["gain"]) / float(b["gain"] - a["gain"])
-            return [round(float(x) + t * (float(y) - float(x)), 6)
-                    for x, y in zip(a["p_flat_fine_db"], b["p_flat_fine_db"])]
-    return None
 
 
-def compose_record(p_nam, row: dict) -> list[float]:
-    """R[k] = p_nam[k] - p_flat[k] + level_offset + shelf; bin 0 flat. Band-power target."""
-    p_flat = row["p_flat_db"]
-    level_offset = float(row["level_offset_db"])
-    sh = shelf(float(row.get("shelf_db", 0.0)))
-    out = [0.0]
-    for k in range(1, 256):
-        value = (0.0 if p_nam[k] is None else p_nam[k]) - p_flat[k] + level_offset + sh[k]
-        out.append(round(value, 6))
-    out[0] = 0.0
-    return out
 
 
 # --------------------------------------------------------------------------- class check
@@ -738,21 +551,6 @@ def check_class(metrics: dict, row: dict, guards: dict | None = None) -> list[st
 
 
 # --------------------------------------------------------------------------- S4/S5
-def p_flat_at(gain_flat: dict, gain: float) -> tuple[list[float], dict]:
-    """`p_flat(Gain)` in dB, linearly interpolated between the compiled rows."""
-    rows = sorted(gain_flat["rows"], key=lambda r: r["gain"])
-    lo, hi = rows[0]["gain"], rows[-1]["gain"]
-    if gain <= lo:
-        return list(rows[0]["p_flat_db"]), {"between": [lo, lo], "t": 0.0}
-    if gain >= hi:
-        return list(rows[-1]["p_flat_db"]), {"between": [hi, hi], "t": 0.0}
-    for a, b in zip(rows, rows[1:]):
-        if a["gain"] <= gain <= b["gain"]:
-            t = (gain - a["gain"]) / (b["gain"] - a["gain"])
-            return ([round(a["p_flat_db"][k] + t * (b["p_flat_db"][k] - a["p_flat_db"][k]), 6)
-                     for k in range(256)],
-                    {"between": [a["gain"], b["gain"]], "t": round(t, 4)})
-    raise AssertionError("p_flat_at: unreachable")
 
 
 def _clean_pred_at(cc: dict, p_nam: list[float], gain: float, rate: int) -> tuple[float, float, float, dict]:
@@ -909,90 +707,8 @@ def choose_gain(law: dict, gain_flat: dict, h3_target: float, p_nam: list[float]
             "record_gain": row["gain"], "steps": len(path)}
 
 
-def compose_fixed_gain(p_nam, table: dict, gain: int,
-                       cab_add: list[float] | None = None) -> dict:
-    """Re-compose the record at a **pinned** fixed Gain (a sweep of the fallback).
-
-    The fixed path normally ships the cell's record at its compiled base Gain (12000), but the
-    record is per-Gain — `R(G) = p_nam - p_flat(G)` — and the far class is exactly the fixed-Gain
-    fallback. This moves `p_flat` to the compiled row for `gain` (the cab contribution composes on
-    as usual, `p_flat(cab, G) = p_flat(G) + C`) and shifts the guard's reference record the same
-    way, so the class envelope does not flag a level change that is the point of the sweep.
-    """
-    flat = table.get("gain_flat_for_ds")
-    if flat is None:
-        # synthetic/hand-built tables carry only the base block (no per-rung block) — accept it
-        # when it does not name another rung; a real table row that says a *different* DS is the
-        # wrong realisation and is refused, not silently used.
-        gf = table.get("gain_flat")
-        ds = table.get("ds")
-        if gf is not None and (gf.get("ds") is None or str(gf.get("ds")) == str(ds)):
-            flat = gf
-    if flat is None:
-        raise Refusal(
-            f"a per-Gain record needs the `p_flat(Gain)` rows compiled at --ds {table.get('ds')}; "
-            f"the table has them at {sorted(table.get('gain_flat_rungs') or [])}")
-    base_gain = int(table["params"]["1280:4"])
-    curve, prow = p_flat_at(flat, gain)
-    add = cab_add or [0.0] * 256
-    written = [0.0] + [round(curve[k] + add[k], 6) for k in range(1, 256)]
-    rec = compose_record(p_nam, {**table, "p_flat_db": written})
-    base_curve, _ = p_flat_at(flat, base_gain)
-    ref = [round(table["reference_record_db"][k] + base_curve[k] - curve[k], 6)
-           for k in range(256)]
-    rows = sorted(flat["rows"], key=lambda r: r["gain"])
-    clamped = ("min" if gain <= int(rows[0]["gain"])
-               else "max" if gain >= int(rows[-1]["gain"]) else None)
-    return {"record": rec, "p_flat_db": written, "p_flat_row": prow,
-            "p_flat_fine_db": fine_at_rows(rows, gain),
-            "reference_record_db": ref, "base_gain": base_gain, "clamped_at": clamped}
 
 
-def compose_cell_gain(p_nam, table: dict, cell: str, cc: dict | None, gain: int,
-                      cab_add: list[float] | None = None) -> dict:
-    """Compose the per-Gain record at `gain` in the selected physical cell (compression rule).
-
-    High cell uses the compiled per-rung `p_flat(Gain)` rows via `compose_fixed_gain`; clean cell
-    uses the clean block's own rows.  The gain is clamped to the cell's usable range and the clamp
-    is reported (never silently borrowed from another cell/rung).
-    """
-    add = cab_add or [0.0] * 256
-    gain = int(round(gain))
-    if cell == "clean":
-        if cc is None:
-            raise Refusal("--gain compression selected the clean cell but no clean block is compiled")
-        rows = sorted(cc["rows"], key=lambda r: r["gain"])
-        lo, hi = int(cc["gain_min"]), int(cc["gain_max"])
-        g = max(lo, min(hi, gain))
-        curve, prow = p_flat_at({"rows": rows}, g)
-        written = [0.0] + [round(curve[k] + add[k], 6) for k in range(1, 256)]
-        record = compose_record(p_nam, {
-            "p_flat_db": written,
-            "level_offset_db": float(cc.get("level_offset_db", 0.0)),
-            "shelf_db": float(cc.get("shelf_db", 0.0))})
-        return {"cell": "clean", "gain": g, "record": record, "p_flat_db": written,
-                "p_flat_fine_db": fine_at_rows(rows, g),
-                "p_flat_row": prow, "reference_record_db": None,
-                "clamped_at": ("min" if g <= lo else "max" if g >= hi else None),
-                "requested_gain": int(round(gain))}
-    flat = table.get("gain_flat_for_ds")
-    if flat is None:
-        gf = table.get("gain_flat")
-        if gf is not None and (gf.get("ds") is None or str(gf.get("ds")) == str(table.get("ds"))):
-            flat = gf
-    if flat is None:
-        raise Refusal(
-            f"--gain compression needs per-Gain `p_flat(Gain)` rows at --ds {table.get('ds')} "
-            f"for the high cell; the table has them at {sorted(table.get('gain_flat_rungs') or [])}")
-    rows = sorted(flat["rows"], key=lambda r: r["gain"])
-    lo = max(4000, int(rows[0]["gain"]))
-    hi = min(16000, int(rows[-1]["gain"]))
-    g = max(lo, min(hi, gain))
-    sweep = compose_fixed_gain(p_nam, table, g, add)
-    sweep.update({"cell": "high", "gain": g, "requested_gain": int(round(gain)),
-                  "clamped_at": ("min" if g <= lo else "max" if g >= hi else None)})
-    sweep["p_flat_row"] = sweep.get("p_flat_row")
-    return sweep
 
 
 def build_rig(record: list[float], row: dict, container: Path, out: Path,
@@ -1137,46 +853,8 @@ def write_refusal(out: Path, json_path: Path, prov_path: Path, req, rail, reason
         f"out={Path(out).name}\n")
 
 
-def apply_record_eq(record: list[float], spec: dict, rate: int) -> tuple[list[float], dict]:
-    """**Add** a fixed correction curve to the composed record (bins at `rate/512` Hz), mean-centred.
-
-    `db` is what to add to the delivered magnitude response: a positive value makes that band louder. (The first
-    version *subtracted* it — a sign error that shipped an inverted test pack on 2026-12-10: the delivered change
-    was -2 dB at 94 Hz where +2 was intended, and the ear heard the bass as light. The sign is pinned by test.)
-
-    The record is a 256-bin magnitude curve, so a static correction is exactly something it can carry: the curve
-    is interpolated at the bin centres, shifted so its mean over bins 1-185 (86 Hz-8 kHz) is zero — the record's
-    **absolute level is a compressor drive control**, so a level change would silently move the operating point —
-    and added. Outside the curve's range the correction is flat.
-    """
-    hz = [float(x) for x in (spec.get("hz") or [])]
-    db = [float(x) for x in (spec.get("db") or [])]
-    if len(hz) != len(db) or len(hz) < 2:
-        raise Refusal("--record-eq-json needs parallel `hz` and `db` lists (>= 2 points)")
-    bin_hz = rate / 512.0
-    n = len(record) - 1
-    centres = [k * bin_hz for k in range(1, n + 1)]
-    gain = [math_lerp(hz, db, f) for f in centres]
-    band = [g for k, g in zip(range(1, n + 1), gain) if 86.0 <= k * bin_hz <= 8000.0]
-    offset = sum(band) / len(band) if band else 0.0
-    gain = [g - offset for g in gain]
-    out = [record[0]] + [round(record[k] + gain[k - 1], 6) for k in range(1, n + 1)]
-    return out, {"points": len(hz), "mean_removed_db": round(offset, 3),
-                 "min_db": round(min(gain), 3), "max_db": round(max(gain), 3),
-                 "curve_hz": [hz[0], hz[-1]]}
 
 
-def math_lerp(xs: list[float], ys: list[float], x: float) -> float:
-    """Piecewise-linear interpolation, flat outside the range (kept local: no numpy here)."""
-    if x <= xs[0]:
-        return ys[0]
-    if x >= xs[-1]:
-        return ys[-1]
-    for i in range(len(xs) - 1):
-        if xs[i] <= x <= xs[i + 1]:
-            t = (x - xs[i]) / (xs[i + 1] - xs[i]) if xs[i + 1] > xs[i] else 0.0
-            return ys[i] + t * (ys[i + 1] - ys[i])
-    return ys[-1]
 
 
 def build_trace(report: dict) -> list[dict]:
@@ -1794,7 +1472,8 @@ def _run(argv=None) -> int:
     if nam_rate not in (44100, 48000):
         raise Refusal(f"NAM sample rate {nam_rate} is not supported (44.1/48 k only)")
     # a NAM of a different rate is out of the calibrated class unless forced
-    table = load_table(req.table, req.rate, req.ds)
+    cal = _load_calibration(req.table, req.rate, req.ds)   # one parse per conversion
+    table = cal.row
     gain_law = table.get("gain_law")
 
     # ---- resolve --cab auto from the source's *measured* class ---------------------
@@ -1956,8 +1635,10 @@ def _run(argv=None) -> int:
             raise Refusal("--gain compression composes its own per-Gain record; "
                           "--record-json fixes one and is incompatible")
     off_p_flat = list(table["p_flat_db"])
-    cab_row = load_cab_row(req.table, req.rate, req.ds, req.cab, req.cab_preset,
-                           asset_root=asset_root)
+    try:
+        cab_row = cal.cab_row(req.cab, req.cab_preset, asset_root=asset_root)
+    except calibration.CalibrationError as exc:
+        raise Refusal(str(exc))
     # `C = p_flat(cab) - p_flat(cab off)`: the asset's contribution, which composes onto the
     # per-Gain curve (`p_flat(cab, G) = p_flat(G) + C`). Measured to be Gain-independent to
     # 0.5 dB over 0.34-8.6 kHz (four Gains) and `--ds`-independent to
@@ -1985,8 +1666,10 @@ def _run(argv=None) -> int:
                       "hf_excess_db": cab_row.get("hf_excess_db", table.get("hf_excess_db")),
                       "cabinet": cab_row["cabinet"],
                       "param_units": cab_row.get("param_units") or table["param_units"]})
-    drive_entry, drive_row = load_drive_row(req.table, req.rate, req.ds, req.drive,
-                                            cab_row)
+    try:
+        drive_entry, drive_row = cal.drive_row(req.drive, cab_row)
+    except calibration.CalibrationError as exc:
+        raise Refusal(str(exc))
     if drive_row is not None:
         # `0x11` is a **pre-shaper** stage: its flat measurement has its own record target and
         # its own reference record, taken in the path it will be played in. The class envelope
@@ -2142,9 +1825,9 @@ def _run(argv=None) -> int:
             # The cell is still chosen by the physical cell rule (existing H3 gate/cascade), then
             # the record is composed at the compression Gain in that cell.
             cg_gate = (gain_law or {}).get("class_gate") or {}
-            cc = (table.get("clean_ds") or {}).get(str(req.clean_ds)) \
-                if getattr(req, "clean_ds", None) is not None else table.get("clean_cell")
-            if cc is None and getattr(req, "clean_ds", None) is not None:
+            # the clean-cell rung is a distinct capability of the loaded table (task 05)
+            cc = cal.capabilities.clean_block(table, req.clean_ds)
+            if cc is None and req.clean_ds is not None:
                 raise Refusal(f"no clean cell compiled at --clean-ds {req.clean_ds}")
             cell = cell_mode
             h3_play = h3_target = None
@@ -2246,9 +1929,9 @@ def _run(argv=None) -> int:
             # The record is per-Gain: it is derived **at the Gain the law picks**
             # (`R(G) = p_nam - p_flat(G)`), which is what removes the fixed record's FR cost.
             cg = gain_law.get("class_gate") or {}
-            cc = (table.get("clean_ds") or {}).get(str(req.clean_ds)) \
-                if getattr(req, "clean_ds", None) is not None else table.get("clean_cell")
-            if cc is None and getattr(req, "clean_ds", None) is not None:
+            # the clean-cell rung is a distinct capability of the loaded table (task 05)
+            cc = cal.capabilities.clean_block(table, req.clean_ds)
+            if cc is None and req.clean_ds is not None:
                 raise Refusal(f"no clean cell compiled at --clean-ds {req.clean_ds}; the table has "
                               f"{sorted((table.get('clean_ds') or {}), reverse=True)}")
             h3_target = measure_h3_target(req.nam, nam_rate, work, nam_core=nam_core)
@@ -2622,43 +2305,33 @@ def _run(argv=None) -> int:
                      "why": ("the compiled base cell's Gain; `--gain h3` forces the per-NAM law, "
                              "`--gain auto` (default) uses it where it applies")}
 
-    # ---- record fit: shift a record that is outside the bank's window -------------------
-    record_offset = {"applied": False, "shift_db": 0.0, "volume_units": 0, "before_max_db": None}
-    if record:
-        rmax = max(record[1:])
-        record_offset["before_max_db"] = round(rmax, 3)
-        record_offset["before_mean_db"] = round(sum(record[1:]) / len(record[1:]), 3)
-        record_offset["before_min_db"] = round(min(record[1:]), 3)
-        if rmax > RECORD_CEILING_DB:
-            shift = rmax - RECORD_CEILING_DB
-            record_offset["shift_db"] = round(shift, 3)
-            if not req.strict_record:
-                record = [record[0]] + [round(v - shift, 6) for v in record[1:]]
-                units = int(round(shift * VOLUME_UNITS_PER_DB))
-                pu = {k: list(v) for k, v in table["param_units"].items()}
-                key = next((k for k in pu if str(k) == "1280"), None)   # the table keys are strings
-                if key is None or len(pu[key]) <= 3:
-                    # shifting the record down without adding the same dB back to Volume would
-                    # silently deliver a quieter rig than the source — refuse, never approximate.
-                    raise Refusal("the composed record needs a level shift but this table cell "
-                                  "carries no writable Volume field (1280, index 3); refusing to "
-                                  "shift the level without compensating it — recompile the table")
-                pu[key][3] = int(max(0, min(16383, pu[key][3] + units)))
-                table = dict(table)
-                table["param_units"] = pu
-                record_offset.update({"applied": True, "volume_units": units})
-                print(f"note: the composed record maxes at {rmax:+.1f} dB (window {RECORD_CEILING_DB:+.0f}); "
-                      f"shifted it by {shift:.1f} dB and added {units} units to Volume "
-                      f"({pu[key][3]}) — automatic record fit. If the source is "
-                      f"hot the delivered peak can reach full scale; check the render")
-                print("warning: a record this far above the window is the **boost sub-class** — on the "
-                      "99-source corpus it held 14 of its 17 far builds (82 % recall, 9 % false flags there), "
-                      "but it does not fire on railed high-cell sources, which are far the other way. "
-                      "The fit recovers buildability, not the drive")
-            else:
-                print(f"note: the composed record maxes at {rmax:+.1f} dB (window "
-                      f"{RECORD_CEILING_DB:+.0f}); --strict-record given, so it will not be fitted "
-                      f"(the build will refuse)")
+    # ---- range fit: shift a record that is outside the bank's window -------------------
+    # Range fitting (`nam2krig.record.fit_record_range`) lowers an over-ceiling record and
+    # compensates with Volume; it is distinct from the optional --record-fit spectral
+    # refinement further down. The arithmetic lives in the module; only the console stays here.
+    try:
+        fit = record_ops.fit_record_range(
+            record, ceiling_db=RECORD_CEILING_DB, param_units=table["param_units"],
+            units_per_db=VOLUME_UNITS_PER_DB, strict=req.strict_record)
+    except record_ops.RecordError as exc:
+        raise Refusal(str(exc))
+    record_offset = fit.as_dict()
+    if fit.applied:
+        record = fit.bins
+        table = dict(table)
+        table["param_units"] = fit.param_units
+        print(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window {RECORD_CEILING_DB:+.0f}); "
+              f"shifted it by {fit.shift_db:.1f} dB and added {fit.volume_units} units to Volume "
+              f"({fit.volume_value}) — automatic record fit. If the source is "
+              f"hot the delivered peak can reach full scale; check the render")
+        print("warning: a record this far above the window is the **boost sub-class** — on the "
+              "99-source corpus it held 14 of its 17 far builds (82 % recall, 9 % false flags there), "
+              "but it does not fire on railed high-cell sources, which are far the other way. "
+              "The fit recovers buildability, not the drive")
+    elif fit.skip_reason == "strict-record":
+        print(f"note: the composed record maxes at {fit.before_max_db:+.1f} dB (window "
+              f"{RECORD_CEILING_DB:+.0f}); --strict-record given, so it will not be fitted "
+              f"(the build will refuse)")
 
     # The far-build score: fitted on 758 conversions, leave-one-out AUC 0.929. Advice only (the label is
     # the listening distance, which over-calls ~24 % of the sources the ear finds usable).
