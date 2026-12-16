@@ -276,7 +276,11 @@ class RangeFitResult:
     volume_saturated: bool = False
 
     def as_dict(self) -> dict:
-        """The legacy `record_fit` report field, key order included."""
+        """The legacy `record_fit` report field, key order included.
+
+        Purely the legacy shape (task-05 contract, pinned by its tests); the
+        task-07 Volume bookkeeping (`volume_applied`/`volume_saturated`) is
+        added by the caller at provenance assembly, not here."""
         out = {"applied": self.applied, "shift_db": self.shift_db,
                "volume_units": self.volume_units, "before_max_db": self.before_max_db}
         if self.stats_measured:

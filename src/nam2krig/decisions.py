@@ -1100,6 +1100,13 @@ class OperatingPoint:
     raw_gain: int | None = None
     applied_gain: int | None = None
     clamped_at: str | None = None
+    # Why the cell selection is what it is -- captured at the point of
+    # selection so the report layer never infers it from a missing object:
+    # "cascade" (decide_cell_* ran), resolve_cell_mode's note code
+    # ("clean-needs-law"), "explicit" (--cell named a cell under the law),
+    # or "none" (the path selects no cell at all, e.g. a supplied record).
+    cell_requested: str | None = None
+    cell_reason: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
