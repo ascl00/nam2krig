@@ -89,7 +89,7 @@ class ComposeRecordTest(unittest.TestCase):
 
     def test_held_curve_holds_above_15_5_khz(self):
         curve = [None] + [10.0] * 179 + [0.0] * 76   # 0 above the support
-        held = nk._held(curve)
+        held = nk.measurements._held(curve)
         k_hold = int(15500.0 // BIN_HZ)              # 179
         self.assertLessEqual(k_hold * BIN_HZ, 15500.0)
         self.assertGreater((k_hold + 1) * BIN_HZ, 15500.0)
@@ -1323,7 +1323,7 @@ class WorkCacheManifestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             nam, di, probe = self._inputs(d)
             work = Path(d) / "w"
-            with mock.patch.object(nk, "run"), \
+            with mock.patch.object(nk.measurements, "run"), \
                     mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
                 cold = nk.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", cold)
@@ -1331,7 +1331,7 @@ class WorkCacheManifestTest(unittest.TestCase):
             self.assertEqual(man["schema"], "nam2krig-work/1")
             self.assertEqual(man["di"], hashlib.sha256(di.read_bytes()).hexdigest())
             self._seed(work)
-            with mock.patch.object(nk, "run") as run, \
+            with mock.patch.object(nk.measurements, "run") as run, \
                     mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
                 warm = nk.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertTrue(warm.get("cached"))
@@ -1343,7 +1343,7 @@ class WorkCacheManifestTest(unittest.TestCase):
             work = Path(d) / "w"
             self._seed(work)
             # no manifest at all (the old behaviour trusted the files): must re-render
-            with mock.patch.object(nk, "run") as run, \
+            with mock.patch.object(nk.measurements, "run") as run, \
                     mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
                 r = nk.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", r)
@@ -1356,7 +1356,7 @@ class WorkCacheManifestTest(unittest.TestCase):
                    "rate": 44100, "nam_rate": 44100}
             (work / "renders.json").write_text(json.dumps(man))
             self._seed(work)
-            with mock.patch.object(nk, "run") as run2, \
+            with mock.patch.object(nk.measurements, "run") as run2, \
                     mock.patch.object(nk.m, "rd", return_value=np.full(44100, 0.1)):
                 r2 = nk.render_nam(nam, di, probe, 44100, 44100, work)
             self.assertNotIn("cached", r2)
@@ -1820,7 +1820,7 @@ class CompressionGainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             nam = Path(d) / "x.nam"
             nam.write_bytes(b"dummy")
-            with mock.patch.object(nk, "run"), mock.patch.object(nk, "_read_wav", return_value=x):
+            with mock.patch.object(nk.measurements, "run"), mock.patch.object(nk.measurements, "read_wav", return_value=x):
                 got = nk.measure_swell_knee(nam, rate, Path(d) / "w")
         self.assertAlmostEqual(got["small_signal_gain_db"], 10.0, places=1)
         self.assertIsNotNone(got["knee_dbfs"])

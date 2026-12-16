@@ -35,6 +35,7 @@ from nam2krig import record_fit as rf
 from nam2krig import krig_meta as km
 from nam2krig import nam_source_check as nsc  # noqa: E402
 from nam2krig import gen_container  # noqa: E402
+from nam2krig import measurements  # noqa: E402
 
 SCHEMA = "nam-krig-char/7"
 LEGACY_SCHEMAS = ("nam-krig-char/1", "nam-krig-char/2", "nam-krig-char/3",
@@ -89,10 +90,13 @@ HOT_CLEAN_MIN_H3_DBC = -27.0
 HOT_DRIVE_ERR_DB = 8.0
 RECORD_CEILING_DB = 42.0        # measured: a record whose max is <= +42 dB encodes (45.0 does not)
 VOLUME_UNITS_PER_DB = 700        # amp/Volume: 8 192->16 383 is +11.7 dB (~700 units/dB)
-GAIN_REF_HZ = 44100.0 / 40.0          # 1102.5 Hz — the rate-locked 1 kHz, and the table's f0
-GAIN_REF_LEVEL_DBFS = -64.0
-GAIN_TONE_S = 1.2
-GAIN_TONE_WINDOW = (0.35, 0.95)
+# Stimulus/measurement constants live in `nam2krig.measurements` (task 04); the Gain-policy
+# constants below stay here — they decide what to *do* with the measurements.
+from nam2krig.measurements import (GAIN_REF_HZ, GAIN_REF_LEVEL_DBFS, GAIN_TONE_S,
+                                   GAIN_TONE_WINDOW, GAIN_MAP_HZ, GAIN_MAP_LEVELS,
+                                   SWELL_HZ, SWELL_START_DBFS, SWELL_STOP_DBFS,
+                                   SWELL_STEP_DB, SWELL_STEP_S, SWELL_RAMP_S,
+                                   SWELL_DISCARD_S, SWELL_MEASURE_S)
 #: The single **Gain map** (2026-12-15): `Gain = f(source H3 growth slope)`. `slope` is how fast
 #: the source's 3rd harmonic (re the fundamental, dB) grows between -40 and -12 dBFS peak at 220 Hz.
 #: Measured over the 215 fixed-Gain sources (44 far at the metric's per-source best Gain, 171 near
@@ -102,8 +106,6 @@ GAIN_TONE_WINDOW = (0.35, 0.95)
 #: (both 8000-better and 12000-better sources), and the isotonic compromise there damaged 9 of 171
 #: near builds; above 0.11 every measured near source prefers the lower Gain (and 8/8 far pairs
 #: preferred the mapped Gain by ear).
-GAIN_MAP_HZ = 220.0
-GAIN_MAP_LEVELS = (-40.0, -30.0, -20.0, -12.0)
 GAIN_MAP_NODES = (
     (-0.30, 12000.0), (0.11, 12000.0), (0.13, 8000.0), (0.49, 8000.0), (0.647, 6906.0),
     (0.7925, 6800.0), (0.861, 6667.0), (1.054, 6571.0), (1.551, 6000.0), (2.0, 6000.0),
@@ -125,14 +127,6 @@ COMPRESSION_GAIN_INTERCEPT = 736.0
 #: cell at its clamped 8000 measured much closer to the source.
 COMPRESSION_CLEAN_KEEP_KNEE_DB = -80.0
 COMPRESSION_CLEAN_KEEP_COMP30_DB = 25.0
-SWELL_HZ = 220.0
-SWELL_START_DBFS = -100.0
-SWELL_STOP_DBFS = -6.0
-SWELL_STEP_DB = 2.0
-SWELL_STEP_S = 0.3
-SWELL_RAMP_S = 0.02
-SWELL_DISCARD_S = 0.1
-SWELL_MEASURE_S = 0.2
 
 
 class HotCleanSwitch(Exception):
@@ -165,19 +159,8 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def run(cmd) -> None:
-    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise SystemExit(f"failed {' '.join(map(str, cmd))}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
 
 
-def wav32(path: Path, x: np.ndarray, rate: int) -> None:
-    import struct
-    payload = np.asarray(x, dtype="<f4").tobytes()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(payload),
-                                 b"WAVE", b"fmt ", 16, 3, 1, rate, rate * 4, 4, 32,
-                                 b"data", len(payload)) + payload)
 
 
 # --------------------------------------------------------------------------- S0 table
@@ -274,94 +257,24 @@ def record_offset(record: list[float], rate: int) -> float:
     return _record_at(record, 3.0 * GAIN_REF_HZ, rate) - _record_at(record, GAIN_REF_HZ, rate)
 
 
-def _tone(rate: int, hz: float, level_dbfs: float, seconds: float = GAIN_TONE_S,
-          fade_ms: float = 40.0) -> np.ndarray:
-    n = int(round(seconds * rate))
-    t = np.arange(n) / rate
-    fade = max(int(fade_ms * rate / 1000.0), 1)
-    env = np.ones(n)
-    env[:fade] = 0.5 - 0.5 * np.cos(np.pi * np.arange(fade) / fade)
-    env[-fade:] = env[:fade][::-1]
-    return 10.0 ** (level_dbfs / 20.0) * env * np.sin(2 * math.pi * hz * t)
 
 
-def _tone_amp(x: np.ndarray, rate: int, hz: float) -> float:
-    """Amplitude at `hz` of a Hann-windowed segment."""
-    n = len(x)
-    if n < 256:
-        return 0.0
-    w = np.hanning(n)
-    k = np.exp(-2j * math.pi * hz * np.arange(n) / rate) * w
-    return float(abs(2.0 * np.sum(np.asarray(x, float) * k) / w.sum()))
 
 
-def _read_wav(path: Path, rate: int) -> np.ndarray:
-    return np.frombuffer(subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-ar", str(rate), "-ac", "1",
-         "-f", "f64le", "-"]), "<f8")
 
 
 def measure_h3_target(nam: Path, nam_rate: int, work: Path,
                       level_dbfs: float = GAIN_REF_LEVEL_DBFS,
                       nam_core: Path | None = None) -> dict:
-    """The source's own H3 at a stated tone level — NAM core and ffmpeg only."""
-    core = NAM_CORE if nam_core is None else Path(nam_core)
-    work.mkdir(parents=True, exist_ok=True)
-    tag = f"{abs(int(round(level_dbfs)))}"
-    src = work / f"h3_tone_in_{tag}.wav"
-    # keyed by the model's content: two converts sharing one work dir must not reuse an H3
-    out = work / f"h3_tone_out_{tag}_{nam_rate}_{sha256_file(nam)[:12]}.wav"
-    wav32(src, _tone(nam_rate, GAIN_REF_HZ, level_dbfs), nam_rate)
-    if not out.is_file():
-        run([str(core), str(nam), str(src), str(out)])
-    y = _read_wav(out, nam_rate)
-    a, b = GAIN_TONE_WINDOW
-    seg = np.asarray(y[int(a * nam_rate):int(b * nam_rate)], float)
-    seg = seg - float(seg.mean())
-    f0 = _tone_amp(seg, nam_rate, GAIN_REF_HZ)
-    h3 = _tone_amp(seg, nam_rate, 3.0 * GAIN_REF_HZ)
-    return {"hz": GAIN_REF_HZ, "level_dbfs": level_dbfs, "nam_rate": nam_rate,
-            "fundamental_dbfs": round(20 * math.log10(max(f0, 1e-15)), 3),
-            "h3_dbc": (None if f0 <= 0
-                       else round(20 * math.log10(max(h3, 1e-15))
-                                  - 20 * math.log10(f0), 3)),
-            "window_s": list(GAIN_TONE_WINDOW), "tone_s": GAIN_TONE_S}
+    """Adapter — the acquisition lives in `nam2krig.measurements.harmonics`."""
+    return measurements.harmonics(nam, nam_rate, work, level_dbfs=level_dbfs,
+                                  nam_core=nam_core).as_dict()
 
 
 def measure_h3_growth(nam: Path, nam_rate: int, work: Path,
                       nam_core: Path | None = None) -> dict:
-    """The source's own H3 growth slope (dB/dB) at 220 Hz over -40..-12 dBFS — NAM core only.
-
-    Four short tone renders, the same coordinate the Gain map was fitted on (`GAIN_MAP_NODES`):
-    steep = the source stays clean until it breaks; flat = its H3 is already compressed at this DI.
-    Cached per model and level (the same content-keyed convention as `measure_h3_target`).
-    """
-    core = NAM_CORE if nam_core is None else Path(nam_core)
-    work.mkdir(parents=True, exist_ok=True)
-    sha = sha256_file(nam)[:12]
-    h3: dict[str, float | None] = {}
-    for lvl in GAIN_MAP_LEVELS:
-        tag = f"{GAIN_MAP_HZ:g}_{abs(int(round(lvl)))}"
-        src = work / f"grow_tone_in_{tag}.wav"
-        out = work / f"grow_tone_out_{tag}_{nam_rate}_{sha}.wav"
-        if not out.is_file():
-            wav32(src, _tone(nam_rate, GAIN_MAP_HZ, lvl), nam_rate)
-            run([str(core), str(nam), str(src), str(out)])
-        y = _read_wav(out, nam_rate)
-        a, b = GAIN_TONE_WINDOW
-        seg = np.asarray(y[int(a * nam_rate):int(b * nam_rate)], float)
-        seg = seg - float(seg.mean())
-        f0 = _tone_amp(seg, nam_rate, GAIN_MAP_HZ)
-        h3a = _tone_amp(seg, nam_rate, 3.0 * GAIN_MAP_HZ)
-        h3[f"{lvl:g}"] = (None if f0 <= 0
-                          else round(20 * math.log10(max(h3a, 1e-15))
-                                     - 20 * math.log10(f0), 3))
-    lo, hi = f"{min(GAIN_MAP_LEVELS):g}", f"{max(GAIN_MAP_LEVELS):g}"
-    a_val, b_val = h3.get(lo), h3.get(hi)
-    slope = (None if a_val is None or b_val is None
-             else round((b_val - a_val) / (max(GAIN_MAP_LEVELS) - min(GAIN_MAP_LEVELS)), 4))
-    return {"hz": GAIN_MAP_HZ, "levels_dbfs": list(GAIN_MAP_LEVELS),
-            "h3_dbc": h3, "slope_db_per_db": slope}
+    """Adapter — `nam2krig.measurements.h3_growth` (legacy Gain map stage only)."""
+    return measurements.h3_growth(nam, nam_rate, work, nam_core=nam_core).as_dict()
 
 
 def gain_from_slope(slope: float) -> int:
@@ -405,87 +318,21 @@ def compression_cell_for_auto(cell: str, cell_mode: str, raw_gain: int, cc: dict
 
 
 
-def _swell_wave(levels: list[float], rate: int) -> np.ndarray:
-    """Phase-continuous 220 Hz sine with a stepped amplitude staircase and smooth transitions."""
-    step_n = int(round(SWELL_STEP_S * rate))
-    ramp_n = max(2, int(round(SWELL_RAMP_S * rate)))
-    n = step_n * len(levels)
-    t = np.arange(n) / rate
-    x = np.sin(2 * np.pi * SWELL_HZ * t)
-    env = np.zeros(n)
-    prev = 0.0
-    for k, lvl in enumerate(levels):
-        i0 = k * step_n
-        i1 = i0 + step_n
-        target = 10.0 ** (lvl / 20.0)
-        m = min(ramp_n, step_n)
-        w = 0.5 - 0.5 * np.cos(np.pi * np.arange(m) / max(m - 1, 1))
-        env[i0:i0 + m] = prev + (target - prev) * w
-        env[i0 + m:i1] = target
-        prev = target
-    return x * env
 
 
-def _swell_amp(seg: np.ndarray, rate: int, hz: float) -> float:
-    n = len(seg)
-    k = np.arange(n)
-    c = np.sum(seg * np.exp(-2j * np.pi * hz * k / rate))
-    return float(2.0 * abs(c) / max(n, 1))
 
 
 def measure_swell_knee(nam: Path, nam_rate: int, work: Path,
                        nam_core: Path | None = None) -> dict:
-    """Measure the source's 220 Hz compression knee from a stepped rising swell (NAM core only).
-
-    Levels -100..-6 dBFS, 2 dB steps, 300 ms/step. The last 200 ms of each step is measured:
-    fundamental output amplitude vs input level -> small-signal gain (median at <= -90 dBFS) and
-    local slope dL_fund/dL_in; the knee is the interpolated input level where that slope first
-    falls through 0.5 (None if it never does by -6 dBFS).
+    """Adapter — acquisition and the pure knee calculation live in
+    `nam2krig.measurements`. The Gain formula is policy: it stays out of the
+    measurement result, and the report builder adds its own constants.
     """
-    core = NAM_CORE if nam_core is None else Path(nam_core)
-    work.mkdir(parents=True, exist_ok=True)
-    levels = [round(SWELL_START_DBFS + SWELL_STEP_DB * k, 3)
-              for k in range(int(round((SWELL_STOP_DBFS - SWELL_START_DBFS)
-                                       / SWELL_STEP_DB)) + 1)]
-    tag = f"{abs(int(round(SWELL_START_DBFS)))}-{abs(int(round(SWELL_STOP_DBFS)))}"
-    src = work / f"swell_in_{tag}_{SWELL_HZ:g}.wav"
-    out = work / f"swell_out_{tag}_{SWELL_HZ:g}_{nam_rate}_{sha256_file(nam)[:12]}.wav"
-    wav32(src, _swell_wave(levels, nam_rate), nam_rate)
-    if not out.is_file():
-        run([str(core), str(nam), str(src), str(out)])
-    y = _read_wav(out, nam_rate)
-    out_db, in_levs = [], []
-    for k, lvl in enumerate(levels):
-        a = int(round((k * SWELL_STEP_S + SWELL_DISCARD_S) * nam_rate))
-        b = a + int(round(SWELL_MEASURE_S * nam_rate))
-        seg = np.asarray(y[a:b], float)
-        if len(seg) < 256:
-            raise Refusal("the stepped-swell output is shorter than expected")
-        seg = seg - float(seg.mean())
-        fund = max(_swell_amp(seg, nam_rate, SWELL_HZ), 1e-30)
-        out_db.append(20 * math.log10(fund))
-        in_levs.append(lvl)
-    gains = [o - l for o, l in zip(out_db, in_levs)]
-    low = [g for l, g in zip(in_levs, gains) if l <= -90.0]
-    gss = round(float(np.median(low)), 3) if low else None
-    slopes = [(out_db[i + 1] - out_db[i]) / (in_levs[i + 1] - in_levs[i])
-              for i in range(len(levels) - 1)]
-    mids = [(in_levs[i] + in_levs[i + 1]) / 2.0 for i in range(len(levels) - 1)]
-    knee = None
-    for i in range(len(slopes) - 1):
-        s0, s1 = slopes[i], slopes[i + 1]
-        if s0 >= 0.5 >= s1 and s0 != s1:
-            knee = round(mids[i] + (s0 - 0.5) / (s0 - s1) * (mids[i + 1] - mids[i]), 3)
-            break
-    comp30 = None
-    for lvl, g in zip(in_levs, gains):
-        if abs(lvl + 30.0) < 1e-6:
-            comp30 = round((gss if gss is not None else 0.0) - g, 3)
-            break
-    return {"hz": SWELL_HZ, "levels_dbfs": [levels[0], levels[-1]], "step_db": SWELL_STEP_DB,
-            "small_signal_gain_db": gss, "knee_dbfs": knee,
-            "compression_at_30_db": comp30,
-            "formula": {"slope": COMPRESSION_GAIN_SLOPE, "intercept": COMPRESSION_GAIN_INTERCEPT}}
+    try:
+        return measurements.acquire_swell(nam, nam_rate, work,
+                                          nam_core=nam_core).as_dict()
+    except measurements.MeasurementError as exc:
+        raise Refusal(str(exc))
 
 
 def gain_from_h3(law: dict, h3_target: float, offset: float,
@@ -757,115 +604,27 @@ def load_drive_row(table_path: Path, rate: int, ds: int, drive: str,
 # --------------------------------------------------------------------------- S1 render
 def render_nam(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
                work: Path, nam_core: Path | None = None) -> dict:
-    core = NAM_CORE if nam_core is None else Path(nam_core)
-    work.mkdir(parents=True, exist_ok=True)
-    di_nam = work / f"di_{nam_rate}.wav"
-    nam_48 = work / f"nam_{nam_rate}.wav"
-    nam_out = work / f"nam_{rate}.wav"
-    probe44 = work / "probe_m30.wav"
-    probe_nam = work / f"probe_{nam_rate}.wav"
-    probe_out = work / f"nam_probe_{nam_rate}.wav"
-    # The cache is keyed by file *name*, so a shared work dir must prove it was warmed for
-    # **these** inputs: `renders.json` carries the digests of everything the renders depend on.
-    # A missing or mismatched manifest re-renders rather than trusting stale files.
-    def _digest(p) -> str | None:
-        try:
-            return hashlib.sha256(Path(p).read_bytes()).hexdigest()
-        except OSError:
-            return None
-    identity = {"schema": "nam2krig-work/1", "nam": _digest(nam), "di": _digest(di),
-                "probe": _digest(probe), "rate": rate, "nam_rate": nam_rate}
-    if all(f.is_file() and f.stat().st_size > 1000 for f in (di_nam, nam_48, nam_out,
-                                                             probe44, probe_nam, probe_out)):
-        try:
-            cached = json.loads((work / "renders.json").read_text())
-        except (OSError, ValueError):
-            cached = None
-        if isinstance(cached, dict) and all(cached.get(k) == v for k, v in identity.items()):
-            # a shared work dir re-uses the source render instead of re-running the core
-            return {"di_nam": di_nam, "nam_native": nam_48, "nam_out": nam_out,
-                    "probe44": probe44, "probe_nam": probe_nam, "probe_out": probe_out,
-                    "cached": True}
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(di),
-         "-af", "aresample=resampler=soxr:precision=28", "-ar", str(nam_rate),
-         "-ac", "1", "-c:a", "pcm_f32le", str(di_nam)])
-    run([str(core), str(nam), str(di_nam), str(nam_48)])
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(nam_48),
-         "-af", "aresample=resampler=soxr:precision=28", "-ar", str(rate),
-         "-ac", "1", "-c:a", "pcm_f32le", str(nam_out)])
-    # the probe: a -30 dBFS sweep, rendered at the model rate (small-signal gain class check)
-    probe44 = work / "probe_m30.wav"
-    probe_nam = work / f"probe_{nam_rate}.wav"
-    probe_out = work / f"nam_probe_{nam_rate}.wav"
-    x = m.rd(probe)
-    rms = math.sqrt(float(np.mean(x ** 2)))
-    wav32(probe44, x * 10 ** ((-30.0 - 20 * math.log10(rms)) / 20.0), rate)
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(probe44),
-         "-af", "aresample=resampler=soxr:precision=28", "-ar", str(nam_rate),
-         "-ac", "1", "-c:a", "pcm_f32le", str(probe_nam)])
-    run([str(core), str(nam), str(probe_nam), str(probe_out)])
-    if all(identity[k] is not None for k in ("nam", "di", "probe")):
-        (work / "renders.json").write_text(json.dumps(identity, indent=1, sort_keys=True) + "\n")
-    return {"nam_out": nam_out, "nam_native": nam_48, "probe_out": probe_out}
+    """Adapter — the render stage lives in `nam2krig.measurements.render_work`."""
+    return measurements.render_work(nam, di, probe, nam_rate, rate, work,
+                                    nam_core=nam_core)
 
 
 # --------------------------------------------------------------------------- S2/S3
 def measure_nam(nam_out: Path, di: Path) -> list[float | None]:
-    """The H1 transfer `H_nam` (only the coverage guard uses it; not the record target)."""
-    di_x = m.rd(di)
-    freqs, power = m.h_power(di_x, m.rd(nam_out))
-    h = list(m.sample_curve(freqs, power))
-    h[0] = 0.0
-    return h
+    """Adapter — `nam2krig.measurements.h1_transfer`."""
+    return measurements.h1_transfer(nam_out, di)
 
 
-def _held(curve, hold_hz: float = 15500.0) -> list[float]:
-    out = [0.0]
-    last = None
-    for k in range(1, 256):
-        v = None if k * G.BIN_HZ > hold_hz else curve[k]
-        if v is None:
-            out.append(round(last, 6) if last is not None else 0.0)
-        else:
-            last = v
-            out.append(round(v, 6))
-    out[0] = 0.0
-    return out
 
 
 def measure_nam_power(nam_out: Path) -> list[float]:
-    """The NAM's output band power `10log10(P_nam)` (the record target), same estimator."""
-    f, p = G.psd(m.rd(nam_out))
-    curve = [None] + [G.sample_psd(f, p, k) for k in range(1, 256)]
-    return _held(curve)
+    """Adapter — `nam2krig.measurements.band_power`."""
+    return measurements.band_power(nam_out)
 
 
 def measure_nam_fine_power(nam_out: Path, fine: dict) -> list[float] | None:
-    """The NAM output's fine band powers at the table's fine band centres (same estimator as
-    the compiler: Hann-windowed 2-15 s periodogram band powers). Returns None if the fine
-    specification is absent or unusable."""
-    try:
-        bands = fine.get("bands") or []
-        centres = fine.get("centres_hz") or []
-        rate = int(fine.get("rate", 44100))
-        if not bands or len(bands) != len(centres) or rate != 44100:
-            return None
-        x = m.rd(nam_out, rate)
-    except Exception:
-        return None
-    a = np.asarray(x, float)
-    lo, hi = int(2.0 * rate), min(int(15.0 * rate), len(a))
-    a = a[lo:hi]
-    if len(a) < 64:
-        return None
-    S = np.abs(np.fft.rfft(a * np.hanning(len(a)))) ** 2
-    f = np.fft.rfftfreq(len(a), 1.0 / rate)
-    out = []
-    for pair in bands:
-        b0, b1 = float(pair[0]), float(pair[1])
-        mo = (f >= b0) & (f < b1)
-        out.append(round(10 * math.log10(max(float(S[mo].sum()), 1e-30)), 4))
-    return out
+    """Adapter — `nam2krig.measurements.fine_band_power` (optional refinement stage)."""
+    return measurements.fine_band_power(nam_out, fine)
 
 
 def fine_at_rows(rows: list[dict], gain: float) -> list[float] | None:
@@ -903,16 +662,10 @@ def compose_record(p_nam, row: dict) -> list[float]:
 
 # --------------------------------------------------------------------------- class check
 def nam_metrics(nam_out: Path, probe_out: Path, nam_rate: int, row: dict) -> dict:
-    nam = m.rd(nam_out)
-    crest = float(np.max(np.abs(nam))) / math.sqrt(float(np.mean(nam ** 2)))
-    dec, n = decay_rate(nam)
-    probe = np.frombuffer(subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(probe_out), "-ar", str(nam_rate), "-ac", "1",
-         "-f", "f64le", "-"]), "<f8")
-    probe_rms = 20 * math.log10(max(float(np.sqrt(np.mean(probe ** 2))), 1e-12))
-    return {"crest": round(crest, 3), "decay_2_8k_dbs": round(dec, 2), "decay_n": n,
-            "ss_gain_db": round(probe_rms - float(row["flat_probe_rms_dbfs"]), 3),
-            "frames": len(nam)}
+    """Adapter — `nam2krig.measurements.dynamics`; the table's flat-probe reference is
+    calibration data supplied by the caller."""
+    return measurements.dynamics(nam_out, probe_out, nam_rate,
+                                 row.get("flat_probe_rms_dbfs")).as_dict()
 
 
 BAND = range(1, 180)   # 86 Hz .. 15.5 kHz, the record's measured band
@@ -1523,26 +1276,19 @@ def print_trace(rows: list[dict]) -> None:
 def cab_class_of(nam_out: Path, rate: int, meta: dict) -> dict:
     """The corpus' measured cabinet class from the model's own render.
 
-    `residual = (5-10 k)/(1-3 k) - (intercept + slope * metadata.gain)`; `cab_in` when the residual is
-    more than 6 dB below the gain trend. The rule was fitted on 272 labelled models
-    (93.4 % agreement); `gear_type` is *not* used.
+    Acquisition (the 5-10 k / 1-3 k ratio) lives in `nam2krig.measurements.hf_ratio`;
+    the fitted rule and its thresholds are policy and stay here. `residual =
+    (5-10 k)/(1-3 k) - (intercept + slope * metadata.gain)`; `cab_in` when the
+    residual is more than 6 dB below the gain trend. The rule was fitted on 272
+    labelled models (93.4 % agreement); `gear_type` is *not* used.
     """
     try:
         gain = float(meta.get("gain"))
     except (TypeError, ValueError):
         return {"class": None, "reason": "metadata.gain is absent; --cab auto cannot classify"}
-    x = np.asarray(m.rd(nam_out), float)
-    a = x[2 * rate:min(15 * rate, len(x))]
-    if len(a) < 2 * 8192:
-        return {"class": None, "reason": "the source render is shorter than 2 s"}
-    a = a - float(a.mean())
-    p = np.abs(np.fft.rfft(a * np.hanning(len(a)))) ** 2
-    f = np.fft.rfftfreq(len(a), 1.0 / rate)
-
-    def band(lo, hi):
-        return float(p[(f >= lo) & (f < hi)].sum())
-
-    ratio = 10 * math.log10(max(band(5000, 10000), 1e-30) / max(band(1000, 3000), 1e-30))
+    ratio, reason = measurements.hf_ratio(nam_out, rate)
+    if ratio is None:
+        return {"class": None, "reason": reason}
     return cab_class_from(ratio, gain)
 
 
@@ -2057,6 +1803,7 @@ def _run(argv=None) -> int:
     # render (5-10 k / 1-3 k against the gain trend), which is the corpus rule — `gear_type` is
     # only 93 % right. An explicit --cab-preset with auto forces cab-on with that asset.
     cab_auto = None
+    cab_class_render = None   # the cab-classification render, reused by S1 when present
     if req.cab == "auto":
         cab_auto = {"chosen": None, "class": None}
         if req.record_json is not None:
@@ -2068,8 +1815,10 @@ def _run(argv=None) -> int:
             req = replace(req, cab="on")
             cab_auto.update({"chosen": "on", "class": "explicit (--cab-preset)", "explicit": True})
         else:
-            paths = render_nam(req.nam, req.di, req.probe, nam_rate, req.rate, work,
-               nam_core=nam_core)
+            # one render serves both the cabinet classification and S1/S2 measurement
+            cab_class_render = render_nam(req.nam, req.di, req.probe, nam_rate, req.rate,
+                                          work, nam_core=nam_core)
+            paths = cab_class_render
             meta = (nam_info.get("nam") or {}).get("metadata") or {}
             cls = cab_class_of(paths["nam_out"], req.rate, meta)
             cab_auto.update(cls)
@@ -2330,9 +2079,9 @@ def _run(argv=None) -> int:
         print(f"S0 ok  nam={req.nam.name} rate={req.rate} table={table['cell']} "
               f"ds={table['ds']}"
               + (f" cab={req.cab} asset={cab_row['asset']['name']}" if cab_row else ""))
-        # ---- S1: render ----------------------------------------------------------
-        paths = render_nam(req.nam, req.di, req.probe, nam_rate, req.rate, work,
-               nam_core=nam_core)
+        # ---- S1: render (reused from the cabinet-classification stage when there) --
+        paths = cab_class_render if cab_class_render is not None else render_nam(
+            req.nam, req.di, req.probe, nam_rate, req.rate, work, nam_core=nam_core)
         print(f"S1 rendered  NAM {nam_rate}->{req.rate} Hz (soxr 28) -> {paths['nam_out'].name}")
         # ---- rail: does the model's output still respond to its input? -------------
         rail = nsc.check(req.nam, req.di, nam_core=nam_core)
@@ -2376,8 +2125,12 @@ def _run(argv=None) -> int:
         h_nam = measure_nam(paths["nam_out"], req.di)
         p_nam = measure_nam_power(paths["nam_out"])
         fine_spec = table.get("fine")
-        p_nam_fine = (measure_nam_fine_power(paths["nam_out"], fine_spec)
-                      if isinstance(fine_spec, dict) else None)
+        # The fine grid is an optional stage: acquire it only when the fine fit could
+        # actually consume it (task 04 — never measure what policy will not read).
+        p_nam_fine = None
+        if (req.record_fit and isinstance(fine_spec, dict)
+                and req.record_eq_json is None and req.record_json is None):
+            p_nam_fine = measure_nam_fine_power(paths["nam_out"], fine_spec)
         print(f"S2 measured  {sum(1 for v in h_nam if v is not None)} H1 bins; band power "
               f"(record target) {min(p_nam[1:]):+.1f}..{max(p_nam[1:]):+.1f} dB")
         # ---- S3: compose (band power, no per-model correction) -------------------
