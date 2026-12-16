@@ -38,6 +38,7 @@ from nam2krig import gen_container  # noqa: E402
 from nam2krig import measurements  # noqa: E402
 from nam2krig import calibration  # noqa: E402  (task 05: table access)
 from nam2krig import record as record_ops  # noqa: E402  (task 05: record arithmetic)
+from nam2krig import decisions  # noqa: E402  (task 06: cabinet/cell/Gain decisions)
 
 # Table schema/cell constants live in `nam2krig.calibration` (task 05); re-exported here.
 SCHEMA = calibration.SCHEMA
@@ -57,12 +58,11 @@ DEFAULT_TABLE = ROOT / "char/table.json"
 DEFAULT_PROBE = ROOT / "fixtures/probe.wav"
 FLAT = tuple([br.FLAT_UNIT] * 256)
 # The per-NAM `--gain h3` law's reference stimulus (compiled offline into the table).
-# The corpus' measured cabinet rule (n = 272): a
-# source is `cab_in` when its rendered 5-10 k / 1-3 k ratio is more than 6 dB below the gain trend.
-# It is the *measured* class, not `gear_type` (which disagrees on 6/228 `amp` and 12/43 `amp_cab`).
-CAB_RULE_INTERCEPT_DB = -24.5015
-CAB_RULE_SLOPE_DB_PER_GAIN = 23.817
-CAB_RULE_RESIDUAL_THRESHOLD_DB = -6.0
+# The corpus' measured cabinet rule (n = 272) and its thresholds: the policy lives in
+# `nam2krig.decisions` (task 06); re-exported here for the CLI's public surface.
+CAB_RULE_INTERCEPT_DB = decisions.CAB_RULE_INTERCEPT_DB
+CAB_RULE_SLOPE_DB_PER_GAIN = decisions.CAB_RULE_SLOPE_DB_PER_GAIN
+CAB_RULE_RESIDUAL_THRESHOLD_DB = decisions.CAB_RULE_RESIDUAL_THRESHOLD_DB
 # The asset a cab-in source gets when none is named. A NAM's cabinet is not separable (there is no
 # IR in the file), so this is a **chosen** asset; it is named in the report and in the rig metadata.
 # **The legacy 524 B Mesa Boogie 4x12 beats the modern MesaOversizedSM57VR2 on every tested source**
@@ -83,7 +83,8 @@ RECORD_FIT_LOW_HZ = 90.0
 RECORD_FIT_LOW_BOOST_DB = 10.0
 
 #: `--hot-clean` needs a source hot enough to under-drive; the hot row is a fixed ~-10 dBc point.
-HOT_CLEAN_MIN_H3_DBC = -27.0
+#: The gate itself lives in `nam2krig.decisions` (task 06).
+HOT_CLEAN_MIN_H3_DBC = decisions.HOT_CLEAN_MIN_H3_DBC
 #: `--hot-clean`'s fixed row (`Gain` 12000 at `DS` 12288) delivers ~-9.1 dBc; when that is this far
 #: from the source's playing-level H3 (either way) the row is the wrong operating point and the
 #: **fitted** clean cell is used instead. 8 dB is the smallest round value that covers the six
@@ -99,36 +100,15 @@ from nam2krig.measurements import (GAIN_REF_HZ, GAIN_REF_LEVEL_DBFS, GAIN_TONE_S
                                    SWELL_HZ, SWELL_START_DBFS, SWELL_STOP_DBFS,
                                    SWELL_STEP_DB, SWELL_STEP_S, SWELL_RAMP_S,
                                    SWELL_DISCARD_S, SWELL_MEASURE_S)
-#: The single **Gain map** (2026-12-15): `Gain = f(source H3 growth slope)`. `slope` is how fast
-#: the source's 3rd harmonic (re the fundamental, dB) grows between -40 and -12 dBFS peak at 220 Hz.
-#: Measured over the 215 fixed-Gain sources (44 far at the metric's per-source best Gain, 171 near
-#: from the measured 12000-vs-8000 preference) and ear-confirmed on far and shoulder pairs: one
-#: continuous, non-increasing function — no "if far" or "if fallback" branch.
-#: The plateau to 0.11 is deliberate: in slope 0.06-0.11 the measured preference is genuinely mixed
-#: (both 8000-better and 12000-better sources), and the isotonic compromise there damaged 9 of 171
-#: near builds; above 0.11 every measured near source prefers the lower Gain (and 8/8 far pairs
-#: preferred the mapped Gain by ear).
-GAIN_MAP_NODES = (
-    (-0.30, 12000.0), (0.11, 12000.0), (0.13, 8000.0), (0.49, 8000.0), (0.647, 6906.0),
-    (0.7925, 6800.0), (0.861, 6667.0), (1.054, 6571.0), (1.551, 6000.0), (2.0, 6000.0),
-)
-#: The compression-Gain curve (`--gain compression`): one straight line through the krig-side
-#: calibration targets of the source's stepped-swell 220 Hz **compression knee** (input dBFS where
-#: dL_fund/dL_in falls to 0.5). The stepped swell is -100..-6 dBFS, 2 dB steps, 300 ms/step (last
-#: 200 ms measured); a source that never reaches slope 0.5 by -6 dBFS gets knee=0 (cleanest end).
-#: Refit 2026-12-15 to the six krig Gain-sweep targets (the Gain whose rendered 220 Hz compression
-#: knee matches the source knee; I08 is clamped to the clean cell max 8000):
-#:   y = -knee, Gain = 179.55 * y + 736.0  (clamped by the selected cell: clean 2000-8000, high 4000-16000).
-COMPRESSION_GAIN_SLOPE = 179.55
-COMPRESSION_GAIN_INTERCEPT = 736.0
-#: A clean-cell compression build whose Gain would clamp at the clean maximum normally switches to
-#: the high cell (full-corpus check: the clamped-clean builds were 60 worse / 42 far left clean, and
-#: every switched cohort improved; high was better or equal on 6/8 spot checks). The exception is the
-#: extreme-knee snapshot family (knee below this value AND compression at -30 dBFS at or below
-#: `COMPRESSION_CLEAN_KEEP_COMP30_DB`): their linear target gain is far above 16 000 and the clean
-#: cell at its clamped 8000 measured much closer to the source.
-COMPRESSION_CLEAN_KEEP_KNEE_DB = -80.0
-COMPRESSION_CLEAN_KEEP_COMP30_DB = 25.0
+#: The single **Gain map** (2026-12-15): `Gain = f(source H3 growth slope)` — the nodes, their
+#: measured provenance and the interpolation live in `nam2krig.decisions` (task 06).
+GAIN_MAP_NODES = decisions.GAIN_MAP_NODES
+#: The compression-Gain curve (`--gain compression`) and the clean-cell post-check constants:
+#: the rule, its refit provenance and the switch live in `nam2krig.decisions` (task 06).
+COMPRESSION_GAIN_SLOPE = decisions.COMPRESSION_GAIN_SLOPE
+COMPRESSION_GAIN_INTERCEPT = decisions.COMPRESSION_GAIN_INTERCEPT
+COMPRESSION_CLEAN_KEEP_KNEE_DB = decisions.COMPRESSION_CLEAN_KEEP_KNEE_DB
+COMPRESSION_CLEAN_KEEP_COMP30_DB = decisions.COMPRESSION_CLEAN_KEEP_COMP30_DB
 
 
 class HotCleanSwitch(Exception):
@@ -150,6 +130,14 @@ class HotCleanSwitch(Exception):
 
 class Refusal(RuntimeError):
     """Raised when the source is outside the calibrated class (exit status 2)."""
+
+
+def _decide(fn, *args, **kwargs):
+    """Call a `nam2krig.decisions` function, mapping its refusals onto this CLI's type."""
+    try:
+        return fn(*args, **kwargs)
+    except decisions.DecisionsError as exc:
+        raise Refusal(str(exc)) from exc
 
 
 # Set while the per-NAM Gain law is being applied, so `main()` can tell a *law* refusal (which
@@ -248,23 +236,8 @@ def math_lerp(xs: list[float], ys: list[float], x: float) -> float:
 
 
 # ------------------------------------------------------------------- `--gain h3`: the law
-def _record_at(record: list[float], hz: float, rate: int) -> float:
-    """The record's value at `hz`, linearly interpolated between bin centres (bins are linear)."""
-    bin_hz = rate / 512.0
-    k = hz / bin_hz
-    k0 = int(math.floor(k))
-    if k0 < 1:
-        return float(record[1])
-    if k0 >= 255:
-        return float(record[255])
-    t = k - k0
-    return float(record[k0]) * (1.0 - t) + float(record[k0 + 1]) * t
 
-
-def record_offset(record: list[float], rate: int) -> float:
-    """`R(3·f0) − R(f0)`: what the composed record does to H3 relative to the fundamental."""
-    return _record_at(record, 3.0 * GAIN_REF_HZ, rate) - _record_at(record, GAIN_REF_HZ, rate)
-
+record_offset = decisions.record_offset  # adapter (task 06): the offset lives in nam2krig.decisions
 
 def measure_h3_target(nam: Path, nam_rate: int, work: Path,
                       level_dbfs: float = GAIN_REF_LEVEL_DBFS,
@@ -280,45 +253,16 @@ def measure_h3_growth(nam: Path, nam_rate: int, work: Path,
     return measurements.h3_growth(nam, nam_rate, work, nam_core=nam_core).as_dict()
 
 
-def gain_from_slope(slope: float) -> int:
-    """`Gain = f(slope)` on the Gain map nodes: piecewise linear, clamped at both ends."""
-    xs = [n[0] for n in GAIN_MAP_NODES]
-    ys = [n[1] for n in GAIN_MAP_NODES]
-    if slope <= xs[0]:
-        return int(round(ys[0]))
-    if slope >= xs[-1]:
-        return int(round(ys[-1]))
-    for k in range(len(xs) - 1):
-        if xs[k] <= slope <= xs[k + 1]:
-            t = (slope - xs[k]) / (xs[k + 1] - xs[k])
-            return int(round(ys[k] + t * (ys[k + 1] - ys[k])))
-    return int(round(ys[-1]))
+gain_from_slope = decisions.gain_from_slope  # adapter (task 06): the Gain map lives in nam2krig.decisions
 
-
-def gain_from_compression(knee_dbfs: float | None) -> int:
-    """`Gain = f(knee)` — one straight-line rule over the source's 220 Hz compression knee."""
-    y = 0.0 if knee_dbfs is None else -float(knee_dbfs)
-    g = COMPRESSION_GAIN_SLOPE * y + COMPRESSION_GAIN_INTERCEPT
-    return int(round(g))
-
+gain_from_compression = decisions.gain_from_compression  # adapter (task 06): the knee formula lives in nam2krig.decisions
 
 def compression_cell_for_auto(cell: str, cell_mode: str, raw_gain: int, cc: dict | None,
                               knee_dbfs: float | None, comp30: float | None,
                               table: dict | None = None) -> tuple[str, str | None]:
-    """Compression-mode `--cell auto` post-check: a clean build that would clamp at the clean max
-    switches to the high cell, except for the extreme-knee snapshot family (knee below
-    `COMPRESSION_CLEAN_KEEP_KNEE_DB` and compression at -30 dBFS at or below
-    `COMPRESSION_CLEAN_KEEP_COMP30_DB`), which stays in the clean cell at its clamped 8000 Gain.
-    Returns (cell, why)."""
-    if cell_mode != "auto" or cell != "clean" or cc is None:
-        return cell, None
-    if int(raw_gain) <= int(cc["gain_max"]):
-        return cell, None
-    if (knee_dbfs is not None and float(knee_dbfs) < COMPRESSION_CLEAN_KEEP_KNEE_DB
-            and comp30 is not None and float(comp30) <= COMPRESSION_CLEAN_KEEP_COMP30_DB):
-        return cell, None
-    return "high", "clean cell would clamp at max"
-
+    """Adapter — the post-check decision lives in `nam2krig.decisions.compression_cell_switch`."""
+    sw = decisions.compression_cell_switch(cell, cell_mode, raw_gain, cc, knee_dbfs, comp30)
+    return sw.new_cell, sw.why
 
 def measure_swell_knee(nam: Path, nam_rate: int, work: Path,
                        nam_core: Path | None = None) -> dict:
@@ -335,81 +279,12 @@ def measure_swell_knee(nam: Path, nam_rate: int, work: Path,
 
 def gain_from_h3(law: dict, h3_target: float, offset: float,
                  check_segment: bool = True, clamp_out_of_range: bool = False) -> dict:
-    """`Gain = A⁻¹(H3_target − offset)` on the compiled table.
-
-    Out of range it refuses by default. With `clamp_out_of_range` it clamps to the **shipped**
-    boundary (the validated segment's floor or rail), recording `clamped_at` and the shortfall: a
-    source cleaner than the whole grid has no Gain that is "too clean", so the floor is the
-    closest available answer. Measured 2026-12-12 on a clean bass NAM: the clean cell's floor sits
-    **0.18 dB** from the source's playing-level H3 where the old fallback (the fixed base
-    `Gain` 12000) is **71 dB** too hot (`docs/CONVERTER.md`, “Gain and cell selection”).
-    """
-    rows = law["rows"]
-    target = h3_target - offset
-    lo, hi = rows[0]["A_mean_db"], rows[-1]["A_mean_db"]
-    if target < lo and clamp_out_of_range:
-        # Floor only. The rail side keeps its validated fallback: 212 of the 760 characterised
-        # sources sit above the grid and the fixed base cell already builds them (0 of them
-        # metric-far), so a rail clamp would move ~1 dB of drive for no measured benefit.
-        shipped = law.get("shipped") or {}
-        want = float(shipped.get("gain_min", rows[0]["gain"]))
-        row = min(rows, key=lambda r: abs(float(r["gain"]) - want))
-        return {"gain": int(row["gain"]), "gain_exact": float(row["gain"]),
-                "A_db": round(float(row["A_mean_db"]), 3), "spread_db": float(row["spread_db"]),
-                "between": [row["gain"], row["gain"]], "t": 0.0,
-                "fr_cost_db": dict(row.get("fr_cost_db") or {}),
-                "predicted_residual_dbc": round(float(row["A_mean_db"]) - target, 3),
-                "clamped_at": "min",
-                "shortfall_dbc": round(target - float(row["A_mean_db"]), 3),
-                "range_dbc": [lo, hi]}
-    if target < lo or target > hi:
-        side = "below the krig's floor (the source is cleaner than any Gain)" if target < lo \
-            else "above the krig's rail (the source is dirtier than any Gain)"
-        raise Refusal(f"H3 target − offset = {target:+.2f} dBc is outside the compiled "
-                      f"A(Gain) range [{lo:+.2f}, {hi:+.2f}] — {side}; refusing to extrapolate"
-                      " (an explicit --gain h3 refuses; the default --gain auto clamps to the "
-                      "cell's floor and says so)")
-    band = law.get("ambiguous_a_band")
-    if band and band[0] <= target <= band[1]:
-        raise Refusal(
-            f"H3 target − offset = {target:+.2f} dBc lies in the ambiguous band "
-            f"[{band[0]:+.2f}, {band[1]:+.2f}] of A(Gain): the axis is non-monotone there, so two "
-            f"Gains give that A (a 4.7 dB drop at 7000→7100). Refusing rather than picking one")
-    segs = law.get("monotone_segments") or [[r["gain"] for r in rows]]
-    for seg in segs:
-        sub = [r for r in rows if seg[0] <= r["gain"] <= seg[-1]]
-        hit = _invert_segment(sub, target)
-        if hit is not None:
-            a, b, t = hit
-            ya, yb = a["A_mean_db"], b["A_mean_db"]
-            gain = a["gain"] + t * (b["gain"] - a["gain"])
-            spread = a["spread_db"] + t * (b["spread_db"] - a["spread_db"])
-            cost = {k: round(a["fr_cost_db"][k]
-                             + t * (b["fr_cost_db"][k] - a["fr_cost_db"][k]), 3)
-                    for k in a["fr_cost_db"]}
-            shipped = law.get("shipped") or {}
-            if check_segment and (gain < float(shipped.get("gain_min", rows[0]["gain"])) or
-                                  gain > float(shipped.get("gain_max", rows[-1]["gain"]))):
-                raise Refusal(
-                    f"Gain {gain:.0f} is outside the shipped segment "
-                    f"[{shipped.get('gain_min')}, {shipped.get('gain_max')}]: {shipped.get('why')} "
-                    f"(for reference, a *fixed* base-cell record would cost "
-                    f"{cost['fr18']:+.2f} dB on 18-log / {cost['fr24']:+.2f} on 1/24 there)")
-            return {"gain": int(round(gain)), "gain_exact": round(gain, 2),
-                    "A_db": round(target, 3), "spread_db": round(spread, 3),
-                    "between": [a["gain"], b["gain"]], "t": round(t, 4),
-                    "fr_cost_db": cost,
-                    "predicted_residual_dbc": round(spread, 3)}
-    raise Refusal(f"A(Gain) is not monotone at {target:+.2f} dBc; the law is not invertible there")
-
-
-def _invert_segment(rows: list[dict], target: float):
-    """`(a, b, t)` for the bracket containing `target` inside one monotone segment, else None."""
-    for a, b in zip(rows, rows[1:]):
-        ya, yb = a["A_mean_db"], b["A_mean_db"]
-        if ya <= target <= yb and yb > ya:
-            return a, b, (target - ya) / (yb - ya)
-    return None
+    """Adapter — the law inversion lives in `nam2krig.decisions` (task 06); refusals keep their wording."""
+    try:
+        return decisions.gain_from_h3(law, h3_target, offset, check_segment=check_segment,
+                                      clamp_out_of_range=clamp_out_of_range)
+    except decisions.DecisionsError as exc:
+        raise Refusal(str(exc)) from exc
 
 
 #: Where relative paths **stored in the table** (cabinet assets) are resolved. Defaults to this
@@ -528,159 +403,24 @@ def check_class(metrics: dict, row: dict, guards: dict | None = None) -> list[st
 # --------------------------------------------------------------------------- S4/S5
 
 
-def _clean_pred_at(cc: dict, p_nam: list[float], gain: float, rate: int) -> tuple[float, float, float, dict]:
-    """The clean cell's predicted delivered H3 at a *continuous* Gain.
-
-    `A_30` and `p_flat` are interpolated linearly between the compiled rows, and the record offset
-    is recomputed at that interpolated p_flat (`delivered = A_30(G) + offset`). This is the same
-    model `choose_gain` solves for the high cell; the clean cell previously picked the nearest
-    compiled row, which quantised Gain (33 distinct values over 285 corpus sources) and left H3
-    residuals up to 3.3 dB.
-    """
-    rows = sorted(cc["rows"], key=lambda r: r["gain"])
-    curve, prow = p_flat_at({"rows": rows}, gain)
-    probe = [p_nam[k] - curve[k] for k in range(256)]
-    off = record_offset(probe, rate)
-    if gain <= rows[0]["gain"]:
-        a = float(rows[0]["A_30_dbc"])
-    elif gain >= rows[-1]["gain"]:
-        a = float(rows[-1]["A_30_dbc"])
-    else:
-        a = None
-        for lo, hi in zip(rows, rows[1:]):
-            if lo["gain"] <= gain <= hi["gain"]:
-                t = (gain - lo["gain"]) / (hi["gain"] - lo["gain"])
-                a = lo["A_30_dbc"] + t * (hi["A_30_dbc"] - lo["A_30_dbc"])
-                break
-        if a is None:  # unreachable for sorted rows covering the clamped range
-            a = float(rows[-1]["A_30_dbc"])
-    return a + off, a, off, prow
-
 
 def choose_gain_play(cc: dict, p_nam: list[float], h3_play: float, rate: int,
                      cab_add: list[float] | None = None) -> dict:
-    """The **clean cell**'s Gain: match the source's H3 at the playing level, not at −64 dBFS.
-
-    The clean cell's −64 dB curve is non-monotone and it is *too clean* there; its −30 dB curve is
-    monotone over `gain_min..gain_max`. The model is the same (`delivered = A + offset`), with `A`
-    the cell's own playing-level curve. Gain is solved **continuously** between rows (the same
-    rule shape as the high cell's fixed-point solve), not snapped to the nearest compiled row.
-    """
-    if h3_play is None:
-        raise Refusal("the playing-level H3 is unmeasurable; --cell clean needs it")
-    floor = float(cc["h3_playing_floor_dbc"])
-    below_floor = h3_play < floor
-    rows = sorted(cc["rows"], key=lambda r: r["gain"])
-    preds = [_clean_pred_at(cc, p_nam, r["gain"], rate) for r in rows]
-    best_i = min(range(len(rows)), key=lambda i: abs(preds[i][0] - h3_play))
-    # Find the root in a bracketing interval beside the nearest row. The curve is monotone over
-    # the shipped range; if it is not around the best row, keep the nearest row and report it.
-    brackets = []
-    for i in range(len(rows) - 1):
-        d0 = preds[i][0] - h3_play
-        d1 = preds[i + 1][0] - h3_play
-        if d0 == 0.0:
-            brackets.append((rows[i]["gain"], 0.0))
-        elif d0 * d1 < 0:
-            lo, hi = float(rows[i]["gain"]), float(rows[i + 1]["gain"])
-            for _ in range(48):
-                mid = (lo + hi) / 2.0
-                dm = _clean_pred_at(cc, p_nam, mid, rate)[0] - h3_play
-                dlo = _clean_pred_at(cc, p_nam, lo, rate)[0] - h3_play
-                if dlo * dm <= 0:
-                    hi = mid
-                else:
-                    lo = mid
-            g = (lo + hi) / 2.0
-            brackets.append((g, abs(_clean_pred_at(cc, p_nam, g, rate)[0] - h3_play)))
-    if brackets:
-        g_float = min(brackets, key=lambda t: abs(t[0] - rows[best_i]["gain"]))[0]
-    else:
-        g_float = float(rows[best_i]["gain"])
-    g_float = max(float(cc["gain_min"]), min(float(cc["gain_max"]), g_float))
-    gain = int(round(g_float))
-    pred, a30, off, prow = _clean_pred_at(cc, p_nam, gain, rate)
-    curve, _ = p_flat_at({"rows": rows}, gain)
-    add = cab_add or [0.0] * 256
-    written = [0.0] + [round(curve[k] + add[k], 6) for k in range(1, 256)]
-    record = compose_record(p_nam, {"p_flat_db": written,
-                                    "level_offset_db": float(cc.get("level_offset_db", 0.0)),
-                                    "shelf_db": float(cc.get("shelf_db", 0.0))})
-    clamped = ("max" if gain >= int(cc["gain_max"])
-               else "min" if gain <= int(cc["gain_min"]) else None)
-    out = {"gain": gain, "record": record, "p_flat_db": written,
-           "p_flat_row": prow,
-           "offset_db": round(off, 3), "A_30_db": round(a30, 3),
-           "predicted_delivered_dbc": round(pred, 2),
-           "residual_dbc": round(pred - h3_play, 2),
-           "clamped_at": clamped}
-    if below_floor:
-        # The source is cleaner than the cell's floor. The floor is the closest the cell reaches,
-        # so record *how far* outside it is instead of pretending the match is exact.
-        out["clamped_at"] = "min"
-        out["below_floor_dbc"] = round(h3_play - floor, 3)
-    return out
-
+    """Adapter — the clean-cell solver lives in `nam2krig.decisions` (task 06)."""
+    try:
+        return decisions.choose_gain_play(cc, p_nam, h3_play, rate, cab_add=cab_add)
+    except decisions.DecisionsError as exc:
+        raise Refusal(str(exc)) from exc
 
 def choose_gain(law: dict, gain_flat: dict, h3_target: float, p_nam: list[float],
                 table: dict, rate: int, cab_add: list[float] | None = None,
                 clamp_out_of_range: bool = False) -> dict:
-    """Pick `Gain`, then compose the record **at that Gain**.
-
-    `Gain = A⁻¹(H3_target − offset)` and `offset = R(3f0) − R(f0)` with `R = p_nam − p_flat(G)`,
-    so the two are coupled: the record depends on the Gain it was chosen for. The map is a
-    contraction over the compiled grid (|d offset/d Gain| is well under |dA/d Gain| at every
-    point), so it is solved by a fixed point on the **integer** Gain; an oscillation or a
-    non-convergence is a refusal, never a silent pick.
-    """
-    add = cab_add or [0.0] * 256
-
-    def compose_at(gain):
-        # `curve` is the **cab-off** per-Gain flat row: the law's `A(G) + offset` predicts the
-        # *delivered* H3, and in the cab-on path the delivered response is `amp_record + C` =
-        # `p_nam - p_flat(G)`, i.e. C cancels — so the offset must come from the cab-off curve.
-        # The *written* record is `p_nam - p_flat(G) - C`, which the cabinet bank multiplies back.
-        curve, prow = p_flat_at(gain_flat, gain)
-        written = [0.0] + [round(curve[k] + add[k], 6) for k in range(1, 256)]
-        rec = compose_record(p_nam, {**table, "p_flat_db": written})
-        delivered = compose_record(p_nam, {**table, "p_flat_db": curve})
-        return written, curve, prow, rec, record_offset(delivered, rate)
-
-    base_gain = int(table["params"]["1280:4"])
-    written, curve, prow, rec, offset = compose_at(base_gain)
-    gain = None
-    path = []
-    seen: set[int] = set()
-    for i in range(8):
-        row = gain_from_h3(law, h3_target, offset, check_segment=False,
-                           clamp_out_of_range=clamp_out_of_range)
-        g = row["gain"]
-        written, curve, prow, rec, offset = compose_at(g)
-        path.append({"i": i, "from_gain": gain, "gain": g,
-                     "offset_db": round(offset, 3)})
-        if gain == g:
-            break
-        if g in seen:
-            raise Refusal(f"the per-Gain record iteration oscillates at Gain {g} "
-                          f"(path {[p['gain'] for p in path]}); refusing")
-        seen.add(g)
-        gain = g
-    else:
-        raise Refusal(f"the per-Gain record iteration did not converge in 8 steps "
-                      f"({[p['gain'] for p in path]})")
-    row = gain_from_h3(law, h3_target, offset,       # segment check happens here
-                       clamp_out_of_range=clamp_out_of_range)
-    if row["gain"] != gain:
-        written, curve, prow, rec, offset = compose_at(row["gain"])
-    # the guard's reference record must be taken at the same Gain: ref(G) = ref(base) +
-    # p_flat(base) - p_flat(G), because only the p_flat term moves.
-    base_curve, _ = p_flat_at(gain_flat, base_gain)
-    ref = [round(table["reference_record_db"][k] + base_curve[k] - curve[k], 6)
-           for k in range(256)]
-    return {"row": row, "record": rec, "p_flat_db": written, "p_flat_row": prow,
-            "reference_record_db": ref, "offset_db": offset, "iteration": path,
-            "record_gain": row["gain"], "steps": len(path)}
-
+    """Adapter — the high-cell solver lives in `nam2krig.decisions` (task 06)."""
+    try:
+        return decisions.choose_gain(law, gain_flat, h3_target, p_nam, table, rate,
+                                     cab_add=cab_add, clamp_out_of_range=clamp_out_of_range)
+    except decisions.DecisionsError as exc:
+        raise Refusal(str(exc)) from exc
 
 def build_rig(record: list[float], row: dict, container: Path, out: Path,
               cab_row: dict | None = None, drive: dict | None = None,
@@ -938,12 +678,8 @@ def cab_class_of(nam_out: Path, rate: int, meta: dict) -> dict:
 
 
 def cab_class_from(hf_ratio_db: float, gain: float) -> dict:
-    """The corpus rule on a measured `5-10 k / 1-3 k` ratio (split out so it is unit-testable)."""
-    residual = float(hf_ratio_db) - (CAB_RULE_INTERCEPT_DB + CAB_RULE_SLOPE_DB_PER_GAIN * float(gain))
-    return {"class": "cab_in" if residual <= CAB_RULE_RESIDUAL_THRESHOLD_DB else "cab_out",
-            "hf_ratio_db": round(float(hf_ratio_db), 3), "residual_db": round(residual, 3),
-            "threshold_db": CAB_RULE_RESIDUAL_THRESHOLD_DB, "gain": float(gain)}
-
+    """Adapter — the corpus rule lives in `nam2krig.decisions.cabinet_class_from` (task 06)."""
+    return decisions.cabinet_class_from(hf_ratio_db, gain)
 
 def _same_file(a, b) -> bool:
     """True when two paths resolve to the same file (a missing target still resolves)."""
@@ -1043,16 +779,14 @@ def hot_clean_applies(args, gain_prov: dict | None, table: dict, far: dict) -> b
     the ear rated **1** ("way off"). So it applies to both paths.
     """
     h3 = (gain_prov or {}).get("h3_playing_level")
-    if h3 is None or float(h3) < HOT_CLEAN_MIN_H3_DBC:
-        return False
-    return bool(getattr(args, "hot_clean", False)
-                and getattr(args, "cell", "auto") == "auto"
-                and (gain_prov or {}).get("cell") == "clean"
-                and (gain_prov or {}).get("mode") == "h3"
-                and int(table.get("ds", DEFAULT_DS)) == DEFAULT_DS
-                and (far or {}).get("score") is not None
-                and float(far["score"]) >= float(getattr(args, "hot_clean_cut", 0.7))
-                and not os.environ.get("NAM_HOT_CLEAN_OFF"))
+    decision = decisions.hot_clean_eligible(
+        mode=(gain_prov or {}).get("mode"), cell=(gain_prov or {}).get("cell"),
+        requested_cell=getattr(args, "cell", "auto"), h3_play_dbc=h3,
+        ds=int(table.get("ds", DEFAULT_DS)), score=(far or {}).get("score"),
+        cut=float(getattr(args, "hot_clean_cut", 0.7)),
+        enabled=bool(getattr(args, "hot_clean", False))
+        and not os.environ.get("NAM_HOT_CLEAN_OFF"))
+    return bool(decision.applies)
 
 
 # ---------------------------------------------------------------------------
@@ -1418,6 +1152,8 @@ def _run(argv=None) -> int:
     gain_law = table.get("gain_law")
 
     # ---- resolve --cab auto from the source's *measured* class ---------------------
+    # The decision lives in `nam2krig.decisions.decide_cabinet` (task 06); this block keeps the
+    # acquisition (the shared render, the model metadata) and applies the effective settings.
     # `amp_cab` NAMs become cab-on rigs (the legacy krig shape: a real, swappable cabinet in
     # 0x31/0x41 and the amp record derived subtractively). The class comes from the model's own
     # render (5-10 k / 1-3 k against the gain trend), which is the corpus rule — `gear_type` is
@@ -1425,156 +1161,75 @@ def _run(argv=None) -> int:
     cab_auto = None
     cab_class_render = None   # the cab-classification render, reused by S1 when present
     if req.cab == "auto":
-        cab_auto = {"chosen": None, "class": None}
         if req.record_json is not None:
-            # a supplied record is a Direct-Amp artifact: there is no source to split and no
-            # reason to render one, so `auto` stays off (and the no-process guarantees hold)
-            req = replace(req, cab="off")
-            cab_auto.update({"chosen": "off", "class": "n/a (a supplied record is Direct-Amp)"})
+            cab_decision = decisions.decide_cabinet("auto", record_supplied=True)
         elif req.cab_preset is not None:
-            req = replace(req, cab="on")
-            cab_auto.update({"chosen": "on", "class": "explicit (--cab-preset)", "explicit": True})
+            cab_decision = decisions.decide_cabinet("auto", explicit_preset=req.cab_preset)
         else:
             # one render serves both the cabinet classification and S1/S2 measurement
             cab_class_render = render_nam(req.nam, req.di, req.probe, nam_rate, req.rate,
                                           work, nam_core=nam_core)
             paths = cab_class_render
             meta = (nam_info.get("nam") or {}).get("metadata") or {}
-            cls = cab_class_of(paths["nam_out"], req.rate, meta)
-            cab_auto.update(cls)
-            # The measured rule alone misclassifies ~7 % (it calls a clean DI amp "cab_in": the
-            # owner's `Clean 19 DI` reads -8.3 dB). `gear_type: amp` is a *hard* cab-off: a DI
-            # model built cab-on needs a +48 dB record (the boost sub-class). Both signals must
-            # agree on cab-in, and a missing label falls back to the measured class.
-            gear = str(meta.get("gear_type") or "")
-            cab_auto["gear_type"] = gear or None
-            if gear == "amp":
-                cab_in = False
-                cab_auto["why"] = "gear_type: amp (a DI model) overrides the measured class"
-            else:
-                cab_in = cls.get("class") == "cab_in"
-            if cab_in:
-                preset = cal.default_cab_preset(asset_root=asset_root)
-                if preset is None:
-                    req = replace(req, cab="off")
-                    cab_auto["chosen"] = "off (no compiled cab asset)"
-                    cab_auto["why"] = ("cabinet detected, but the calibrated preset is not "
-                                       "available; building a Direct-Amp rig with the cabinet "
-                                       "baked into the record")
-                else:
-                    req = replace(req, cab="on", cab_preset=preset)
-                    cab_auto["chosen"] = "on"
-                    cab_auto["asset"] = preset.name
-            else:
-                req = replace(req, cab="off")
-                cab_auto["chosen"] = "off"
-        print(f"   cab     auto -> {req.cab}  (class {cab_auto.get('class')}"
-              + (f", residual {cab_auto.get('residual_db'):+.2f} dB" if cab_auto.get("residual_db") is not None else "")
-              + (f"; asset {cab_auto.get('asset')}" if cab_auto.get("asset") else "") + ")")
-        if cab_auto.get("why"):
-            print(f"note: {cab_auto['why']}")
+            ratio, reason = measurements.hf_ratio(paths["nam_out"], req.rate)
+            cab_decision = decisions.decide_cabinet(
+                "auto", metadata_gain=meta.get("gain"), gear_type=meta.get("gear_type"),
+                hf=measurements.HFRatio(ratio_db=ratio, reason=reason),
+                default_preset=cal.default_cab_preset(asset_root=asset_root))
+        cab_auto = cab_decision.as_dict()
+        if cab_decision.effective == "on" and cab_decision.asset is not None:
+            req = replace(req, cab="on", cab_preset=cab_decision.asset)
+        else:
+            req = replace(req, cab="off")
+        print(f"   cab     auto -> {req.cab}  (class {cab_decision.legacy_class}"
+              + (f", residual {cab_decision.residual_db:+.2f} dB" if cab_decision.residual_db is not None else "")
+              + (f"; asset {cab_decision.asset.name}" if cab_decision.asset else "") + ")")
+        if cab_decision.why:
+            print(f"note: {cab_decision.why}")
 
     # ---- resolve the two defaults: --cell auto / --gain auto -----------------------
     # A good result must not need a manual choice. The clean cell has no calibrated fixed Gain, so
     # it exists only together with the law; the law is compiled on the cab-off / flat-drive /
     # base-`--ds` path only. So `auto` resolves to the law where it applies and to the fixed base
     # Gain where it does not, and the cell follows (clean only under the law).
-    law_block = []
-    if gain_law is None:
-        law_block.append("no compiled gain law")
-    if table.get("gain_flat") is None:
-        law_block.append("no per-Gain record rows")
-    if req.drive != DRIVE_FLAT:
-        law_block.append(f"--drive {req.drive} (the law is flat)")
-    if gain_law is not None and int(table["ds"]) != int(gain_law.get("ds", DEFAULT_DS)):
-        law_block.append(f"--ds {table['ds']} (the law is compiled at {gain_law.get('ds')})")
-    if req.record_json is not None:
-        law_block.append("--record-json fixes the record")
+    # The mode resolution and its applicability blockers live in
+    # `nam2krig.decisions.decide_gain_mode` (task 06); the notes render at the same points.
+    gain_decision = _decide(decisions.decide_gain_mode, req.gain, drive=req.drive,
+                            record_supplied=req.record_json is not None,
+                            fixed_gain=req.fixed_gain, law_present=gain_law is not None,
+                            flat_rows_present=table.get("gain_flat") is not None,
+                            table_ds=table["ds"], law_ds=(gain_law or {}).get("ds"),
+                            flat_for_ds_present=table.get("gain_flat_for_ds") is not None,
+                            legacy_auto_fallback=os.environ.get("NAM_GAIN_LEGACY_AUTO") == "1")
+    gain_mode = gain_decision.effective
+    if req.gain == "auto" and gain_mode == "compression":
+        os.environ["NAM_GAIN_AUTO_COMPRESSION"] = "1"
+    law_block = [b.text for b in gain_decision.law_blockers]
+    if gain_decision.note == "use-map":
+        print(f"note: per-NAM Gain law not applicable ({'; '.join(law_block)}); using the "
+              f"source's Gain map (H3 growth slope -> Gain)")
+    elif gain_decision.note == "use-flat":
+        print(f"note: per-NAM Gain law not applicable ({'; '.join(law_block)}); using the "
+              f"fixed base Gain")
 
-    # The Gain map needs the per-Gain record rows AT THIS RUNG (a record composed at another rung
-    # is a different realisation), a flat drive (where it was measured) and a composed record.
-    map_block = []
-    if table.get("gain_flat_for_ds") is None:
-        map_block.append(f"no p_flat(Gain) rows at --ds {table['ds']}")
-    if req.drive != DRIVE_FLAT:
-        map_block.append(f"--drive {req.drive}")
-    if req.record_json is not None:
-        map_block.append("--record-json fixes the record")
-
-    if req.gain == "h3":
-        gain_mode = "h3"
-    elif req.gain == "flat":
-        gain_mode = "flat"
-    elif req.gain == "map":
-        if map_block:
-            raise Refusal(f"--gain map is not applicable here ({'; '.join(map_block)})")
-        gain_mode = "map"
-    elif req.gain == "compression":
-        gain_mode = "compression"
-    else:
-        # Default `--gain auto` is the compression rule where it can compose (flat drive, no
-        # fixed record, no --fixed-gain). Elsewhere — or if a compression build is refused — it
-        # falls back to the legacy H3 law / Gain map / fixed-base chain in main().
-        legacy_auto = os.environ.get("NAM_GAIN_LEGACY_AUTO") == "1"
-        if (not legacy_auto and req.drive == DRIVE_FLAT and req.record_json is None
-                and req.fixed_gain is None):
-            gain_mode = "compression"
-            os.environ["NAM_GAIN_AUTO_COMPRESSION"] = "1"
-        elif not law_block:
-            gain_mode = "h3"
-        elif not map_block:
-            gain_mode = "map"
-            print(f"note: per-NAM Gain law not applicable ({'; '.join(law_block)}); using the "
-                  f"source's Gain map (H3 growth slope -> Gain)")
-        else:
-            gain_mode = "flat"
-            print(f"note: per-NAM Gain law not applicable ({'; '.join(law_block)}); using the "
-                  f"fixed base Gain")
-
-    cell_mode = req.cell
-    if cell_mode == "auto" and gain_mode not in ("h3", "compression"):
-        cell_mode = "high"
+    cell_mode, cell_note = _decide(decisions.resolve_cell_mode, req.cell, gain_mode, req.gain)
+    if cell_note == "clean-needs-law":
         print("note: the clean cell needs the per-NAM Gain law; auto resolves to the high cell")
-    if cell_mode == "clean" and gain_mode not in ("h3", "compression"):
-        raise Refusal(f"--cell clean needs the per-NAM Gain law (got --gain {req.gain}); the "
-                      f"clean cell has no calibrated fixed Gain")
-
-    if req.fixed_gain is not None:
-        # The sweep is only meaningful where the fixed Gain is what ships: the law (or the map)
-        # picks its own Gain. Refuse rather than silently ignore it.
-        if gain_mode in ("h3", "map", "compression"):
-            raise Refusal("--fixed-gain pins the *fixed* Gain; the per-NAM law / the Gain map / "
-                          "the compression rule chooses it. Pass --gain flat to sweep the fallback")
-        if req.record_json is not None:
-            raise Refusal("--fixed-gain composes its own record at that Gain; --record-json fixes "
-                          "one and is incompatible")
+    # The sweep is only meaningful where the fixed Gain is what ships: the law (or the map)
+    # picks its own Gain. Refuse rather than silently ignore it.
+    _decide(decisions.validate_fixed_gain, req.fixed_gain, gain_mode,
+            req.record_json is not None)
 
     if gain_mode == "h3":
         # The law's `A(Gain)` was compiled with the fixed cab-off cell, the flat drive bank and
         # the base `--ds`; anything else is a different operating point and is not validated.
-        if gain_law is None:
-            raise Refusal(f"--gain h3 needs a compiled gain law in {req.table}; the table must be "
-                          f"recompiled offline with a gain table")
-        if table.get("gain_flat") is None:
-            raise Refusal(f"--gain h3 needs the per-Gain record rows (p_flat(Gain)) in "
-                          f"{req.table}; the table must be recompiled offline with per-Gain rows")
-        if req.record_json is not None:
-            raise Refusal("--gain h3 composes its own record at the chosen Gain; "
-                          "--record-json fixes one and is incompatible")
-        if req.drive != DRIVE_FLAT:
-            raise Refusal(f"--gain h3 is compiled with --drive {DRIVE_FLAT} (got {req.drive})")
-        if int(table["ds"]) != int(gain_law.get("ds", DEFAULT_DS)):
-            have = list(table.get("gain_law_rungs") or [gain_law.get("ds", DEFAULT_DS)])
-            raise Refusal(f"--gain h3 is compiled at --ds {', '.join(map(str, have))} "
-                          f"(got --ds {table['ds']}); other rungs use the Gain map or the fixed "
-                          f"base Gain (--gain auto, map or flat)")
+        _decide(decisions.validate_h3_mode, table_label=req.table, drive=req.drive,
+                record_supplied=req.record_json is not None, law_present=gain_law is not None,
+                flat_rows_present=table.get("gain_flat") is not None, table_ds=table["ds"],
+                law_ds=(gain_law or {}).get("ds"), law_rungs=table.get("gain_law_rungs"))
     if gain_mode == "compression":
-        if req.drive != DRIVE_FLAT:
-            raise Refusal(f"--gain compression is composed with --drive {DRIVE_FLAT} "
-                          f"(got {req.drive})")
-        if req.record_json is not None:
-            raise Refusal("--gain compression composes its own per-Gain record; "
-                          "--record-json fixes one and is incompatible")
+        _decide(decisions.validate_compression_mode, drive=req.drive,
+                record_supplied=req.record_json is not None)
     off_p_flat = list(table["p_flat_db"])
     try:
         cab_row = cal.cab_row(req.cab, req.cab_preset, asset_root=asset_root)
@@ -1784,51 +1439,33 @@ def _run(argv=None) -> int:
                     h3_play = play["h3_dbc"]
                 except Refusal:
                     pass
-                if cg_gate and h3_play is not None and h3_play >= float(cg_gate["threshold_dbc"]):
-                    order = ["high", "clean"]
-                else:
-                    order = ["clean", "high"]
-                chosen = None
-                for cand in order:
-                    try:
-                        if cand == "clean":
-                            if cc is None or h3_play is None:
-                                raise Refusal("no clean cell / playing H3")
-                            p0 = choose_gain_play(cc, p_nam, h3_play, req.rate, cab_add=cab_add)
-                            if p0.get("clamped_at") == "max":
-                                raise Refusal("clean clamps at max")
-                        else:
-                            if gain_law is None or table.get("gain_flat") is None:
-                                raise Refusal("no high-cell law for cell selection")
-                            if h3_target is None or h3_target.get("h3_dbc") is None:
-                                raise Refusal("no H3 target")
-                            p0 = choose_gain(gain_law, table["gain_flat"], h3_target["h3_dbc"],
-                                             p_nam, table, req.rate, cab_add=cab_add,
-                                             clamp_out_of_range=True)
-                            if p0["row"].get("clamped_at"):
-                                raise Refusal("high law clamps")
-                        chosen = cand
-                        break
-                    except Refusal:
-                        continue
-                cell = chosen or "high"
+                # The cascade decision lives in `nam2krig.decisions.decide_cell_compression_auto`
+                # (task 06): candidate order from the playing-level H3 gate, feasibility through
+                # the original solvers, every attempt recorded with a reason code; if neither
+                # candidate is viable the default high cell takes over.
+                cell_decision = _decide(decisions.decide_cell_compression_auto,
+                                        class_gate=cg_gate, clean_block=cc, law=gain_law,
+                                        flat_rows=table.get("gain_flat"),
+                                        h3_target_dbc=(h3_target.get("h3_dbc") if h3_target else None),
+                                        h3_play_dbc=h3_play, p_nam=p_nam, table=table,
+                                        rate=req.rate, cab_add=cab_add)
+                cell = cell_decision.chosen
                 print(f"   cell    auto -> {cell}  (compression Gain; H3"
                       + (f"@{float(cg_gate['level_dbfs']):+.0f} {h3_play:+.2f} dBc)" if cg_gate and h3_play is not None else " unavailable)"))
             swell = measure_swell_knee(req.nam, nam_rate, work, nam_core=nam_core)
             raw_gain = gain_from_compression(swell["knee_dbfs"])
-            new_cell, switch_why = compression_cell_for_auto(
+            switch = decisions.compression_cell_switch(
                 cell, cell_mode, raw_gain, cc, swell.get("knee_dbfs"),
-                swell.get("compression_at_30_db"), table)
-            if new_cell != cell:
+                swell.get("compression_at_30_db"))
+            if switch.new_cell != cell:
                 print(f"   cell    clean Gain {raw_gain} clamps at {int(cc['gain_max'])} "
                       f"(H3@-30 {h3_play if h3_play is None else round(h3_play, 2)} dBc, "
-                      f"comp@-30 {swell.get('compression_at_30_db')} dB; {switch_why}) "
+                      f"comp@-30 {swell.get('compression_at_30_db')} dB; {switch.why}) "
                       f"-> switching to high cell")
                 os.environ["NAM_COMPRESSION_SWITCHED"] = "1"
-                cell = new_cell
+                cell = switch.new_cell
             if cell == "clean":
-                if cc is None:
-                    raise Refusal("--gain compression --cell clean needs a compiled clean cell")
+                _decide(decisions.require_clean_block, cc, for_compression=True)
                 comp = compose_cell_gain(p_nam, table, "clean", cc, raw_gain, cab_add,
                                          want_fine=req.record_fit)
                 record = comp["record"]
@@ -1896,70 +1533,32 @@ def _run(argv=None) -> int:
             cell = cell_mode
             plan = None
             if cell == "auto":
-                # The cell is a **cascade, not a threshold**: try the natural cell for the source's
-                # playing-level H3 first, and fall through to the other only when that cell's law
-                # **cannot resolve** the source (its target is outside the compiled A range). A
-                # threshold alone sent a source whose small-signal H3 is below the high cell's floor
-                # (but whose playing-level H3 is hot) to the high cell's *fallback* — measured
-                # as "too much gain".
-                if cg and h3_play is not None and h3_play >= float(cg["threshold_dbc"]):
-                    order = ["high", "clean"]
-                else:
-                    order = ["clean", "high"]
-                why = None
-                for cand in order:
-                    try:
-                        if cand == "clean":
-                            if cc is None:
-                                raise Refusal("no clean cell compiled")
-                            plan = choose_gain_play(cc, p_nam, h3_play, req.rate,
-                                                    cab_add=cab_add)
-                            if plan.get("clamped_at") == "max":
-                                # A clamp is not a solution: the source is beyond what this cell
-                                # reaches at the playing level. Measured: both clamped
-                                # sources were preferred in the **fixed** build.
-                                why = (f"clean cell: clamps at its max Gain ({plan['gain']}) — the "
-                                       f"source is out of its reach")
-                                plan = None
-                                continue
-                        else:
-                            plan = choose_gain(gain_law, table["gain_flat"],
-                                               h3_target["h3_dbc"], p_nam, table, req.rate,
-                                               cab_add=cab_add,
-                                               clamp_out_of_range=(req.gain == "auto"))
-                            if plan["row"].get("clamped_at"):
-                                # A high-cell clamp is *unresolved*, not an answer: the source is
-                                # outside the compiled A range, so this cell's floor is arbitrarily
-                                # far from it (the VOX AC30 case: 71 dB). Fall through to the clean
-                                # cell, which has the playing-level law and can resolve it. A clamp
-                                # is only a *solution* when the clean cell is the one at its floor,
-                                # where the shortfall is the source being cleaner than the cell.
-                                why = (f"high cell: its law clamps at the floor ({plan['row']['gain']}), "
-                                       f"{abs(plan['row'].get('shortfall_dbc') or 0):.1f} dB short — "
-                                       f"the source is outside the compiled A range")
-                                plan = None
-                                continue
-                        cell = cand
-                        break
-                    except Refusal as exc:
-                        why = f"{cand} cell: {exc}"
-                if plan is None:
-                    raise Refusal(f"--cell auto: neither cell's Gain law resolves this source "
-                                  f"({why})")
+                # The cascade decision lives in `nam2krig.decisions.decide_cell_h3_auto`
+                # (task 06): try the natural cell for the source's playing-level H3 first and
+                # fall through only when that cell's law **cannot resolve** the source. A clean
+                # clamp at max disqualifies; a clamping min floor is an allowed solution; a
+                # high-cell clamp is unresolved; both-fail raises the combined legacy refusal.
+                cell_decision = _decide(decisions.decide_cell_h3_auto, class_gate=cg,
+                                        clean_block=cc, law=gain_law,
+                                        flat_rows=table["gain_flat"],
+                                        h3_target_dbc=h3_target["h3_dbc"], h3_play_dbc=h3_play,
+                                        p_nam=p_nam, table=table, rate=req.rate,
+                                        cab_add=cab_add,
+                                        clamp_out_of_range=(req.gain == "auto"))
+                plan = cell_decision.plan
+                cell = cell_decision.chosen
                 # the playing-level H3 and the class gate are both optional: a table without a
                 # compiled gate, or a source whose fundamental is unmeasurable at that level,
                 # still resolves a cell — say so instead of crashing on None.
                 if cg and h3_play is not None:
                     print(f"   cell    auto -> {cell}  (H3@"
                           f"{float(cg['level_dbfs']):+.0f} {h3_play:+.2f} dBc"
-                          + ("; the other cell's law refuses)" if cell != order[0] else ")"))
+                          + ("; the other cell's law refuses)" if cell != cell_decision.order[0] else ")"))
                 else:
                     print(f"   cell    auto -> {cell}  (playing-level H3 unavailable"
-                          + ("; the other cell's law refuses)" if cell != order[0] else ")"))
+                          + ("; the other cell's law refuses)" if cell != cell_decision.order[0] else ")"))
             if cell == "clean":
-                if cc is None:
-                    raise Refusal("--cell clean needs a compiled clean cell in the table; "
-                                  "the table must be recompiled offline with one")
+                _decide(decisions.require_clean_block, cc)
                 if plan is None:
                     plan = choose_gain_play(cc, p_nam, h3_play, req.rate,
                                             cab_add=cab_add)
@@ -2007,22 +1606,14 @@ def _run(argv=None) -> int:
                       f"law residual {plan['residual_dbc']:+.2f} dB)")
             else:
                 # ---- the high cell: the clean-source (class) gate on the playing level --------
-                h3_play_gate, class_margin = h3_play, None
-                if cg and h3_play is not None:
-                    rail_h3 = float(cg["rail_flat_dbc"])
-                    class_margin = h3_play - rail_h3
+                gate_decision = decisions.decide_class_gate(h3_play, cg)
+                h3_play_gate, class_margin = h3_play, gate_decision.margin_dbc
                 if plan is None:
                     plan = choose_gain(gain_law, table["gain_flat"], h3_target["h3_dbc"], p_nam,
                                        table, req.rate, cab_add=cab_add,
                                        clamp_out_of_range=(req.gain == "auto"))
-                if cg and h3_play is not None and h3_play < float(cg["threshold_dbc"]):
-                    reason = (
-                        f"this source is too clean for --gain h3 in the high-gain cell: its H3 at "
-                        f"{float(cg['level_dbfs']):+.0f} dBFS is {h3_play:+.2f} dBc, i.e. "
-                        f"{h3_play - float(cg['threshold_dbc']):+.2f} dB below the class threshold "
-                        f"{float(cg['threshold_dbc']):+.1f} dBc — the high cell is railed there, so "
-                        f"the law only matches the small signal. "
-                        f"`--cell clean` or `--cell auto` uses the clean cell instead")
+                if not gate_decision.ok:
+                    reason = gate_decision.reason
                     gp = {"mode": "h3", "cell": "high", "value": plan["row"]["gain"],
                           "record_gain": plan["record_gain"],
                           "h3_playing_level": h3_play,
@@ -2464,10 +2055,10 @@ def _run(argv=None) -> int:
                    "bytes_changed_vs_container": report["output"]["bytes_changed_vs_container"]},
     }
     json_path.parent.mkdir(parents=True, exist_ok=True)
-    decisions = build_trace(provenance)
-    provenance["decisions"] = decisions
+    trace_rows = build_trace(provenance)
+    provenance["decisions"] = trace_rows
     if req.verbose:
-        print_trace(decisions)
+        print_trace(trace_rows)
     json_path.write_text(json.dumps(provenance, indent=2) + "\n")
     origins = "; ".join(f"{b}={v['provenance']}" for b, v in report["banks"].items())
     guard_line = (f"record=band_power cabinet={'on' if cab_row else 'off'} "
