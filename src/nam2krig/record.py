@@ -33,6 +33,15 @@ RECORD_CEILING_DB = 42.0        # measured: a record whose max is <= +42 dB enco
 VOLUME_UNITS_PER_DB = 700        # amp/Volume: 8 192->16 383 is +11.7 dB (~700 units/dB)
 
 
+def record_peak_db(record) -> float:
+    """The report's record peak: DC bin excluded, dB rounded to four decimals.
+
+    Kept in one place so the report and volume policy cannot round independently
+    across an integer cut boundary.
+    """
+    return round(max(record[1:]), 4)
+
+
 class RecordError(RuntimeError):
     """Record composition could not proceed. The text is the user-facing refusal
     message; the root CLI maps it onto its own refusal type."""

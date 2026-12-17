@@ -22,7 +22,7 @@ The reading order of `convert` is the conversion itself:
     4 measure source and determine cabinet path      (in load_inputs / render_sources)
     5 select operating point and compose candidate   (select_and_compose, incl. guards + range fit)
     6 resolve eligible retries                       (inside select_and_compose: the bounded sequence)
-    7 apply final volume trim                        (apply_volume_trim)
+    7 apply final volume trim and direct headroom    (apply_volume_trim, apply_direct_headroom)
     8 build temporary rig, verify, write metadata, verify again  (build_verify_publish)
     9 publish verified rig and report the outcome    (write_report)
 
@@ -50,6 +50,7 @@ from nam2krig import calibration
 from nam2krig import decisions
 from nam2krig import far_score as fs
 from nam2krig import gen_container
+from nam2krig import krig_events as ke
 from nam2krig import krig_meta as km
 from nam2krig import measurements
 from nam2krig import n1_measure as m
@@ -69,6 +70,7 @@ from nam2krig.measurements import (GAIN_REF_HZ, GAIN_REF_LEVEL_DBFS, GAIN_TONE_S
 #: resolve against it, so a run works from any working directory.
 ROOT = Path(__file__).resolve().parents[2]
 NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
+SHIPPED_TABLE = ROOT / "char" / "table.json"
 
 DEFAULT_DS = calibration.DEFAULT_DS
 CAB_SPLIT = "R_amp = p_nam - p_flat(cab)"
@@ -212,7 +214,8 @@ def apply_record_eq(record: list[float], spec: dict, rate: int) -> tuple[list[fl
 
 def build_rig(record: list[float], row: dict, container: Path, out: Path,
               cab_row: dict | None = None, drive: dict | None = None,
-              gain_override: int | None = None, gate: int | None = None) -> dict:
+              gain_override: int | None = None, gate: int | None = None,
+              rig_volume: int | None = None) -> dict:
     """Assemble the rig from bank plans. `cab_row` selects the cab-enabled path
     (asset banks, cabinet on); `drive` is a pre-shaper row written to `0x11`.
 
@@ -243,6 +246,10 @@ def build_rig(record: list[float], row: dict, container: Path, out: Path,
     if gate is not None:
         # the input noise gate (`input/NoiseGate`, 1152:3); the neutral cell ships 0
         explicit[(1152, 3)] = int(gate)
+    if rig_volume is not None:
+        # direct-amp headroom correction writes only Rig Volume 513:0 through
+        # the existing explicit override path; every other 513 entry stays.
+        explicit[(513, 0)] = int(rig_volume)
     note = "nam_to_krig (band-power record, cabinet off, all banks computed)"
     if drive is not None:
         note = (f"nam_to_krig (band-power record, cabinet "
@@ -579,6 +586,7 @@ class Selected:
     rail_status: str
     rail_warning: str | None
     rail_reasons: list
+    headroom: object = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -2269,6 +2277,178 @@ def apply_volume_trim(selected: Selected, *, emit=print) -> Selected:
     return replace(selected, attempt=replace(selected.attempt, record=record, table=table))
 
 
+def _param_key(table: dict, unit: int):
+    """Find the table's param_units key for a numeric unit (string or int key)."""
+    pu = table.get("param_units") or {}
+    for key in pu:
+        try:
+            if int(key) == int(unit):
+                return key
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _param_value(table: dict, unit: int, index: int):
+    """Read one ordinary parameter value from a table row, or None if unavailable."""
+    key = _param_key(table, unit)
+    if key is None:
+        return None
+    values = (table.get("param_units") or {}).get(key)
+    if not isinstance(values, (list, tuple)) or index >= len(values):
+        return None
+    value = values[index]
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return int(value)
+
+
+def _container_param_value(path, unit: int, index: int):
+    """Read one ordinary parameter value from the container (existing parser)."""
+    try:
+        params, _ = ke.parse_krig_events(path)
+    except Exception:
+        return None
+    values = params.get(int(unit))
+    if not isinstance(values, list) or index >= len(values):
+        return None
+    value = values[index]
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return int(value)
+
+
+def _headroom_cab_evidence(loaded: LoadedInputs, selected: Selected, req) -> tuple[bool, bool]:
+    """Return (automatic_cab, measured_direct_cab_off) from the resolved decision."""
+    cab = loaded.cab_decision
+    if cab is None:
+        return False, False
+    codes = set(getattr(cab, "codes", ()) or ())
+    automatic = bool(getattr(cab, "requested", None) == "auto"
+                     and not getattr(cab, "explicit", False)
+                     and getattr(req, "cab_preset", None) is None)
+    direct_off = bool(
+        automatic
+        and getattr(cab, "measured", False)
+        and getattr(cab, "measured_class", None) == "cab_out"
+        and getattr(cab, "effective", None) == "off"
+        and "measured-cab-out" in codes
+        and "no-preset-fallback" not in codes
+        and "classification-unavailable" not in codes
+        and "supplied-record" not in codes
+        and getattr(cab, "asset", None) is None
+        and getattr(req, "cab", None) == "off"
+        and selected.cab_row is None
+        and selected.attempt.cab_row is None
+    )
+    return automatic, direct_off
+
+
+def apply_direct_headroom(loaded: LoadedInputs, selected: Selected, *, emit=print) -> Selected:
+    """Stage 7b: automatic direct-amp headroom correction (pure decision + copies).
+
+    Runs after the explicit volume trim and before build/verify/publish.  Only
+    the ordinary automatic high-cell compression direct path can be corrected;
+    every other path receives no parameter edits and keeps a clear JSON skip
+    reason.  Table lists are copied, never mutated.
+    """
+    req = loaded.req
+    attempt = selected.attempt
+    a_req = attempt.a_req
+    table = attempt.table
+    record = attempt.record
+
+    # Final resolved settings and the original request are both inspected.
+    automatic_gain = bool(req.gain in (None, "auto")
+                          and getattr(a_req, "gain", req.gain) in (None, "auto"))
+    automatic_cell = bool(req.cell in (None, "auto")
+                          and getattr(a_req, "cell", req.cell) in (None, "auto"))
+    automatic_cab, measured_direct_cab_off = _headroom_cab_evidence(loaded, selected, req)
+    builtin_container = bool(loaded.container_generated and req.container is None)
+    try:
+        shipped_calibration = Path(req.table).resolve() == SHIPPED_TABLE.resolve()
+    except (TypeError, OSError):
+        shipped_calibration = False
+    gain_prov = attempt.gain_prov or {}
+    gdec = attempt.gain_decision
+    effective_compression = bool(
+        selected.gain_mode == "compression"
+        and attempt.gain_mode == "compression"
+        and gain_prov.get("mode") == "compression"
+        and (gdec is None or getattr(gdec, "effective", None) == "compression")
+    )
+    high_cell = bool(gain_prov.get("cell") == "high")
+    forced = bool(getattr(req, "force", False) or selected.forced or attempt.forced)
+    spec = attempt.spec
+    spec_plain = bool(
+        spec is not None and spec.gain is None and spec.cell is None and spec.ds is None
+        and spec.clean_ds is None and not spec.legacy_chain and spec.hot_alt is None
+    )
+    history = selected.history
+    history_plain = bool(isinstance(history, list) and len(history) == 1
+                         and isinstance(history[0], dict)
+                         and history[0].get("outcome") == "ok")
+    fallback_or_retry = not (spec_plain and history_plain and selected.hot_info is None)
+    supplied_record = bool(req.record_json is not None or loaded.supplied_record is not None)
+    fixed_or_manual_mode = bool(
+        req.fixed_gain is not None or attempt.fixed_sweep is not None
+        or req.drive != calibration.DRIVE_FLAT or req.clean_ds is not None
+    )
+    custom_record_eq = bool(req.record_eq_json is not None or attempt.record_eq is not None)
+    fine_fit = bool(req.record_fit or (attempt.record_fine or {}).get("applied"))
+    range_fit_applied = bool((attempt.record_offset or {}).get("applied"))
+
+    evidence = decisions.DirectHeadroomEvidence(
+        automatic_gain=automatic_gain, automatic_cell=automatic_cell,
+        automatic_cab=automatic_cab, builtin_container=builtin_container,
+        shipped_calibration=shipped_calibration,
+        effective_compression=effective_compression, high_cell=high_cell,
+        measured_direct_cab_off=measured_direct_cab_off, forced=forced,
+        fallback_or_retry=fallback_or_retry, supplied_record=supplied_record,
+        fixed_or_manual_mode=fixed_or_manual_mode, custom_record_eq=custom_record_eq,
+        fine_fit=fine_fit, range_fit_applied=range_fit_applied,
+    )
+    amp_before = _param_value(table, 1280, 3)
+    table_rig = _param_value(table, 513, 0)
+    container_rig = _container_param_value(loaded.container_path, 513, 0)
+    rig_before = table_rig if table_rig is not None else container_rig
+    requested_ds = req.ds if isinstance(req.ds, int) and not isinstance(req.ds, bool) else None
+    table_ds = table.get("ds")
+    resolved_ds = table_ds if isinstance(table_ds, int) and not isinstance(table_ds, bool) else None
+    param_ds = _param_value(table, 1152, 5)
+    if resolved_ds == 14336:
+        # The actual written DS parameter is 1152:5; missing/mismatched evidence
+        # is not accepted as an ordinary DS-14336 build.
+        if param_ds is None:
+            resolved_ds = None
+        elif param_ds != 14336:
+            resolved_ds = param_ds
+
+    decision = decisions.direct_headroom_decision(
+        record, amp_before=amp_before, rig_before=rig_before,
+        requested_ds=requested_ds, resolved_ds=resolved_ds,
+        evidence=evidence, volume_trim_db=req.volume_db,
+    )
+    if decision.applied:
+        pu = dict(table["param_units"])
+        key = _param_key(table, 1280)
+        if key is None or not isinstance(pu.get(key), (list, tuple)) or len(pu[key]) <= 3:
+            # Defensive: the decision cannot be applied without writable 1280:3.
+            raise Refusal("headroom correction: table row has no writable Amp Volume 1280:3")
+        amp = list(pu[key])
+        amp[3] = int(decision.amp_after)
+        pu[key] = amp
+        table_new = dict(table, param_units=pu)
+        emit(f"note: direct-amp headroom: peak {decision.peak_db:.4f} dB -> cut "
+             f"{decision.applied_cut_db} dB; Amp Volume {decision.amp_before} -> "
+             f"{decision.amp_after}, Rig Volume {decision.rig_before} -> {decision.rig_after}")
+        return replace(selected, attempt=replace(attempt, table=table_new),
+                       headroom=decision)
+    if decision.reason == "out_of_range":
+        emit(f"WARNING: direct-amp headroom correction skipped: {decision.skip_reason}")
+    return replace(selected, headroom=decision)
+
+
 # ---------------------------------------------------------------------------
 # Stage 6: build the temporary rig, verify it, write metadata and verify again;
 # publish by atomic replace only once everything verified.
@@ -2300,9 +2480,18 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
     rail = selected.rail
     # ---- S4: build -----------------------------------------------------------------
     out.parent.mkdir(parents=True, exist_ok=True)
+    headroom = getattr(selected, "headroom", None)
+    rig_volume = (headroom.rig_after if headroom is not None and headroom.applied else None)
     report = build_rig(record, table, container_path, build_path, cab_row=cab_row,
                        gate=(req.gate if req.gate is not None else DEFAULT_GATE),
-                       drive=drive_entry, gain_override=gain_override)
+                       drive=drive_entry, gain_override=gain_override,
+                       rig_volume=rig_volume)
+    if headroom is not None and headroom.applied:
+        eq = (report.get("params") or {}).get("equal_requested") or {}
+        if not (eq.get("1280") and eq.get("513")):
+            build_path.unlink(missing_ok=True)
+            raise Refusal("headroom correction parameter read-back did not confirm "
+                          "Amp Volume 1280:3 and Rig Volume 513:0")
     emit(f"S4 built   {out}  ({report['output']['bytes']} B, "
           f"{report['params']['edits']} parameter writes)")
     # ---- S5: verify ----------------------------------------------------------------
@@ -2408,6 +2597,7 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
     fixed_sweep = attempt.fixed_sweep
     record_fine = attempt.record_fine
     record_eq = attempt.record_eq
+    headroom = getattr(selected, "headroom", None)
     op_cab = loaded.op_cab
     op_cell = attempt.op_cell
     op_switch = attempt.op_switch
@@ -2473,6 +2663,7 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
         "record_fine": record_fine,
         "fixed_gain_sweep": fixed_sweep,
         "record_eq": record_eq,
+        "headroom": (headroom.as_dict() if headroom is not None else None),
         "source_metadata": source_meta,
         "instrument": instrument,
         "metadata_written": {f"{k:#08x}": v for k, v in meta_written.items()},
@@ -2492,7 +2683,7 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
                    "level_solved": table.get("level_solved"),
                    "hf_excess_db": table.get("hf_excess_db"),
                    "shelf_db": float(table.get("shelf_db", 0.0)),
-                   "min_db": round(min(record[1:]), 4), "max_db": round(max(record[1:]), 4),
+                   "min_db": round(min(record[1:]), 4), "max_db": record_ops.record_peak_db(record),
                    "mean_db": round(sum(record[1:]) / len(record[1:]), 4),
                    "span_db": round(max(record[1:]) - min(record[1:]), 4)},
         "record_policy": {"kind": "band_power",
@@ -2612,6 +2803,7 @@ def convert(req: Request, *, emit=print) -> int:
             rendered = report_source_stage(loaded, acquired, emit=emit)
         selected = select_and_compose(loaded, rendered, emit=emit)
         selected = apply_volume_trim(selected, emit=emit)
+        selected = apply_direct_headroom(loaded, selected, emit=emit)
         published = build_verify_publish(loaded, selected, emit=emit)
         write_report(loaded, selected, published, emit=emit)
         return 0

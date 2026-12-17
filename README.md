@@ -89,7 +89,12 @@ python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig --verbose
 
 The converter selects the amp settings automatically. Generated rigs are
 classified as guitar by default. Use `--instrument bass` or
-`--instrument acoustic` to change the classification.
+`--instrument acoustic` to change the classification. On ordinary automatic
+Direct-Amp high-cell builds whose composed record peaks above 26 dB, the
+converter lowers Amp Volume and restores up to 6 dB via Rig Volume; very loud
+sources play quieter, while earlier-stage clipping is not guaranteed to be
+removed. See the [converter reference](docs/CONVERTER.md#automatic-direct-amp-headroom-correction)
+for the exact scope, units and exclusions.
 
 `--help` groups the options: everyday conversions need only the first group;
 the advanced and compatibility/research groups cover renderers, caches,

@@ -235,6 +235,56 @@ device's analogue hiss is acceptable; the law is compiled at each rung, so the p
   between points, holds the endpoints outside the range and removes the mean
   correction to keep the record’s average level stable.
 
+### Automatic direct-amp headroom correction
+
+Ordinary automatic Direct-Amp high-cell builds are corrected for a later internal
+stage's headroom after the final record has been composed. The policy is
+deliberately narrow: original `--gain auto`, `--cell auto` and `--cab auto`,
+measured direct (`cab_out`) with cabinet off, effective compression mode in the
+high cell, actual DistortionSense 14336, built-in generated container, shipped
+`char/table.json`, Amp Volume `1280:3 = 9567` and Rig Volume `513:0 = 8192`.
+
+The scope excludes forced conversions, fallback or retry paths, supplied records
+(`--record-json`), fixed/manual modes (`--gain` other than auto, `--cell` non-auto,
+`--fixed-gain`, non-flat `--drive`, `--clean-ds`), custom tables or containers,
+nonzero `--volume-db`, `--record-eq-json`, fine fit (`--record-fit` or an applied
+fine fit), and an applied automatic range fit. A cab asset fallback or forced
+cab off is not evidence of a direct source. A source rail *warning* alone is not
+an exclusion; strict rail/envelope refusals keep their normal behavior. Anything
+unsupported, missing or invalid skips the correction without bypassing validation
+and records a clear skip reason.
+
+The rule uses the report's peak definition exactly: DC bin excluded and dB
+rounded to four decimals. With `peak_db = round(max(record[1:]), 4)`:
+
+```text
+cut_db  = max(0, ceil(peak_db - 26.0))
+amp_after = 9567 - cut_db * 700          # nominal 700 Amp units per dB
+makeup_db = min(cut_db, 6)               # nominal cap of +6 dB Rig makeup
+rig_after = 8192 + round(8192 * makeup_db / 12)  # nominal 8192 Rig units per 12 dB
+```
+
+A zero cut makes no edits. If either result falls outside `0..16383`, both writes
+are skipped and the report gives the explicit out-of-range reason (never wrapped,
+clamped or partly applied). Upper and lower rails are not silently traded for one
+another.
+
+The scales are nominal calibration units, not a claim of exact dB linearity.
+The cap restores at most 6 dB of downstream Rig Volume so the user keeps upward
+adjustment room, while very loud sources deliberately play quieter than the NAM;
+this is a source-level tradeoff, not a loudness-normalisation feature. It changes
+only Amp Volume `1280:3` and Rig Volume `513:0` (other `513` entries stay from the
+container) and leaves both Gain fields, DS, cabinet, gate and all profile banks
+unchanged. It protects the targeted later stage only: it does **not** guarantee
+the absence of earlier-filter saturation or clipping.
+
+The JSON report carries an additive `headroom` object with `eligible`, `applied`,
+`reason`, `skip_reason`, `peak_db`, thresholds/cuts/makeup, units, and explicit
+before/requested/after values for both parameters. For example, a corrected
+Rev Blue build reports `peak_db = 36.6841`, `requested_cut_db = 11`,
+`amp_before = 9567 -> amp_after = 1867`, `makeup_db = 6` and
+`rig_before = 8192 -> rig_after = 12288`.
+
 ### Automatic correction for under-driven clean builds
 
 The report’s `far_score` estimates the risk of a large difference from the

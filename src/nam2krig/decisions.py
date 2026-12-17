@@ -1078,6 +1078,300 @@ def hot_clean_eligible(*, mode: str, cell: str, requested_cell: str,
 # The conversion-level bundle and the readable default chain
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Direct-amp headroom correction (ordinary automatic path only)
+# ---------------------------------------------------------------------------
+
+DIRECT_HEADROOM_THRESHOLD_DB = 26.0
+DIRECT_HEADROOM_MAKEUP_CAP_DB = 6
+DIRECT_HEADROOM_AMP_BASE = 9567
+DIRECT_HEADROOM_RIG_BASE = 8192
+DIRECT_HEADROOM_AMP_UNITS_PER_DB = record_ops.VOLUME_UNITS_PER_DB
+DIRECT_HEADROOM_RIG_UNITS_PER_12DB = 8192
+
+
+@dataclass(frozen=True, kw_only=True)
+class DirectHeadroomEvidence:
+    """Eligibility facts for the direct-amp headroom correction.
+
+    The converter derives these from the *original request* and the *final
+    resolved settings* before calling :func:`direct_headroom_decision`. All
+    conditions are deliberately conservative: any unsupported, forced, manual,
+    fallback, custom or refined path skips the correction.
+    """
+
+    automatic_gain: bool = True
+    automatic_cell: bool = True
+    automatic_cab: bool = True
+    builtin_container: bool = True
+    shipped_calibration: bool = True
+    effective_compression: bool = True
+    high_cell: bool = True
+    measured_direct_cab_off: bool = True
+    forced: bool = False
+    fallback_or_retry: bool = False
+    supplied_record: bool = False
+    fixed_or_manual_mode: bool = False
+    custom_record_eq: bool = False
+    fine_fit: bool = False
+    range_fit_applied: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class DirectHeadroomDecision:
+    """Immutable result of the direct-amp headroom decision.
+
+    ``reason`` is a stable machine-readable code and ``skip_reason`` is the
+    human-readable explanation (None only when applied). The before/after
+    values are actual stored values; requested arithmetic targets are retained
+    separately so an out-of-range skip is explicit and never clamped.
+    """
+
+    eligible: bool
+    applied: bool
+    reason: str
+    skip_reason: str | None
+    peak_db: float | None
+    requested_cut_db: int | None
+    applied_cut_db: int
+    makeup_db: int
+    requested_makeup_db: int | None
+    amp_before: int | None
+    amp_requested_after: int | None
+    amp_after: int | None
+    rig_before: int | None
+    rig_requested_after: int | None
+    rig_after: int | None
+    threshold_db: float = DIRECT_HEADROOM_THRESHOLD_DB
+    makeup_cap_db: int = DIRECT_HEADROOM_MAKEUP_CAP_DB
+    amp_units_per_db: int = DIRECT_HEADROOM_AMP_UNITS_PER_DB
+    rig_units_per_12db: int = DIRECT_HEADROOM_RIG_UNITS_PER_12DB
+
+    def as_dict(self) -> dict:
+        """Additive JSON-report object with explicit units and skip reason."""
+        def _delta(before, after):
+            return (after - before) if isinstance(before, int) and isinstance(after, int) else None
+        return {
+            "policy": "direct_amp_headroom/1",
+            "eligible": self.eligible,
+            "applied": self.applied,
+            "reason": self.reason,
+            "skip_reason": self.skip_reason,
+            "peak_db": self.peak_db,
+            "threshold_db": self.threshold_db,
+            "requested_cut_db": self.requested_cut_db,
+            "applied_cut_db": self.applied_cut_db,
+            "makeup_db": self.makeup_db,
+            "requested_makeup_db": self.requested_makeup_db,
+            "makeup_cap_db": self.makeup_cap_db,
+            "amp_before": self.amp_before,
+            "amp_requested_after": self.amp_requested_after,
+            "amp_after": self.amp_after,
+            "rig_before": self.rig_before,
+            "rig_requested_after": self.rig_requested_after,
+            "rig_after": self.rig_after,
+            "amp_units_per_db": self.amp_units_per_db,
+            "rig_units_per_12db": self.rig_units_per_12db,
+            "units": {
+                "peak": "dB",
+                "threshold": "dB",
+                "cut": "dB",
+                "makeup": "dB",
+                "volume_parameters": "14-bit integer parameter units",
+                "amp_volume_units_per_db": self.amp_units_per_db,
+                "rig_volume_units_per_12db": self.rig_units_per_12db,
+            },
+            "amp_volume": {
+                "unit": 1280, "index": 3,
+                "before": self.amp_before, "requested_after": self.amp_requested_after,
+                "after": self.amp_after, "delta_units": _delta(self.amp_before, self.amp_after),
+                "units_per_db": self.amp_units_per_db,
+            },
+            "rig_volume": {
+                "unit": 513, "index": 0,
+                "before": self.rig_before, "requested_after": self.rig_requested_after,
+                "after": self.rig_after, "delta_units": _delta(self.rig_before, self.rig_after),
+                "units_per_12db": self.rig_units_per_12db,
+            },
+        }
+
+
+def _is_plain_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _valid_record(record) -> tuple[bool, str | None]:
+    """Validate the arithmetic inputs (DC bin excluded) before any arithmetic."""
+    if record is None:
+        return False, "record is missing"
+    try:
+        values = list(record)[1:]
+    except TypeError:
+        return False, "record is not a sequence"
+    if not values:
+        return False, "record has no non-DC bins"
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False, "record contains a non-numeric bin"
+        if not math.isfinite(float(value)):
+            return False, "record contains a non-finite bin"
+    return True, None
+
+
+def direct_headroom_decision(record, *, amp_before, rig_before,
+                             requested_ds, resolved_ds,
+                             evidence: DirectHeadroomEvidence | None = None,
+                             volume_trim_db: object = 0.0) -> DirectHeadroomDecision:
+    """Pure direct-amp headroom policy decision.
+
+    Applies only to the ordinary automatic high-cell compression path with a
+    measured direct source, built-in container, shipped table, DS 14336,
+    Amp Volume 9567 and Rig Volume 8192.  The fixed rule is::
+
+        peak_db = round(max(record[1:]), 4)
+        cut_db = max(0, ceil(peak_db - 26.0))
+        amp_after = amp_before - cut_db * 700
+        makeup_db = min(cut_db, 6)
+        rig_after = rig_before + round(8192 * makeup_db / 12)
+
+    No exception is raised for unsupported/missing/invalid evidence: the
+    correction is skipped, both writes are withheld, and an explicit reason
+    is returned.  If either computed value is outside 0..16383 both writes
+    are skipped (never wrapped or clamped).
+    """
+    ev_ok = evidence is not None
+    a_ok = _is_plain_int(amp_before) and 0 <= amp_before <= 16383
+    r_ok = _is_plain_int(rig_before) and 0 <= rig_before <= 16383
+    rec_ok, rec_problem = _valid_record(record)
+    trim_ok = (not isinstance(volume_trim_db, bool)
+               and isinstance(volume_trim_db, (int, float))
+               and math.isfinite(float(volume_trim_db)))
+    ds_ok = _is_plain_int(requested_ds) and _is_plain_int(resolved_ds)
+
+    if not ev_ok or not rec_ok or not a_ok or not r_ok or not trim_ok or not ds_ok:
+        problems = []
+        if not ev_ok:
+            problems.append("eligibility evidence is missing")
+        if not rec_ok:
+            problems.append(rec_problem)
+        if not a_ok:
+            problems.append("Amp Volume 1280:3 before value is missing or invalid")
+        if not r_ok:
+            problems.append("Rig Volume 513:0 before value is missing or invalid")
+        if not trim_ok:
+            problems.append("volume trim value is missing or non-finite")
+        if not ds_ok:
+            problems.append("DS requested/resolved evidence is missing or invalid")
+        return DirectHeadroomDecision(
+            eligible=False, applied=False,
+            reason="missing_evidence" if not ev_ok else "invalid_evidence",
+            skip_reason="; ".join(problems),
+            peak_db=None, requested_cut_db=None, applied_cut_db=0, makeup_db=0,
+            requested_makeup_db=None,
+            amp_before=amp_before if a_ok else None, amp_requested_after=None,
+            amp_after=amp_before if a_ok else None,
+            rig_before=rig_before if r_ok else None, rig_requested_after=None,
+            rig_after=rig_before if r_ok else None,
+        )
+
+    ev = evidence
+    peak_db = record_ops.record_peak_db(record)
+    requested_cut = max(0, math.ceil(peak_db - DIRECT_HEADROOM_THRESHOLD_DB))
+    requested_makeup = min(requested_cut, DIRECT_HEADROOM_MAKEUP_CAP_DB)
+
+    failures: list[tuple[str, str]] = []
+    if not ev.automatic_gain:
+        failures.append(("manual_gain", "original Gain selection was not automatic"))
+    if not ev.automatic_cell:
+        failures.append(("manual_cell", "original cell selection was not automatic"))
+    if not ev.automatic_cab:
+        failures.append(("manual_cab", "original cabinet selection was not automatic"))
+    if not ev.builtin_container:
+        failures.append(("custom_container", "custom container is excluded"))
+    if not ev.shipped_calibration:
+        failures.append(("custom_calibration", "custom calibration table is excluded"))
+    if ev.forced:
+        failures.append(("forced", "forced conversion is excluded"))
+    if ev.fallback_or_retry:
+        failures.append(("fallback_or_retry", "fallback/retry path is excluded"))
+    if ev.supplied_record:
+        failures.append(("supplied_record", "supplied record path is excluded"))
+    if ev.fixed_or_manual_mode:
+        failures.append(("fixed_or_manual_mode", "fixed/manual mode is excluded"))
+    if ev.custom_record_eq:
+        failures.append(("custom_record_eq", "custom record EQ is excluded"))
+    if ev.fine_fit:
+        failures.append(("fine_fit", "fine fit is excluded"))
+    if ev.range_fit_applied:
+        failures.append(("range_fit_applied", "applied automatic range fit is excluded"))
+    if float(volume_trim_db) != 0.0:
+        failures.append(("nonzero_volume_trim", "nonzero explicit volume trim is excluded"))
+    if not ev.effective_compression:
+        failures.append(("not_compression_mode", "effective Gain mode is not compression"))
+    if not ev.high_cell:
+        failures.append(("not_high_cell", "final cell is not the high cell"))
+    if resolved_ds != 14336 or requested_ds != 14336:
+        failures.append(("ds_not_14336",
+                         f"requested/resolved DS is not 14336 ({requested_ds}/{resolved_ds})"))
+    if not ev.measured_direct_cab_off:
+        failures.append(("cab_not_measured_direct",
+                         "source was not measured direct with cabinet off; a cab asset "
+                         "fallback or forced cab off is not evidence"))
+    if amp_before != DIRECT_HEADROOM_AMP_BASE:
+        failures.append(("amp_volume_not_9567",
+                         f"Amp Volume 1280:3 is {amp_before}, not {DIRECT_HEADROOM_AMP_BASE}"))
+    if rig_before != DIRECT_HEADROOM_RIG_BASE:
+        failures.append(("rig_volume_not_8192",
+                         f"Rig Volume 513:0 is {rig_before}, not {DIRECT_HEADROOM_RIG_BASE}"))
+
+    if failures:
+        return DirectHeadroomDecision(
+            eligible=False, applied=False, reason=failures[0][0],
+            skip_reason="; ".join(text for _, text in failures),
+            peak_db=peak_db, requested_cut_db=requested_cut, applied_cut_db=0,
+            makeup_db=0, requested_makeup_db=requested_makeup,
+            amp_before=amp_before, amp_requested_after=None, amp_after=amp_before,
+            rig_before=rig_before, rig_requested_after=None, rig_after=rig_before,
+        )
+
+    if requested_cut == 0:
+        return DirectHeadroomDecision(
+            eligible=True, applied=False, reason="below-threshold",
+            skip_reason=(f"peak {peak_db:.4f} dB is at or below the "
+                         f"{DIRECT_HEADROOM_THRESHOLD_DB:.4f} dB threshold; zero cut, no edits"),
+            peak_db=peak_db, requested_cut_db=0, applied_cut_db=0, makeup_db=0,
+            requested_makeup_db=0,
+            amp_before=amp_before, amp_requested_after=amp_before, amp_after=amp_before,
+            rig_before=rig_before, rig_requested_after=rig_before, rig_after=rig_before,
+        )
+
+    amp_proposed = amp_before - requested_cut * DIRECT_HEADROOM_AMP_UNITS_PER_DB
+    rig_proposed = rig_before + int(round(
+        DIRECT_HEADROOM_RIG_UNITS_PER_12DB * requested_makeup / 12.0))
+    out_of_range = []
+    if not (0 <= amp_proposed <= 16383):
+        out_of_range.append(f"Amp Volume 1280:3 {amp_proposed} outside 0..16383")
+    if not (0 <= rig_proposed <= 16383):
+        out_of_range.append(f"Rig Volume 513:0 {rig_proposed} outside 0..16383")
+    if out_of_range:
+        return DirectHeadroomDecision(
+            eligible=True, applied=False, reason="out_of_range",
+            skip_reason="out of range; both writes skipped: " + "; ".join(out_of_range),
+            peak_db=peak_db, requested_cut_db=requested_cut, applied_cut_db=0,
+            makeup_db=0, requested_makeup_db=requested_makeup,
+            amp_before=amp_before, amp_requested_after=amp_proposed, amp_after=amp_before,
+            rig_before=rig_before, rig_requested_after=rig_proposed, rig_after=rig_before,
+        )
+
+    return DirectHeadroomDecision(
+        eligible=True, applied=True, reason="applied", skip_reason=None,
+        peak_db=peak_db, requested_cut_db=requested_cut, applied_cut_db=requested_cut,
+        makeup_db=requested_makeup, requested_makeup_db=requested_makeup,
+        amp_before=amp_before, amp_requested_after=amp_proposed, amp_after=amp_proposed,
+        rig_before=rig_before, rig_requested_after=rig_proposed, rig_after=rig_proposed,
+    )
+
+
 @dataclass(frozen=True, kw_only=True)
 class OperatingPoint:
     """What one conversion decided, captured at the decision points.
