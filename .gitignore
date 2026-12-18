@@ -13,6 +13,13 @@ out/
 *.kipr
 *.kpreset
 
+# The first-party generated synthetic cabinet assets are shipped and must be
+# staged by a normal `git add`; all other cabinet presets remain user-supplied.
+!fixtures/cabs/
+fixtures/cabs/*
+!fixtures/cabs/synthetic-generic-4x12-v1.kpreset
+!fixtures/cabs/synthetic-flat-control.kpreset
+
 # Converter reports, cached audio and temporary rigs outside out/
 *.krig.json
 *.krig.provenance.txt

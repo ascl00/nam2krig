@@ -47,7 +47,7 @@ LEGACY_SCHEMAS = ("nam-krig-char/1", "nam-krig-char/2", "nam-krig-char/3",
 DEFAULT_DS = 14336   # 4 dB less DistortionSense than the rail: the owner's hardware noise floor
 DRIVE_FLAT = "flat"
 #: The compiled cab asset `--cab auto` ships when it is on disk (else the first preset row).
-DEFAULT_CAB_ASSET = "Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
+DEFAULT_CAB_ASSET = "synthetic-generic-4x12-v1.kpreset"
 DEFAULT_GUARDS = {"model_transfer_d_max_db": 6.0,
                   "record_mean_shift_max_db": 4.0,
                   "record_rms_dist_max_db": 8.0}
@@ -399,10 +399,13 @@ def _default_cab_preset_from_raw(raw: dict, ds: int,
                                  asset_root: Path | None = None) -> Path | None:
     """The compiled cab asset `--cab auto` ships: `DEFAULT_CAB_ASSET`, else the first preset row.
 
-    Returns None when the asset file is **not on disk** (a public checkout does not carry the
-    cabinet presets: they are user-supplied assets, like the reference DI). `auto` then builds a
-    Direct-Amp rig with the model's own cabinet baked into the record, which is the valid path for
-    a cabinet-in NAM; an explicit `--cab on --cab-preset` still refuses a missing asset.
+    Public checkouts carry both generated first-party presets
+    (`synthetic-generic-4x12-v1.kpreset` and `synthetic-flat-control.kpreset`), so the default
+    normally resolves on disk. Returns None when the selected preset row or its asset file is
+    **not on disk** (for example a checkout missing the shipped fixture or an older table naming
+    a user-supplied preset). `auto` then builds a Direct-Amp rig with the model's own cabinet
+    baked into the record, which is the valid path for a cabinet-in NAM; an explicit `--cab on
+    --cab-preset` still refuses a missing or incompatible asset instead of substituting one.
     """
     rows = [r for r in (raw.get("cabs") or []) if r.get("kind") == "preset"]
     if not rows:

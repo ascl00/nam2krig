@@ -31,6 +31,15 @@ the selected controls. Additional rows describe cabinet presets, drive
 filters and how output changes with Gain. Conversion reads these measurements
 without running the device or searching for settings.
 
+The shipped cabinet rows cover the generated first-party
+`synthetic-generic-4x12-v1.kpreset` preset and the generated
+`synthetic-flat-control.kpreset` control at every DS rung. `tools/synthetic_cabinet.py`
+reproduces those preset files byte-for-byte from the sanitized
+`tools/synthetic_cabinet_manifest.json`; it does not measure calibration. The
+cabinet contribution rows and fine responses in the table were measured offline
+and are frozen separately. Legacy third-party cabinet presets and their rows are
+not bundled.
+
 `--table` selects another compiled table. Its sample rate must match `--rate`.
 The table compiler and the tools used to render rigs for evaluation are
 outside this repository.
@@ -57,8 +66,11 @@ The player does not interpolate those 256 bins linearly: it synthesises a
 minimum-phase FIR from the log-magnitude curve. The default record is still the
 point-sampled target above. An opt-in experiment, `--record-fit`, fits the 256
 record values against a finer target (1/12 octave, 60 Hz–15 kHz) through that
-response model, using the table's compiled fine flat response
-(`p_flat_fine_db`) and the measured lowest-bin response. In a 12-item blind
+response model, using the per-Gain fine flat response (`p_flat_fine_db`), the
+cabinet asset's measured fine response (`cab_response_fine_db`, added when the
+cabinet is on) and the measured lowest-bin response. If a requested cabinet
+asset has no fine response at the selected DS rung, `--record-fit` refuses
+visibly instead of silently skipping the refinement. In a 12-item blind
 listening pack the ear found the difference small and did not prefer it
 (resolved old 5 / new 3 / no preference 4), so it is not the default.
 
@@ -169,10 +181,10 @@ the 16383 rows — the missing rung's rows are now measured (`gain_flat_ds[12288
 
 | Mode | Result |
 |---|---|
-| `--cab auto` | Detect whether the model includes a cabinet. Use the default swappable preset for cabinet models and Direct Amp otherwise. |
+| `--cab auto` | Detect whether the model includes a cabinet. Use the shipped generated swappable preset for cabinet models and Direct Amp otherwise. |
 | `--cab off` | Put the full response in the amp record and disable the cabinet module. |
-| `--cab on --cab-preset PATH` | Enable the specified compiled cabinet preset. |
-| `--cab flat` | Enable the cabinet module with the compiled flat preset. |
+| `--cab on --cab-preset PATH` | Enable the specified compiled cabinet preset (missing, changed or uncompiled assets are refused). |
+| `--cab flat` | Enable the cabinet module with the shipped generated `synthetic-flat-control.kpreset` asset. |
 
 Automatic detection compares power at 5–10 kHz with power at 1–3 kHz,
 adjusted for the model’s gain. A residual at or below −6 dB indicates a
@@ -185,11 +197,13 @@ preset’s contribution when deriving the amp record. It cannot recover the
 original cabinet IR from a combined capture. If the result sounds too bright
 or dark, compare it with `--cab off` on the same model.
 
-The [preset inventory](../fixtures/README.md) lists compatible files.
-The converter checks the preset SHA-256 and cabinet blocks. A missing local
-preset or changed file causes a refusal. Where a matching DistortionSense
-row is absent, the converter can combine a reference row with the table’s
-measured cabinet path offset. If neither is available, it refuses the build.
+The [preset inventory](../fixtures/README.md) lists compatible files and the
+preset regeneration command. The converter checks the preset SHA-256 and
+cabinet blocks. A missing local preset or changed file causes a refusal, and an
+explicitly requested legacy or unknown preset is refused rather than replaced
+with the synthetic default. Where a matching DistortionSense row is absent, the
+converter can combine a reference row with the table’s measured cabinet path
+offset. If neither is available, it refuses the build.
 
 ### Dynamics, drive and EQ
 
@@ -499,7 +513,7 @@ pairs. Compare both versions if the result sounds overdriven.
 
 ## Reproducing the calibration build
 
-With the reference DI and the private Mesa 1 test model, run this from the
+With the reference DI and the public Mesa 1 test model, run this from the
 repository root to isolate the fixed high cell and Direct Amp response.
 
 ```sh
@@ -509,8 +523,8 @@ python3 nam_to_krig.py --nam "fixtures/Mesa 1.nam" --out out/mesa-fixed.krig \
 
 For a repeatability check, rerun with a different output filename and compare
 the rig bytes. Keep the renderer, input files, table and template identical.
-For a comparison with automatic selection, omit the four overrides and supply
-the default cabinet preset.
+For a comparison with automatic selection, omit the four overrides; the shipped
+default cabinet asset is used when the model is cabinet-in.
 
 The following acceptance measurements are from offline renders of the
 fixed calibration build. The converter’s read-back check verifies encoding

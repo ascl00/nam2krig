@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from nam2krig.krig_events import KrigParseError, parse_events, parse_krig_events  # noqa: E402
 
 CONTAINER = ROOT / "fixtures/reference.rig"
-CAB_PRESET = ROOT / "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
+CAB_PRESET = ROOT / "fixtures/cabs/synthetic-generic-4x12-v1.kpreset"
 
 
 class KrigEventsTest(unittest.TestCase):

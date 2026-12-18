@@ -50,18 +50,22 @@ affects the result.
 ## Usage
 
 Run from the repository root with a 44.1 or 48 kHz NAM model.
-For a first conversion without any cabinet presets, use Direct Amp mode.
+Automatic cabinet selection is the default for a cabinet-in source and uses the
+shipped generated C80 cabinet asset.
 
-A complete example with a public model (the [Mesa Dual](https://www.tone3000.com/tones/mesa-dual--74661)
-tone by gotzonxxl, model **Mesa 1**) — download the `.nam` from that page, then:
+A complete example with a public cabinet-in model (the
+[Mesa Dual](https://www.tone3000.com/tones/mesa-dual--74661) tone by gotzonxxl,
+model **Mesa 1**) — download the `.nam` from that page, then:
 
 ```sh
 python3 fetch_reference_di.py
-python3 nam_to_krig.py --nam "Mesa 1.nam" --out out/mesa1.krig --cab off
+python3 nam_to_krig.py --nam "Mesa 1.nam" --out out/mesa1.krig
 ```
 
-That is the whole distance from a fresh checkout to a playable rig, with no
-private assets.
+That is the whole distance from a fresh checkout to a playable rig with a
+swappable cabinet, with no private or third-party preset assets.
+
+For a Direct Amp rig instead, pass `--cab off`:
 
 ```sh
 python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig --cab off
@@ -71,12 +75,17 @@ This keeps the model’s entire tone in the amp section. If the model already
 includes a cabinet, its sound stays baked in.
 
 For automatic cabinet selection, omit `--cab off`. If the converter detects a
-cabinet it will use the matching Mesa Boogie preset from the
-[fixture list](fixtures/README.md) to create a swappable cabinet — but those
-presets are user-supplied and are **not** distributed with this repository. When
-the preset is absent, automatic mode falls back to a Direct Amp rig with the
-model's cabinet baked into the record and prints why. An explicit
-`--cab on --cab-preset PATH` still refuses a missing or mismatched asset.
+cabinet it uses the generated first-party `synthetic-generic-4x12-v1.kpreset`
+asset to create a swappable cabinet. `--cab flat` uses the generated
+`synthetic-flat-control.kpreset` control asset. Both are reproduced
+byte-for-byte by `tools/synthetic_cabinet.py` from the sanitized
+`tools/synthetic_cabinet_manifest.json` (see the [fixture guide](fixtures/README.md#cabinets));
+the generator creates the preset files, while the cabinet calibration rows in
+`char/table.json` are measured offline and frozen separately. No third-party
+preset is needed. When a compiled asset or row is absent, automatic mode falls
+back to a Direct Amp rig with the model's cabinet baked into the record and
+prints why. An explicit `--cab on --cab-preset PATH` still refuses a missing,
+changed or uncompiled asset instead of substituting another one.
 
 If you want a cabinet of your own, an impulse response downloaded from TONE3000
 can be imported into Kemper Rig Manager, saved as a cabinet preset and loaded
@@ -132,10 +141,14 @@ Tests that need unavailable fixtures are skipped.
 The rig container is assembled from `char/rig_defaults.json`, which records how
 each default was obtained (`provenance` in that file): values come from publicly
 distributed rig files parsed with this repository's own reader, or from the
-project's own hardware exports. No Kemper firmware, factory rig, cabinet preset
-or third-party model is bundled. The characterisation table
-(`char/table.json`) holds measurements made by this project; the cabinet rows
-name user-supplied presets by hash and are not shipped.
+project's own hardware exports. No Kemper firmware, factory rig, third-party
+cabinet preset or third-party model is bundled; the default synthetic cabinet
+and flat-control assets are generated first-party by this project from a
+sanitized manifest (`tools/synthetic_cabinet.py`), which regenerates the preset
+bytes but does not measure calibration. The characterisation table
+(`char/table.json`) holds measurements made by this project; its cabinet rows
+cover the two shipped generated assets by hash. Legacy third-party presets and
+their rows are not shipped.
 
 ## Disclaimer
 

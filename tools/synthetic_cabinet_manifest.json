@@ -1,0 +1,93 @@
+{
+ "schema": "nam-krig-synthetic-preset/1",
+ "preset_version": "synthetic-generic-4x12-v1",
+ "status": "shipped synthetic cabinet preset asset; generation manifest only (calibration rows are measured offline and frozen in char/table.json)",
+ "provenance": {
+  "origin": "Original analytic smooth speaker response created for this project; no third-party cabinet bytes, path, hash or derived curve were used.",
+  "note": "This manifest is the public sanitized input for tools/synthetic_cabinet.py generate-preset. It reproduces the shipped preset and flat-control bytes, not the measured calibration rows."
+ },
+ "asset": {
+  "filename": "synthetic-generic-4x12-v1.kpreset",
+  "title": "Synthetic Generic 4x12 v1",
+  "comment": "Original analytic smooth speaker response; generated neutral 0x41",
+  "metadata": {
+   "format": "2",
+   "author": "OpenCode research Task 46 (synthetic, original)",
+   "date": "2026-12-18",
+   "time": "00:00:00"
+  },
+  "flat_control": {
+   "filename": "synthetic-flat-control.kpreset",
+   "title": "Synthetic Flat Control",
+   "comment": "Flat synthetic control for routing checks"
+  }
+ },
+ "curve": {
+  "sample_rate": 44100,
+  "bins": 256,
+  "bin_hz": "k * 44100/512 for k=1..255; bin 0 is the flat DC placeholder (0 dB)",
+  "gain_unit": "1/128 (legacy record flat unit)",
+  "low_rolloff": {
+   "fc_hz": 80.0,
+   "order": 4
+  },
+  "bass_resonance": {
+   "centre_hz": 110.0,
+   "width_octaves": 0.55,
+   "gain_db": 3.0
+  },
+  "mid_voicing": {
+   "centre_hz": 1300.0,
+   "width_octaves": 1.0,
+   "gain_db": 1.5
+  },
+  "upper_rolloff": {
+   "fc_hz": 4000.0,
+   "order": 4
+  },
+  "normalization_hz": 1000.0,
+  "bounds_db": [
+   -36.0,
+   6.0
+  ],
+  "formulas": {
+   "low_rolloff": "-10*log10(1 + (fc/f)^order) dB",
+   "bass_resonance": "+gain_db * exp(-0.5*(log2(f/centre)/width_octaves)^2) dB",
+   "mid_voicing": "+gain_db * exp(-0.5*(log2(f/centre)/width_octaves)^2) dB",
+   "upper_rolloff": "-10*log10(1 + (f/fc)^order) dB",
+   "normalization": "shift so raw analytic D(normalization_hz) = 0 dB, then clamp to bounds_db"
+  }
+ },
+ "blocks": {
+  "header_0x31": [
+   0.5,
+   -1.0,
+   -1.0,
+   -1.0
+  ],
+  "header_0x41": [
+   0.5,
+   -1.0,
+   -1.0,
+   -1.0
+  ],
+  "seeds": [
+   39,
+   83
+  ],
+  "companion_0x41": "explicitly generated neutral flat legacy record (same header/seeds, FLAT_UNIT for all 256 bins)",
+  "only_banks": [
+   "0x31",
+   "0x41"
+  ]
+ },
+ "expected_outputs": {
+  "preset_sha256": "99cb45d657e8f19fffb1789f9cd9b6a2efb5e9a4184e57ce54da6c89bd003109",
+  "preset_bytes": 1385,
+  "flat_control_sha256": "551fa96ea2158b376b670971c399af11a0fefb1d7c91098f4fd1bbbb24737496",
+  "block_0x31_md5": "6caea6167c71d3fbcf4c979d58c5f4ac",
+  "block_0x41_md5": "67e9e180256c163c21bbe5cdbf92f8e7",
+  "readback_max_abs_error_db": 0.014618,
+  "note": "Frozen expected hashes of the Task 46 v1 provisional fixture; generator checks determinism and byte identity against these."
+ }
+}

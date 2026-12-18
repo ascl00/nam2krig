@@ -74,13 +74,17 @@ def build_parser() -> argparse.ArgumentParser:
                                "subtractively, the cab swappable), a cab-out (DI) source "
                                "stays Direct Amp. `off` = Direct Amp (the cab magnitude "
                                "baked into the record); `on` = cab-on with --cab-preset; "
-                               "`flat` = cab-on with a flat cabinet record. When a compiled "
-                               "asset is absent, auto falls back to Direct Amp and says so.")
+                               "`flat` = cab-on with the shipped generated synthetic flat "
+                               "control asset. The default cab-on asset is generated "
+                               "first-party; a missing asset/row makes auto fall back to "
+                               "Direct Amp and say so, while an explicit unknown or changed "
+                               "preset is refused.")
     everyday.add_argument("--cab-preset", type=Path, default=None,
                           help="cabinet .kpreset asset: used by --cab on, and an explicit "
                                "override of the default asset under --cab auto (its sha256 "
-                               "must match a compiled cab row at --ds). The default is "
-                               + DEFAULT_CAB_ASSET)
+                               "must match a compiled cab row at --ds; missing, changed or "
+                               "uncompiled assets are refused). The default is the "
+                               "generated first-party asset " + DEFAULT_CAB_ASSET)
     everyday.add_argument("--volume-db", type=float, default=0.0,
                           help="output level trim: offset the amp's `Volume` (1280:3) by this "
                                "many dB (700 units/dB). A level-only control - it does not "
@@ -185,9 +189,12 @@ def build_parser() -> argparse.ArgumentParser:
                                "not move).")
     research.add_argument("--record-fit", action="store_true",
                           help="experimental: spectrally refine the composed record against "
-                               "the fine band-power grid. Distinct from the **automatic range "
-                               "compensation** every build applies (an over-ceiling record is "
-                               "shifted down and Volume compensated); see docs/CONVERTER.md.")
+                               "the fine band-power grid. A cab-on build needs a measured "
+                               "fine response for that asset at the selected --ds rung, "
+                               "otherwise it refuses visibly. Distinct from the **automatic "
+                               "range compensation** every build applies (an over-ceiling "
+                               "record is shifted down and Volume compensated); see "
+                               "docs/CONVERTER.md.")
     research.add_argument("--fit-record", action="store_true",
                           help="accepted for compatibility: fitting is now the **default** "
                                "(a record above the bank's window is shifted down by the "

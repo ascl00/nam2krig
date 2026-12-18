@@ -310,8 +310,8 @@ class LoadTableTest(unittest.TestCase):
             self.assertEqual(len(cell["p_flat_db"]), 256)
 
 
-CAB_PRESET = ROOT / "fixtures/cabs/MesaOversizedSM57VR2 - 2026-11-26 16-14-52.kpreset"
-FLAT_PRESET = ROOT / "fixtures/cabs/FlatUnityIR48kHz24bi - 2026-11-26 16-13-01.kpreset"
+CAB_PRESET = ROOT / "fixtures/cabs/synthetic-generic-4x12-v1.kpreset"
+FLAT_PRESET = ROOT / "fixtures/cabs/synthetic-flat-control.kpreset"
 
 
 def cab_row(**overrides) -> dict:
@@ -349,7 +349,8 @@ def real_cab_row(kind: str = "preset") -> dict:
             preset.read_bytes()).hexdigest(),
         "blocks": {f"0x{b:02x}": {"bytes": len(blocks[b]),
                                   "md5": hashlib.md5(blocks[b]).hexdigest(),
-                                  "schema": "prof20"} for b in (0x31, 0x41)}})
+                                  "schema": "legacy" if len(blocks[b]) == 524 else "prof20"}
+                   for b in (0x31, 0x41)}})
 
 
 class CabTableTest(unittest.TestCase):
@@ -423,8 +424,8 @@ class CabTableTest(unittest.TestCase):
         table = json.loads(TABLE.read_text())
         wanted = [r for r in table.get("cabs", []) if r.get("kind") == "preset"
                   and int(r.get("ds", 0)) == 8192]
-        if not wanted or not table.get("cab_path"):
-            self.skipTest("no compiled ds-8192 cab row to compare")
+        if not wanted or not (table.get("cab_path") or {}).get("offset_db"):
+            self.skipTest("no legacy cab_path offsets to compose from")
         measured = wanted[0]
         table["cabs"] = [r for r in table["cabs"] if r is not measured]
         with tempfile.TemporaryDirectory() as d:
@@ -561,10 +562,32 @@ class GateTest(unittest.TestCase):
     def test_the_default_gate_is_the_owners_value(self):
         self.assertEqual(converter.DEFAULT_GATE, 10100)
 
-    def test_the_default_asset_is_the_legacy_mesa_cab(self):
-        # measured better than the modern MesaOversizedSM57VR2 on all six tested sources
-        self.assertTrue(nk.DEFAULT_CAB_ASSET.startswith("Mesa Boogie 4x12"),
-                        nk.DEFAULT_CAB_ASSET)
+    def test_the_default_asset_is_the_generated_synthetic_cab(self):
+        self.assertEqual(nk.DEFAULT_CAB_ASSET, "synthetic-generic-4x12-v1.kpreset")
+        self.assertEqual(calibration.DEFAULT_CAB_ASSET, nk.DEFAULT_CAB_ASSET)
+        asset = ROOT / "fixtures" / "cabs" / nk.DEFAULT_CAB_ASSET
+        self.assertTrue(asset.is_file(), asset)
+        self.assertEqual(
+            hashlib.sha256(asset.read_bytes()).hexdigest(),
+            "99cb45d657e8f19fffb1789f9cd9b6a2efb5e9a4184e57ce54da6c89bd003109")
+        table = json.loads(TABLE.read_text())
+        rows = [r for r in table.get("cabs", []) if r.get("kind") == "preset"
+                and (r.get("asset") or {}).get("name") == nk.DEFAULT_CAB_ASSET]
+        self.assertEqual(sorted(int(r["ds"]) for r in rows), sorted(nk.DS_LADDER))
+        blocks = br.asset_banks(asset)
+        for r in rows:
+            self.assertEqual(r["asset"]["sha256"],
+                             hashlib.sha256(asset.read_bytes()).hexdigest())
+            for bank in (0x31, 0x41):
+                self.assertEqual(
+                    r["asset"]["blocks"][f"0x{bank:02x}"]["md5"],
+                    hashlib.md5(blocks[bank]).hexdigest(),
+                    f"ds {r['ds']} bank 0x{bank:02x} readback")
+        self.assertEqual(calibration.default_cab_preset(TABLE, nk.DEFAULT_DS), asset)
+        loaded = calibration.load_cab_row(TABLE, 44100, nk.DEFAULT_DS, "on", asset)
+        self.assertEqual(loaded["asset"]["name"], nk.DEFAULT_CAB_ASSET)
+        self.assertEqual(loaded["asset"]["sha256"],
+                         hashlib.sha256(asset.read_bytes()).hexdigest())
 
     def test_gate_is_the_only_parameter_it_moves(self):
         """`--gate` must write `input/NoiseGate` (1152:3) and nothing else."""
@@ -1850,10 +1873,12 @@ class CabAssetFallbackTest(unittest.TestCase):
             self.assertIsNone(calibration.default_cab_preset(p, 16383))
 
     def test_present_asset_resolves(self):
-        preset = ROOT / "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
+        preset = ROOT / "fixtures/cabs" / calibration.DEFAULT_CAB_ASSET
         if not preset.is_file():
             self.skipTest("cab asset absent")
-        self.assertIsNotNone(calibration.default_cab_preset(TABLE, 16383))
+        got = calibration.default_cab_preset(TABLE, 16383)
+        self.assertIsNotNone(got)
+        self.assertEqual(got.resolve(), preset.resolve())
 
     def test_cab_on_builds_do_not_advise(self):
         far = {"schema": "far-score/1", "score": 0.91, "cut": 0.70,
@@ -2132,3 +2157,69 @@ class HotRowDriveErrorTest(unittest.TestCase):
 
     def test_the_threshold_is_the_documented_one(self):
         self.assertEqual(converter.HOT_DRIVE_ERR_DB, 8.0)
+
+
+@unittest.skipUnless(NAM.is_file() and DI.is_file() and CONTAINER.is_file()
+                     and TABLE.is_file() and nk.NAM_CORE.is_file(),
+                     "fixtures/renderer absent")
+class SyntheticCabinetCliTest(unittest.TestCase):
+    """The shipped synthetic assets work on the patched converter itself."""
+
+    FLAT_SHA = "551fa96ea2158b376b670971c399af11a0fefb1d7c91098f4fd1bbbb24737496"
+
+    def _run(self, d, extra, table=None, sub="run"):
+        d = Path(d)
+        base = d / sub
+        base.mkdir(parents=True, exist_ok=True)
+        out = base / "rig.krig"
+        argv = ["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                "--work", str(base / "work")]
+        if table is not None:
+            argv += ["--table", str(table)]
+        argv += list(extra)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = nk.main(argv)
+        rep_path = Path(str(out) + ".json")
+        report = json.loads(rep_path.read_text()) if rep_path.is_file() else None
+        return rc, buf.getvalue(), out, report
+
+    def test_cab_flat_uses_generated_flat_control_and_banks(self):
+        from nam2krig.krig_events import parse_krig_events
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, out, rep = self._run(d, ["--cab", "flat", "--ds", "14336"])
+            self.assertEqual(rc, 0, text)
+            self.assertTrue(out.is_file())
+            cab = rep["cab"]
+            self.assertEqual(cab["mode"], "flat")
+            self.assertEqual(cab["asset"]["name"], "synthetic-flat-control.kpreset")
+            self.assertEqual(cab["asset"]["sha256"], self.FLAT_SHA)
+            self.assertEqual((rep.get("verify") or {}).get("structure_valid"), True)
+            _, banks = parse_krig_events(str(out))
+            asset = ROOT / "fixtures" / "cabs" / "synthetic-flat-control.kpreset"
+            blocks = br.asset_banks(asset)
+            self.assertEqual(banks[0x31], blocks[0x31])
+            self.assertEqual(banks[0x41], blocks[0x41])
+
+    def test_record_fit_success_and_missing_fine_response_refusal(self):
+        preset = ROOT / "fixtures" / "cabs" / calibration.DEFAULT_CAB_ASSET
+        with tempfile.TemporaryDirectory() as d:
+            rc, text, out, rep = self._run(
+                d, ["--cab", "on", "--cab-preset", str(preset), "--record-fit"],
+                sub="ok")
+            self.assertEqual(rc, 0, text)
+            self.assertTrue((rep.get("record_fine") or {}).get("applied"),
+                            rep.get("record_fine"))
+            self.assertTrue(out.is_file())
+            table = json.loads(TABLE.read_text())
+            table.pop("cab_response_fine_db", None)
+            p = Path(d) / "no_fine.json"
+            p.write_text(json.dumps(table))
+            rc2, text2, out2, rep2 = self._run(
+                d, ["--cab", "on", "--cab-preset", str(preset), "--record-fit"],
+                table=p, sub="refused")
+            self.assertEqual(rc2, 2, text2)
+            self.assertIn("needs an explicit 95-band fine response", text2)
+            self.assertIn("synthetic-generic-4x12-v1.kpreset", text2)
+            self.assertIn("--ds 14336", text2)
+            self.assertFalse(out2.exists())

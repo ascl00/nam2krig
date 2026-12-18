@@ -296,26 +296,41 @@ class TransitionAHotClean(FallbackCase):
     def test_fitted_alternative_kept_when_the_original_builds(self):
         far = {"score": 0.9, "cut": 0.7, "auc": 0.91, "far_advised": True,
                "refine_advised": False}
+        # Same-table control with otherwise identical settings (default build, no
+        # hot-clean alternative). The retained original must be byte-identical to it.
+        control_rc, control_text, control_out = self.run_main()
+        self.assertEqual(control_rc, 0, control_text)
+        compose_cells = []
+
+        def refuse_clean(p_nam, table, cell, cc, gain, cab_add=None, want_fine=True):
+            compose_cells.append(cell)
+            if cell == "clean":
+                raise nk.Refusal("synthetic fitted refusal")
+            return self._real_compose(p_nam, table, cell, cc, gain, cab_add,
+                                      want_fine=want_fine)
+
         with mock.patch.object(fs, "advice", return_value=far), \
              mock.patch.object(converter, "hot_clean_applies", side_effect=self._one_shot_eligible(None)), \
              mock.patch.object(converter, "hot_row_drive_error", return_value=10.0), \
              mock.patch.object(converter, "compose_cell_gain",
-                               side_effect=self._refuse_clean):
+                               side_effect=refuse_clean):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
-        self.assertEqual(self.runs["n"], 1, "original + alternative are attempts in one run")
+        self.assertEqual(self.runs["n"], 2, "control + converted run")
+        self.assertIn("clean", compose_cells, "the fitted alternative was attempted")
         hist = self.attempts(out)
         self.assertEqual(len(hist), 2, hist)
         self.assertEqual(hist[0]["outcome"], "ok", hist[0])
         self.assertTrue(hist[1]["selection"]["hot_alt"], hist[1])
-        self.assertTrue(hist[1]["outcome"].startswith("unavailable:"), hist[1])
+        self.assertEqual(hist[1]["outcome"], "unavailable:compose-rejected", hist[1])
         self.assertIn("fitted clean cell", text)
         self.assertIn("the hot knee row cannot build this source "
                       "(synthetic fitted refusal); keeping the clean-cell build", text)
         rep = json.loads((out.parent / (out.name + ".json")).read_text())
         # task-08 review: a failed alternative never claims to have been applied
         self.assertEqual(rep["hot_clean"], {"applied": False})
-        self.assertEqual(_sha(out), DEFAULT_RIG_SHA, "the viable original is kept byte-identical")
+        self.assertEqual(out.read_bytes(), control_out.read_bytes(),
+                         "the viable original is kept byte-identical to the same-table control")
 
     def test_hot_row_alternative_runs_at_ds_12288(self):
         far = {"score": 0.9, "cut": 0.7, "auc": 0.91, "far_advised": True,

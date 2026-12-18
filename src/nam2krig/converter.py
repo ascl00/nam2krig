@@ -1619,7 +1619,14 @@ def apply_record_refinements(record, *, gain_mode, a_req, fine_spec, p_nam_fine,
                 if (cab_add_fine is not None and len(cab_add_fine) == len(pf)):
                     pf = [x + y for x, y in zip(pf, cab_add_fine)]
                 else:
-                    pf = None
+                    # --record-fit must not silently become a no-op when a cabinet
+                    # asset has no compiled fine-grid response at this rung.
+                    raise Refusal(
+                        f"--record-fit with cabinet asset {cab_row['asset']['name']} "
+                        f"needs an explicit 95-band fine response (cab_response_fine_db) "
+                        f"for that asset at --ds {int(table.get('ds', 0))}; this table "
+                        f"does not carry one. Omit --record-fit or supply the explicit "
+                        f"fine-grid cabinet measurement.")
             if (pf is not None and len(centres) == len(pf) == len(p_nam_fine)
                     and abs(float(table.get("shelf_db", 0.0))) <= 1e-9):
                 level = float(table.get("level_offset_db", 0.0))
