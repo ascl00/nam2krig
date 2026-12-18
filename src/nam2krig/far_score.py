@@ -13,7 +13,7 @@ far class because they describe the *three* mechanisms: an operating point the c
 r_mean / residual), a source whose output does not follow its input (rail_slope), and a transfer that is not
 the calibration's (model_d / crest).
 
-    PYTHONPATH=src python3 -m nam2krig.far_score --fit 30 --r-mean 15 --rail-slope 0.10 --residual 0.3 --crest 4.2 --model-d 9
+    python3 -m nam2krig.far_score --fit 30 --r-mean 15 --rail-slope 0.10 --residual 0.3 --crest 4.2 --model-d 9
 
 The score is **advice, not a verdict**: it was fitted on metric-far labels, and the metric over-calls ~24 % of
 the sources the ear finds usable, so a high score means "further from the source advised", never "refuse".

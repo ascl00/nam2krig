@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  id {edit['id']:>5d} [{edit['index']:>2d}] {edit['before']} -> {edit['after']}"
               f"  (offsets {edit['file_offsets'][0]}, {edit['file_offsets'][1]}){note}")
     if manifest.get("verified"):
-        print(f"  verified: banks identical, only the requested values differ, structure valid")
+        print("  verified: banks identical, only the requested values differ, structure valid")
     if args.manifest:
         args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         print(f"  manifest: {args.manifest}")

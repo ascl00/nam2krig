@@ -15,7 +15,8 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -10,6 +10,10 @@ module; see `nam2krig/converter.py` for the reading order of a conversion.
 
 Exit status: 0 on success, 2 on any refusal (the reason is printed once). A
 refusal whose report is already written exits quietly.
+
+Side effects of a refusal: a source the bank cannot represent is also appended,
+best effort, to a fixed open-case register at <repo>/out/open/refused.json (a
+cross-run triage list, not per-run output; it never changes conversion results).
 """
 
 from __future__ import annotations
@@ -18,26 +22,19 @@ import argparse
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-
-# The package must be importable when this file runs from anywhere: the repo
-# root goes on sys.path before `nam2krig` is imported (the runtime package
-# itself never needs it -- it is imported by name from site-packages installs).
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
-
+# `nam2krig` and `tonekemper` come from the installed package (`pip install -e .`
+# from the repo root); this file contributes no path setup of its own.
 from nam2krig import calibration                      # noqa: E402  (table defaults)
 from nam2krig import krig_meta as km                   # noqa: E402  (instrument choices)
 from nam2krig import converter                        # noqa: E402  (the pipeline)
-from nam2krig.errors import Refusal, _RefusedSilently  # noqa: E402
+from nam2krig.errors import Refusal, RefusedSilently  # noqa: E402
 from nam2krig.request import (Request, ResolvedPaths,  # noqa: E402,F401  (CLI types)
-                              resolve_paths)
+                              resolve_paths,
+                              NAM_CORE, SHIPPED_TABLE,   # noqa: E402,F401  (re-exported
+                              DEFAULT_DI, DEFAULT_PROBE)  # noqa: E402,F401   names)
 
-#: Where the NAM core renderer lives by default (build it from the vendor submodule).
-NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
-DEFAULT_DI = ROOT / "fixtures/di441.wav"
-DEFAULT_TABLE = ROOT / "char/table.json"
-DEFAULT_PROBE = ROOT / "fixtures/probe.wav"
+#: Repo-relative defaults the parser offers; single owner is `nam2krig.request`.
+DEFAULT_TABLE = SHIPPED_TABLE
 
 # Re-exported defaults the parser offers and the public surface names.
 DEFAULT_DS = calibration.DEFAULT_DS
@@ -160,11 +157,11 @@ def build_parser() -> argparse.ArgumentParser:
                                "and falls back to the legacy chain where it cannot compose; "
                                "`compression`, `h3`, `map` and `flat` select those strategies "
                                "directly (legacy ones kept for reproducible builds).")
-    research.add_argument("--hot-clean", action="store_true", default=True,
+    research.add_argument("--hot-clean", action=argparse.BooleanOptionalAction, default=True,
                           help="with --cell auto, retry clean builds scoring above the cut on "
-                               "the hot knee row (experimental; enabled by default).")
-    research.add_argument("--no-hot-clean", dest="hot_clean", action="store_false",
-                          help="keep the selected clean cell regardless of score.")
+                               "the hot knee row (experimental; enabled by default; "
+                               "--no-hot-clean keeps the selected clean cell regardless of "
+                               "score).")
     research.add_argument("--hot-clean-cut", type=float, default=0.7,
                           help="far-build score at which --hot-clean switches the cell "
                                "(default 0.70; experimental).")
@@ -196,11 +193,11 @@ def build_parser() -> argparse.ArgumentParser:
                                "record is shifted down and Volume compensated); see "
                                "docs/CONVERTER.md.")
     research.add_argument("--fit-record", action="store_true",
-                          help="accepted for compatibility: fitting is now the **default** "
+                          help="deprecated and does nothing: range fitting is the **default** "
                                "(a record above the bank's window is shifted down by the "
                                "minimum, with the same amount added to amp Volume, so the "
                                "level is held); use --strict-record to refuse instead. This "
-                               "flag changes nothing.")
+                               "flag will be removed in a future release.")
     research.add_argument("--table", type=Path, default=DEFAULT_TABLE)
     research.add_argument("--probe", type=Path, default=DEFAULT_PROBE)
     research.add_argument("--rate", type=int, default=44100)
@@ -220,6 +217,10 @@ def parse_request(argv=None) -> Request:
     this object.
     """
     ns = build_parser().parse_args(argv)
+    if ns.fit_record:
+        print("WARNING: --fit-record is deprecated and does nothing (range fitting is the "
+              "default; use --strict-record to refuse instead). It will be removed in a "
+              "future release.", file=sys.stderr)
     return Request(
         nam=ns.nam, di=ns.di, probe=ns.probe, table=ns.table,
         container=ns.container, cab_preset=ns.cab_preset,
@@ -255,7 +256,7 @@ def main(argv=None):
     args_list = list(sys.argv[1:] if argv is None else argv)
     try:
         return _run(args_list)
-    except _RefusedSilently:
+    except RefusedSilently:
         return 2
     except Refusal as exc:
         print(f"REFUSED: {exc}")

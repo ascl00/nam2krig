@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nam2krig"
+version = "0.1.0"
+description = "Convert a Neural Amp Modeler (.nam) model into a Kemper .krig rig."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = ["numpy"]
+
+[project.urls]
+Repository = "https://github.com/ascl00/nam2krig"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+# Bare `python -m pytest` must not wander into the ignored out/research/ tree.
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = ["vendor", "out", "handover"]
+
+[tool.ruff.lint]
+# The house ruleset: pyflakes + pycodestyle + warnings + bugbear + pyupgrade + simplify.
+select = ["E", "W", "F", "B", "UP", "SIM"]
+ignore = [
+    # Module-level setup (ROOT/fixture paths) precedes imports across the CLI and
+    # tests by design; the inline `# noqa: E402` marks stay for readers.
+    "E402",
+    # raise-from and zip-strict are worth adopting later, but touching every
+    # except/zip site now would bury the review in churn; tracked separately.
+    "B904",
+    "B905",
+]

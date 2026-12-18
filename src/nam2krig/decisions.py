@@ -192,7 +192,6 @@ def gain_from_h3(law: dict, h3_target: float, offset: float,
         hit = _invert_segment(sub, target)
         if hit is not None:
             a, b, t = hit
-            ya, yb = a["A_mean_db"], b["A_mean_db"]
             gain = a["gain"] + t * (b["gain"] - a["gain"])
             spread = a["spread_db"] + t * (b["spread_db"] - a["spread_db"])
             cost = {k: round(a["fr_cost_db"][k]

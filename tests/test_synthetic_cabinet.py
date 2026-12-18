@@ -12,8 +12,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
 
 from nam2krig import build_rig as br  # noqa: E402
 from nam2krig import calibration  # noqa: E402

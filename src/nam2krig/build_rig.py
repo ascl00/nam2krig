@@ -56,8 +56,8 @@ import argparse
 import hashlib
 import json
 import math
-import sys
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -470,7 +470,7 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
                                  "bins/header/seeds must not be set")
             if plan.template != TABLE_COMPUTED:
                 raise BuildError(f"{label}: an asset bank does not take a template")
-            block = _retry(lambda: asset_bank(plan.source, bank))
+            block = _retry(partial(asset_bank, plan.source, bank))
             sources[bank] = ("block", block)
             expected[bank] = block
             provenance[bank] = PROV_ASSET
@@ -487,7 +487,7 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
             if plan.bins is not None or plan.header is not None or plan.seeds is not None:
                 raise BuildError(f"{label}: a copied bank takes the whole block; "
                                  "bins/header/seeds must not be set")
-            block = _retry(lambda: dcr.cab_block(src, bank))
+            block = _retry(partial(dcr.cab_block, src, bank))
             sources[bank] = ("block", block)
             expected[bank] = block
             provenance[bank] = PROV_TRANSPLANT
@@ -511,10 +511,11 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
                              f"{[round(float(v), 6) for v in (plan.header or NEUTRAL_HEADER)]}, "
                              f"seeds {list(plan.seeds or NEUTRAL_SEEDS)})")
         else:
-            template = (_retry(lambda: dcr.cab_block(
-                Path(plan.source) if plan.source is not None else reference, bank))
-                if plan.template == TABLE_SOURCE else
-                _retry(lambda: dcr.cab_block(container, bank)))
+            template = (_retry(partial(dcr.cab_block,
+                                       Path(plan.source) if plan.source is not None else reference,
+                                       bank))
+                        if plan.template == TABLE_SOURCE else
+                        _retry(partial(dcr.cab_block, container, bank)))
             block = encode_record(template, plan.bins, header=plan.header, seeds=plan.seeds)
             provenance[bank] = PROV_TRANSPLANT
             origins[bank] = f"transplant(derive template={plan.template} 0x{bank:02x})"
@@ -575,7 +576,7 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
     for bank in BANKS:
         label = f"0x{bank:02x}"
         try:
-            built_block = _retry(lambda: dcr.cab_block(out, bank))
+            built_block = _retry(partial(dcr.cab_block, out, bank))
         except Exception as exc:                                  # noqa: BLE001
             raise BuildError(f"{label}: written rig does not carry the bank: {exc}") from exc
         plan = plans[bank]
@@ -670,7 +671,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     banks = [args.bank] if args.bank is not None else list(BANKS)
     for bank in banks:
-        block = _retry(lambda: dcr.cab_block(args.rig, bank))
+        block = _retry(partial(dcr.cab_block, args.rig, bank))
         schema, _start, words = bpk.block_layout(block)
         values = decode_bank_words(block, bank)
         print(f"0x{bank:02x}: {len(block)} B, disc {block[0]}, {words} words, "

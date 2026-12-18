@@ -23,7 +23,7 @@ of a full default Mesa 1 conversion.
 
 Run standalone with::
 
-    PYTHONPATH=src python3 -m nam2krig.gen_container --out container.krig
+    python3 -m nam2krig.gen_container --out container.krig
 """
 
 from __future__ import annotations

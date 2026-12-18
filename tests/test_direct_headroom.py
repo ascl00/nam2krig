@@ -12,9 +12,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import importlib.util
-import io
 import json
-import math
 import sys
 import tempfile
 import unittest
@@ -22,8 +20,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
 
 from nam2krig import calibration, converter, decisions, gen_container, measurements
 from nam2krig import krig_events, record as record_ops

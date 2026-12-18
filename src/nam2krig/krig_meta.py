@@ -12,8 +12,8 @@ walks the track exactly as `tonekemper.formats` does, so the result re-inspects 
 A template rig's string slots are exactly what the Profiler displays; the converter
 fills them from the NAM's own metadata.
 
-    PYTHONPATH=src python3 -m nam2krig.krig_meta --rig out.krig --show
-    PYTHONPATH=src python3 -m nam2krig.krig_meta --rig out.krig --set 1="Mesa 1" --set 2="gotzonxxl"
+    python3 -m nam2krig.krig_meta --rig out.krig --show
+    python3 -m nam2krig.krig_meta --rig out.krig --set 1="Mesa 1" --set 2="gotzonxxl"
 """
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ def set_strings(path: pathlib.Path, values: dict[int, str], *,
                 instrument: str | None = None) -> dict[int, str]:
     path = pathlib.Path(path)
     data = path.read_bytes()
-    head, body = data[:TRACK_START], data[TRACK_START:]
+    head = data[:TRACK_START]
     evs = walk(path)
     if not evs:
         raise ValueError(f"{path.name}: no track events found")
@@ -151,7 +151,7 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 
-def nam_strings(meta: dict, nam: Path, table: dict, rate: int,
+def nam_strings(meta: dict, nam: pathlib.Path, table: dict, rate: int,
                 cab_asset: str | None = None) -> dict[int, str]:
     """The container's string slots, filled from the NAM's metadata (slot addresses follow the container format).
 

@@ -152,7 +152,6 @@ def refine_record(record_db, target_fine_db, weights_db, freqs, rate: int,
     ridge = r[1:] - r0[1:]
     fit_ss0 = float(np.sum(e * e))
     obj = float(fit_ss0 + lam * np.sum(ridge * ridge))
-    obj0 = obj
 
     def jacobian(H, R):
         # variables are r[1..255] (255 columns)

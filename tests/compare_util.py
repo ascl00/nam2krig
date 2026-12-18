@@ -31,7 +31,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 
 from nam2krig import krig_meta  # noqa: E402
 from nam2krig.krig_events import parse_events, parse_krig_events  # noqa: E402

@@ -30,7 +30,6 @@ key, matching how a rig stores one block per unit/bank.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 MANUFACTURER = b"\x00\x20\x33"
 

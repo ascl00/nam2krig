@@ -8,11 +8,9 @@ the two distinctly named fit operations, and the capability distinctions.
 from __future__ import annotations
 
 import contextlib
-import contextlib
 import copy
 import importlib.util
 import io
-import json
 import sys
 import tempfile
 import unittest
@@ -20,11 +18,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
 from nam2krig import converter
 from nam2krig import record as record_ops
-from nam2krig.request import _check_input_collision
+from nam2krig.request import check_input_collision
 from nam2krig import calibration
 
 
@@ -265,10 +261,23 @@ class FitNamingTest(unittest.TestCase):
                          "record.py must not absorb the spectral refinement")
 
     def test_fit_record_cli_flag_is_accepted_and_inert(self):
-        req = nk.parse_request(["--nam", "a.nam", "--out", "a.krig", "--fit-record"])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            req = nk.parse_request(["--nam", "a.nam", "--out", "a.krig", "--fit-record"])
         self.assertTrue(req.fit_record)          # spelling still accepted (until task 10)
         req2 = nk.parse_request(["--nam", "a.nam", "--out", "a.krig", "--record-fit"])
         self.assertTrue(req2.record_fit)         # the real experiment's flag
+
+    def test_fit_record_warns_on_stderr(self):
+        """The deprecated spelling says so once, on stderr; the clean path stays quiet."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            nk.parse_request(["--nam", "a.nam", "--out", "a.krig", "--fit-record"])
+        self.assertIn("--fit-record is deprecated", err.getvalue())
+        quiet = io.StringIO()
+        with contextlib.redirect_stderr(quiet):
+            nk.parse_request(["--nam", "a.nam", "--out", "a.krig"])
+        self.assertEqual(quiet.getvalue(), "")
 
 
 class FineInterpolationTest(unittest.TestCase):
@@ -326,7 +335,7 @@ class CollisionProtectionTest(unittest.TestCase):
             req = nk.parse_request(["--nam", str(Path(d) / "x.nam"), "--out", str(asset)])
             paths = nk.resolve_paths(req)
             with self.assertRaises(nk.Refusal) as ctx:
-                _check_input_collision(paths, "the cabinet asset", asset)
+                check_input_collision(paths, "the cabinet asset", asset)
             self.assertIn("would overwrite an input", str(ctx.exception))
             self.assertIn("the cabinet asset", str(ctx.exception))
 
@@ -342,9 +351,8 @@ class AdapterMappingTest(unittest.TestCase):
         self.assertIn("per-Gain record needs", str(ctx.exception))
 
     def test_load_table_refusals_keep_their_wording(self):
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(calibration.CalibrationError) as ctx:
-                calibration.load_table(Path(d) / "nope.json", 44100)
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(calibration.CalibrationError) as ctx:
+            calibration.load_table(Path(d) / "nope.json", 44100)
         self.assertIn("characterisation table not found", str(ctx.exception))
 
 

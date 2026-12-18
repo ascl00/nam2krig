@@ -268,7 +268,7 @@ class RailMeasurement:
     slope_db_per_db: float | None   # delta / -drop (1.0 responsive, 0.0 pinned)
 
     @classmethod
-    def from_result(cls, result: dict) -> "RailMeasurement":
+    def from_result(cls, result: dict) -> RailMeasurement:
         return cls(drop_db=float(result["drop_db"]), level_db=float(result["level_db"]),
                    rms_0_db=result.get("rms_0_db"), rms_drop_db=result.get("rms_drop_db"),
                    delta_db=result.get("delta_db"),
@@ -334,7 +334,7 @@ class SourceMeasurements:
                 want_dynamics: bool = False, flat_probe_rms_dbfs: float | None = None,
                 want_swell: bool = False, want_growth: bool = False,
                 want_rail: bool = False, want_hf: bool = False,
-                want_fine: bool = False, fine_spec: dict | None = None) -> "SourceMeasurements":
+                want_fine: bool = False, fine_spec: dict | None = None) -> SourceMeasurements:
         """Acquire the core stages, plus optional ones **only when asked**.
 
         Incremental acquisition contract:
@@ -378,7 +378,7 @@ class SourceMeasurements:
 
     def acquire_harmonics(self, nam: Path, nam_rate: int, work: Path, level_dbfs: float,
                           slot: str = "play",
-                          nam_core: Path | None = None) -> "SourceMeasurements":
+                          nam_core: Path | None = None) -> SourceMeasurements:
         """Incremental acquisition: add one H3 observation at `level_dbfs`.
 
         `slot` picks the field — `"ref"` fills `harmonics_ref` (the convention
@@ -536,7 +536,8 @@ def fine_band_power(nam_out: Path, fine: dict) -> list[float] | None:
         if not bands or len(bands) != len(centres) or rate != 44100:
             return None
         x = m.rd(nam_out, rate)
-    except Exception:
+    except (AttributeError, TypeError, ValueError,   # unusable fine spec (non-dict, bad fields,
+            OSError, subprocess.CalledProcessError):  # unwritable render) or ffmpeg failure/corrupt data
         return None
     a = np.asarray(x, float)
     lo, hi = int(2.0 * rate), min(int(15.0 * rate), len(a))
@@ -670,8 +671,8 @@ def knee_from_levels(levels_dbfs: list[float], out_dbfs: list[float]
     """
     if len(levels_dbfs) != len(out_dbfs) or not levels_dbfs:
         raise MeasurementError("swell level/output pairs are missing or mismatched")
-    gains = [o - l for o, l in zip(out_dbfs, levels_dbfs)]
-    low = [g for l, g in zip(levels_dbfs, gains) if l <= -90.0]
+    gains = [o - lvl for o, lvl in zip(out_dbfs, levels_dbfs)]
+    low = [g for lvl, g in zip(levels_dbfs, gains) if lvl <= -90.0]
     gss = round(float(np.median(low)), 3) if low else None
     slopes = [(out_dbfs[i + 1] - out_dbfs[i]) / (levels_dbfs[i + 1] - levels_dbfs[i])
               for i in range(len(levels_dbfs) - 1)]

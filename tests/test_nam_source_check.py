@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 import os
 import tempfile
 import unittest
@@ -24,9 +23,6 @@ DI = ROOT / "fixtures/di441.wav"
 
 
 def _load():
-    import sys
-    if str(ROOT / "src") not in sys.path:
-        sys.path.insert(0, str(ROOT / "src"))
     from nam2krig import nam_source_check
     return nam_source_check
 
@@ -157,8 +153,10 @@ class RailCacheRendererIdentityTest(unittest.TestCase):
 
     def test_threshold_only_change_reuses_the_measurement(self):
         with tempfile.TemporaryDirectory() as d:
-            nam = Path(d) / "m.nam"; nam.write_bytes(b"nam")
-            di = Path(d) / "d.wav"; di.write_bytes(b"di")
+            nam = Path(d) / "m.nam"
+            nam.write_bytes(b"nam")
+            di = Path(d) / "d.wav"
+            di.write_bytes(b"di")
             calls = []
 
             def counted(*a, **k):
@@ -177,8 +175,10 @@ class RailCacheRendererIdentityTest(unittest.TestCase):
 
     def test_renderer_identity_is_part_of_the_rail_key(self):
         with tempfile.TemporaryDirectory() as d:
-            nam = Path(d) / "m.nam"; nam.write_bytes(b"nam")
-            di = Path(d) / "d.wav"; di.write_bytes(b"di")
+            nam = Path(d) / "m.nam"
+            nam.write_bytes(b"nam")
+            di = Path(d) / "d.wav"
+            di.write_bytes(b"di")
             cache = Path(d) / "cache"
             pa = nsc.cache_path(nam, di, cache_dir=cache, renderer="a" * 64)
             pb = nsc.cache_path(nam, di, cache_dir=cache, renderer="b" * 64)
@@ -186,3 +186,23 @@ class RailCacheRendererIdentityTest(unittest.TestCase):
             default = nsc.cache_path(nam, di, cache_dir=cache)
             self.assertEqual(default.parent, cache)
             self.assertNotIn(default.name, (pa.name, pb.name))
+
+
+class NamRateFallbackTest(unittest.TestCase):
+    """The rate fallback is narrow: only an unreadable/uninspectable model assumes the default.
+
+    A programming error inside the inspection must surface, not silently become a
+    wrong sample rate (the except was narrowed from bare `Exception`).
+    """
+
+    def test_a_missing_file_assumes_the_default_rate(self):
+        self.assertEqual(nsc._nam_rate(Path("/nonexistent/no-such-model.nam")), nsc.DEFAULT_RATE)
+
+    def test_a_directory_is_not_a_model(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(nsc._nam_rate(Path(d)), nsc.DEFAULT_RATE)
+
+    def test_an_unexpected_error_propagates(self):
+        with mock.patch.object(nsc, "inspect_file", side_effect=RuntimeError("bug")), \
+                self.assertRaises(RuntimeError):
+            nsc._nam_rate(Path("x.nam"))

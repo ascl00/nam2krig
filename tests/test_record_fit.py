@@ -3,13 +3,11 @@ from __future__ import annotations
 
 import math
 import pathlib
-import sys
 import unittest
 
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 from nam2krig import record_fit as rf  # noqa: E402
 
 

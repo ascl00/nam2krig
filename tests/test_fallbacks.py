@@ -36,12 +36,11 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
 from nam2krig import decisions
 from nam2krig import far_score as fs
 from nam2krig import record as record_ops
 from nam2krig import converter
+from nam2krig import attempts
 
 
 def _load():
@@ -145,7 +144,7 @@ class TransitionCAutoCompressionLegacy(FallbackCase):
                     "p_flat_db": [0.0] * 256, "reference_record_db": [0.0] * 256,
                     "clamped_at": None, "requested_gain": gain}
 
-        with mock.patch.object(converter, "compose_cell_gain", side_effect=refuse_high):
+        with mock.patch.object(attempts, "compose_cell_gain", side_effect=refuse_high):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.runs["n"], 1, "the retry is an attempt inside one run")
@@ -194,7 +193,7 @@ class TransitionBSwitchedClampedClean(FallbackCase):
                     "clamped_at": "max", "requested_gain": gain}
 
         with mock.patch.object(decisions, "decide_cell_compression_auto", side_effect=clean_first), \
-             mock.patch.object(converter, "compose_cell_gain", side_effect=refuse_high):
+             mock.patch.object(attempts, "compose_cell_gain", side_effect=refuse_high):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
         self.assertIn("the switched high-cell compression build refused "
@@ -227,7 +226,7 @@ class TransitionDAutoH3ToMap(FallbackCase):
         from nam2krig import decisions as d
         # the chain is driven for real: auto compression cannot compose -> legacy law
         # cannot resolve -> the Gain map takes over (no env hook, no argv rewriting)
-        with mock.patch.object(converter, "compose_cell_gain", side_effect=self._refuse_high_compose), \
+        with mock.patch.object(attempts, "compose_cell_gain", side_effect=self._refuse_high_compose), \
              mock.patch.object(decisions, "decide_cell_h3_auto",
                                side_effect=d.DecisionsError("synthetic law failure")):
             rc, text, out = self.run_main()
@@ -247,10 +246,10 @@ class TransitionDAutoH3ToMap(FallbackCase):
 
     def test_a_map_refusal_does_not_fall_through_to_fixed(self):
         from nam2krig import decisions as d
-        with mock.patch.object(converter, "compose_cell_gain", side_effect=self._refuse_high_compose), \
+        with mock.patch.object(attempts, "compose_cell_gain", side_effect=self._refuse_high_compose), \
              mock.patch.object(decisions, "decide_cell_h3_auto",
                                side_effect=d.DecisionsError("synthetic law failure")), \
-             mock.patch.object(converter, "compose_fixed_gain",
+             mock.patch.object(attempts, "compose_fixed_gain",
                                side_effect=nk.Refusal("synthetic map refusal")):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 2)
@@ -312,7 +311,7 @@ class TransitionAHotClean(FallbackCase):
         with mock.patch.object(fs, "advice", return_value=far), \
              mock.patch.object(converter, "hot_clean_applies", side_effect=self._one_shot_eligible(None)), \
              mock.patch.object(converter, "hot_row_drive_error", return_value=10.0), \
-             mock.patch.object(converter, "compose_cell_gain",
+             mock.patch.object(attempts, "compose_cell_gain",
                                side_effect=refuse_clean):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
@@ -386,7 +385,9 @@ class TerminalFailuresTerminate(FallbackCase):
         import numpy as np
         import wave
         with wave.open(str(short), "wb") as w:
-            w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(44100)
             w.writeframes(np.zeros(44100 * 5, dtype=np.int16).tobytes())  # 5 s < 10 s
         rc, text, out = self.run_main("--di", str(short))
         self.assertEqual(rc, 2)
@@ -462,7 +463,7 @@ class RetryStateLeakTest(FallbackCase):
         with mock.patch.object(fs, "advice", return_value=far), \
              mock.patch.object(converter, "hot_clean_applies", side_effect=eligible), \
              mock.patch.object(converter, "hot_row_drive_error", return_value=10.0), \
-             mock.patch.object(converter, "compose_cell_gain",
+             mock.patch.object(attempts, "compose_cell_gain",
                                side_effect=nk.Refusal("synthetic fitted refusal")):
             rc, text, out = self.run_main()
         self.assertEqual(rc, 0, text)
@@ -584,7 +585,7 @@ class SingleExecutionTest(FallbackCase):
         counts = {"harmonics": 0, "growth": 0, "compose": 0, "cascade": 0, "swell": 0,
                   "planner": 0}
         real_harm, real_growth = ms.harmonics, ms.h3_growth
-        real_compose, real_cascade = rec.compose_cell_gain, dec.decide_cell_compression_auto
+        real_cascade = dec.decide_cell_compression_auto
         real_swell = ms.acquire_swell
         real_planner = dec.plan_automatic
 
@@ -726,8 +727,8 @@ class SingleExecutionTest(FallbackCase):
         self.assertIn("H3 growth slope is unmeasurable", text)
         # exactly one fall-through note (compression -> legacy chain) and one
         # (law -> map); the map refusal stands alone, no fixed-base attempt
-        self.assertEqual(len([l for l in text.splitlines()
-                              if l.startswith("note: the per-NAM Gain law")]), 1)
+        self.assertEqual(len([line for line in text.splitlines()
+                              if line.startswith("note: the per-NAM Gain law")]), 1)
         self.assertNotIn("S3 fixed Gain", text)
 
     def test_an_unavailable_h3_target_is_a_normal_refusal_not_a_traceback(self):

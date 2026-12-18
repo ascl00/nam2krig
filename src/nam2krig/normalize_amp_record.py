@@ -10,7 +10,6 @@ record in place before the later 0x003bd1 unpacker runs.
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]

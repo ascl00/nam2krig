@@ -4,7 +4,7 @@
 One refusal type for every terminal outcome, plus the two selection-sequence
 subtypes: a recoverable composition failure the bounded sequence may transition
 from (`GainUnavailable`), and a refusal whose report is already on disk
-(`_RefusedSilently`). The CLI imports these; nothing here imports the CLI.
+(`RefusedSilently`). The CLI imports these; nothing here imports the CLI.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ class GainUnavailable(Refusal):
         super().__init__(self.detail)
 
 
-class _RefusedSilently(Refusal):
+class RefusedSilently(Refusal):
     """The refusal report is written and the reason printed; exit 2 without a second line.
 
     The guard/class envelope path used to `return 2` from inside the pipeline after

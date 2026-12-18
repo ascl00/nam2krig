@@ -32,7 +32,7 @@ def md5(path: Path) -> str:
 def _samples(path: Path) -> list[float]:
     raw = Path(path).read_bytes()
     body = raw[44:]
-    return list(struct.unpack("<%df" % (len(body) // 4), body))
+    return list(struct.unpack(f"<{len(body) // 4}f", body))
 
 
 @unittest.skipUnless(GENERATOR.is_file(), "the probe generator is absent")

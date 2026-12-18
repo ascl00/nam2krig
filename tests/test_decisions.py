@@ -12,13 +12,11 @@ test_nam_to_krig.py.
 
 from __future__ import annotations
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 
 from nam2krig import decisions
 from nam2krig.calibration import Calibration

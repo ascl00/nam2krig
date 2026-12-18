@@ -20,6 +20,17 @@ from pathlib import Path
 
 from nam2krig.errors import Refusal
 
+#: The checkout root this package ships in. Every repo-relative default -- the vendor
+#: NAM core renderer, the shipped calibration table, the reference fixtures -- resolves
+#: against it, so a run works from any working directory. This is the single owner: the
+#: CLI and the pipeline import these names instead of recomputing them (they drifted
+#: once already; see handover/review_todo.md item 2).
+ROOT = Path(__file__).resolve().parents[2]
+NAM_CORE = ROOT / "vendor" / "NeuralAmpModelerPlugin" / "NeuralAmpModelerCore" / "build" / "tools" / "render"
+SHIPPED_TABLE = ROOT / "char" / "table.json"
+DEFAULT_DI = ROOT / "fixtures" / "di441.wav"
+DEFAULT_PROBE = ROOT / "fixtures" / "probe.wav"
+
 
 @dataclass(frozen=True, kw_only=True)
 class Request:
@@ -86,7 +97,7 @@ def _same_file(a, b) -> bool:
         return False
 
 
-def _check_input_collision(paths: ResolvedPaths, label: str, value) -> None:
+def check_input_collision(paths: ResolvedPaths, label: str, value) -> None:
     """Refuse when an output aliases an input. Symlink/hard-link aliases included."""
     for side_label, side in (("--out", paths.out), ("--json", paths.report_json),
                              ("the provenance path", paths.provenance)):
@@ -128,5 +139,5 @@ def resolve_paths(req: Request, nam_core: Path | None = None) -> ResolvedPaths:
                          ("--nam-core", nam_core)):
         if value is None:
             continue
-        _check_input_collision(paths, label, value)
+        check_input_collision(paths, label, value)
     return paths

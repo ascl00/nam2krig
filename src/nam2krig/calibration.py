@@ -189,7 +189,7 @@ class Capabilities:
     flat_for_ds: dict | None
 
     @classmethod
-    def from_raw(cls, raw: dict, ds: int) -> "Capabilities":
+    def from_raw(cls, raw: dict, ds: int) -> Capabilities:
         # every rung the table carries law rows for, plus the base block's own rung
         law_rungs = {int(k) for k in (raw.get("gain_law_ds") or {})}
         base_law = raw.get("gain_law")
@@ -443,7 +443,7 @@ class Calibration:
     _raw: dict = field(repr=False)
 
     @classmethod
-    def load(cls, path: Path, rate: int, ds: int = DEFAULT_DS) -> "Calibration":
+    def load(cls, path: Path, rate: int, ds: int = DEFAULT_DS) -> Calibration:
         path = Path(path)
         if not path.is_file():
             raise CalibrationError(f"characterisation table not found: {path}")
@@ -472,7 +472,7 @@ class Calibration:
         """A deep copy of the cell row: per-attempt overrides never touch source rows."""
         return copy.deepcopy(self.row)
 
-    def at_ds(self, ds: int) -> "Calibration":
+    def at_ds(self, ds: int) -> Calibration:
         """A sibling bundle for another `--ds` rung from the same parse.
 
         The selection sequence may need a different rung (the hot-clean retry); the

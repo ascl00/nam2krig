@@ -48,8 +48,8 @@ result is not tied to one threshold while a different renderer always misses.
 
 CLI::
 
-    PYTHONPATH=src python3 -m nam2krig.nam_source_check --nam "path/to/Amp.nam"
-    PYTHONPATH=src python3 -m nam2krig.nam_source_check --nam … --json
+    python3 -m nam2krig.nam_source_check --nam "path/to/Amp.nam"
+    python3 -m nam2krig.nam_source_check --nam … --json
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from tonekemper.formats import inspect_file  # noqa: E402
+from tonekemper.formats import InspectionError, inspect_file  # noqa: E402
 
 NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
 DEFAULT_DI = ROOT / "fixtures/di441.wav"
@@ -108,7 +108,7 @@ def _read_wav(path: Path, rate: int) -> np.ndarray:
 def _nam_rate(nam: Path) -> int:
     try:
         info = inspect_file(nam)
-    except Exception:
+    except (InspectionError, OSError):    # unreadable/uninspectable model: assume the default rate
         return DEFAULT_RATE
     return int((info.get("nam") or {}).get("sample_rate") or DEFAULT_RATE)
 

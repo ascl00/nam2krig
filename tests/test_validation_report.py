@@ -20,7 +20,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 from nam2krig import calibration
 
 from nam2krig import decisions, report, validation
@@ -309,8 +308,8 @@ class VerboseJsonSharedEventsTest(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             report.print_trace(rows)
-        printed = [l for l in buf.getvalue().splitlines()
-                   if l.startswith("  ") and len(l) > 3 and not l[2:9].strip() == "group"]
+        printed = [line for line in buf.getvalue().splitlines()
+                   if line.startswith("  ") and len(line) > 3 and line[2:9].strip() != "group"]
         expected = [f"  {r['group']:7s} {r['metric']:18s} {r['value']:44s} "
                     f"{r['rule']:40s} {r['decision']}" for r in rows]
         self.assertEqual(printed, expected)

@@ -10,13 +10,11 @@ when they are absent.
 
 from __future__ import annotations
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 
 from nam2krig.krig_events import KrigParseError, parse_events, parse_krig_events  # noqa: E402
 
@@ -59,7 +57,6 @@ class KrigEventsTest(unittest.TestCase):
             if e.get("nrpn") and e["value_count"] > 0:
                 counts[e["nrpn"]] = counts.get(e["nrpn"], 0) + 1
         nrpn = next(u for u, c in sorted(counts.items()) if c == 1)
-        target = next(e for e in events if e.get("nrpn") == nrpn)
         params_before, blobs_before = parse_krig_events(CONTAINER)
         self.assertIn(nrpn, params_before)
         offset_hi, offset_lo, current = locate(nrpn, 0, params_before[nrpn][0], data, events)

@@ -26,7 +26,6 @@ maps them onto its own refusal type at the adapter boundary.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 RECORD_CEILING_DB = 42.0        # measured: a record whose max is <= +42 dB encodes (45.0 does not)

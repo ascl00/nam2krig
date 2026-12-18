@@ -23,7 +23,7 @@ Round-trip control: re-encoding the rig's *own* 260 decoded values must reproduc
 Usage::
 
     # round-trip control and write a rig with a computed curve
-    PYTHONPATH=src python3 -m nam2krig.cab_encode \
+    python3 -m nam2krig.cab_encode \
         "yourrig.krig" \
         --out out/cab_computed --curve shelf
 """
@@ -33,7 +33,6 @@ import argparse
 import hashlib
 import json
 import math
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -196,7 +195,6 @@ def main(argv=None):
     args = p.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
 
-    template = args.rig.read_bytes()
     block = dcr.cab_block(args.rig, 0x31)
     words = decoded_words(block)
     print(f"template 0x31: {len(block)} B, {len(words)} decoded words "

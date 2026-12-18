@@ -10,7 +10,6 @@ recorded in the handover note.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import importlib.util
 import io
 import json
@@ -24,9 +23,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
 from nam2krig import converter
+from nam2krig import attempts
 from nam2krig import measurements
 from nam2krig import n1_measure as m
 from nam2krig import nam_source_check as nsc
@@ -74,7 +72,7 @@ class KneeCalculationTest(unittest.TestCase):
         self.assertAlmostEqual(gss, 10.0, places=2)
         self.assertAlmostEqual(knee, -38.333, places=2)
         # compression at -30 is the small-signal gain minus the gain measured there
-        g30 = [o - l for o, l in zip(out_db, levels) if abs(l + 30.0) < 1e-6][0]
+        g30 = [o - lvl for o, lvl in zip(out_db, levels) if abs(lvl + 30.0) < 1e-6][0]
         self.assertAlmostEqual(comp30, round(10.0 - g30, 3), places=3)
 
     def test_no_crossing_leaves_the_knee_unavailable(self):
@@ -220,7 +218,7 @@ class RateHandlingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p44 = self._pairs(d, 44100)
             p48 = self._pairs(d, 48000)
-        self.assertEqual([l for l, _ in p44], [l for l, _ in p48])
+        self.assertEqual([v for v, _ in p44], [v for v, _ in p48])
         for (_, o44), (_, o48) in zip(p44, p48):
             self.assertAlmostEqual(o44, o48, delta=0.5)   # window rounding at most
 
@@ -256,10 +254,12 @@ class OptionalStageCallCountTest(unittest.TestCase):
             mock.patch.object(converter, "measure_nam", return_value=[0.0] * 256),
             mock.patch.object(converter, "measure_nam_power", return_value=[0.0] + [30.0] * 255),
             mock.patch.object(nsc, "check", return_value=dict(OK_RAIL)),
-            mock.patch.object(converter, "nam_metrics", return_value={
+            mock.patch.object(attempts, "nam_metrics", return_value={
                 "ss_gain_db": -9.2, "crest": 5.83, "decay_2_8k_dbs": -87.5,
                 "decay_n": 5, "frames": 1}),
+            # both the acquire stage and the composition strategies call this
             mock.patch.object(converter, "measure_h3_target", return_value={"h3_dbc": -25.0}),
+            mock.patch.object(attempts, "measure_h3_target", return_value={"h3_dbc": -25.0}),
         ]
         # one lifecycle for every patch: enter and exit together (an earlier hand
         # rolled enter/stop mix leaked the swell stub into later tests)
@@ -267,8 +267,13 @@ class OptionalStageCallCountTest(unittest.TestCase):
             for pt in patchers:
                 stack.enter_context(pt)
             spies_here = {}
-            for name in ("measure_nam_fine_power", "measure_h3_growth", "measure_swell_knee"):
-                spy = stack.enter_context(mock.patch.object(converter, name))
+            # spy where each wrapper is looked up: fine power and the acquire-stage
+            # swell live on the converter; the gain-map growth stage lives in attempts.
+            spy_sites = {"measure_nam_fine_power": converter,
+                         "measure_swell_knee": converter,
+                         "measure_h3_growth": attempts}
+            for name, mod in spy_sites.items():
+                spy = stack.enter_context(mock.patch.object(mod, name))
                 if spies is not None:
                     # inert downstream; the test counts calls. The swell stub doubles as
                     # the positive control that the compression stage really ran.
@@ -588,7 +593,7 @@ class RendererCacheIdentityTest(unittest.TestCase):
             work = Path(d) / "w"
             ms.harmonics(nam, 44100, work, nam_core=core_a)
             failing = Path(d) / "core_fail.sh"
-            failing.write_text(f'#!/bin/sh\nprintf partial > "$3"\nexit 3\n')
+            failing.write_text('#!/bin/sh\nprintf partial > "$3"\nexit 3\n')
             failing.chmod(0o755)
             with self.assertRaises(SystemExit):
                 ms.harmonics(nam, 44100, work, nam_core=failing)
@@ -598,3 +603,38 @@ class RendererCacheIdentityTest(unittest.TestCase):
             cold_b = ms.harmonics(nam, 44100, Path(d) / "cold", nam_core=core_b2)
             self.assertEqual(recovered.h3_dbc, cold_b.h3_dbc)
             self.assertEqual(self._calls(cnt_b), 1)
+
+
+class FineBandPowerFailureModesTest(unittest.TestCase):
+    """`fine_band_power` failure modes: unusable spec or a failed render is None, bugs propagate.
+
+    The except was narrowed from bare `Exception` to the spec/read/failure set, so a
+    programming error must surface instead of silently disabling the fine stage.
+    """
+
+    SPEC = {"bands": [[100.0, 200.0]], "centres_hz": [150.0], "rate": 44100}
+
+    def test_an_empty_or_mismatched_spec_is_none(self):
+        self.assertIsNone(measurements.fine_band_power(Path("x.wav"), {"bands": []}))
+        self.assertIsNone(measurements.fine_band_power(
+            Path("x.wav"), {"bands": [[100.0, 200.0]], "centres_hz": [], "rate": 44100}))
+
+    def test_a_non_default_rate_spec_is_none(self):
+        spec = dict(self.SPEC, rate=48000)
+        self.assertIsNone(measurements.fine_band_power(Path("x.wav"), spec))
+
+    def test_a_non_dict_spec_is_none(self):
+        self.assertIsNone(measurements.fine_band_power(Path("x.wav"), ["not", "a", "spec"]))
+
+    def test_an_unparseable_rate_field_is_none(self):
+        spec = dict(self.SPEC, rate="abc")       # int("abc") raises ValueError inside the try
+        self.assertIsNone(measurements.fine_band_power(Path("x.wav"), spec))
+
+    def test_a_failed_render_is_none(self):
+        with mock.patch.object(m, "rd", side_effect=FileNotFoundError("no render")):
+            self.assertIsNone(measurements.fine_band_power(Path("x.wav"), self.SPEC))
+
+    def test_an_unexpected_error_propagates(self):
+        with mock.patch.object(m, "rd", side_effect=RuntimeError("bug")), \
+                self.assertRaises(RuntimeError):
+            measurements.fine_band_power(Path("x.wav"), self.SPEC)

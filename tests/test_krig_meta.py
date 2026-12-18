@@ -5,12 +5,10 @@ from __future__ import annotations
 
 import pathlib
 import shutil
-import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 
 from nam2krig import krig_meta as km  # noqa: E402
 
@@ -54,7 +52,6 @@ class MetaTest(unittest.TestCase):
 
 class NamStringsTest(unittest.TestCase):
     def test_the_metadata_is_filled_deterministically(self):
-        import nam_to_krig as nk
         meta = {"name": "Mesa 1", "modeled_by": "gotzonxxl", "gear_type": "amp_cab",
                 "gear_model": "Mesa Boogie Dual Rectifier",
                 "date": {"year": 2026, "month": 7, "day": 6, "hour": 18, "minute": 46, "second": 28}}
@@ -70,7 +67,6 @@ class NamStringsTest(unittest.TestCase):
         self.assertEqual(a[0x000020], "NAM cabinet (baked)")
 
     def test_a_di_model_says_no_cab(self):
-        import nam_to_krig as nk
         a = km.nam_strings({"name": "DI", "gear_type": "amp"}, pathlib.Path("d.nam"), {}, 44100)
         self.assertIn("DI, no cab", a[0x000004])
         self.assertEqual(a[0x000020], "")

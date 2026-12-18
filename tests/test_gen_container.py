@@ -21,7 +21,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 
 from nam2krig import gen_container, krig_meta
 from nam2krig.build_published_krig import blob_checksum, split_events
@@ -92,15 +91,18 @@ class DefaultsDataTest(unittest.TestCase):
     def test_malformed_defaults_are_rejected(self):
         base = json.loads(json.dumps(self.data))
         cases = []
-        bad = json.loads(json.dumps(base)); bad["schema"] = "wrong/1"
+        bad = json.loads(json.dumps(base))
+        bad["schema"] = "wrong/1"
         cases.append(bad)
-        bad = json.loads(json.dumps(base)); bad["events"][0]["kind"] = "nope"
+        bad = json.loads(json.dumps(base))
+        bad["events"][0]["kind"] = "nope"
         cases.append(bad)
         bad = json.loads(json.dumps(base))
         param_ev = next(e for e in bad["events"] if e["kind"] == "param")
         param_ev["values"][0] = 99999
         cases.append(bad)
-        bad = json.loads(json.dumps(base)); bad["constants"]["kthd_hex"] = "zz"
+        bad = json.loads(json.dumps(base))
+        bad["constants"]["kthd_hex"] = "zz"
         cases.append(bad)
         with tempfile.TemporaryDirectory() as d:
             for n, bad in enumerate(cases):

@@ -130,12 +130,8 @@ def classify_report(data: dict, *, source: str = "") -> dict:
         if outcome.startswith("unavailable:"):
             recovered = True
             break
-    if fallback_reason or recovered:
-        fallback = True
-    elif requested == "auto" and final_mode in ("map", "fixed"):
-        fallback = True
-    else:
-        fallback = False
+    fallback = bool(fallback_reason or recovered
+                    or (requested == "auto" and final_mode in ("map", "fixed")))
 
     forced = bool(data.get("forced")) or (requested in EXPLICIT_GAIN_REQUESTS)
 

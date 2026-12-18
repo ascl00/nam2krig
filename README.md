@@ -12,15 +12,18 @@ approximation. Listen for differences in gain, pick attack and note decay.
 Install Git, Python 3.10 or later, CMake, a C++ compiler and an `ffmpeg` build
 with soxr support. Make sure `ffmpeg` is on your `PATH`.
 
-### Clone and install NumPy
+### Clone and install
 
 ```sh
 git clone --recurse-submodules https://github.com/ascl00/nam2krig.git
 cd nam2krig
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install numpy
+python3 -m pip install -e .
 ```
+
+The editable install puts `nam2krig` and `tonekemper` (with NumPy) on the
+interpreter's path; re-run it after pulling changes to the package layout.
 
 For an existing checkout, run `git submodule update --init --recursive`
 from the repository root to fetch the NAM sources.
@@ -130,7 +133,7 @@ warning explanations and listening results.
 ## Tests
 
 ```sh
-python3 -m pip install pytest
+python3 -m pip install -e . pytest
 python3 -m pytest tests/ -q
 ```
 
