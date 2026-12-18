@@ -31,15 +31,15 @@ NAM = ROOT / "fixtures/Mesa 1.nam"
 DI = ROOT / "fixtures/di441.wav"
 PROBE = ROOT / "fixtures/probe.wav"
 NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
-# Re-baselined 2026-12-15 with the compression Gain rule as the default (`--gain auto`): Mesa 1
-# measures knee -50.581 dBFS -> Gain 9818 (high cell), cabinet asset `5b882221` composed to 14336.
-# The optional fine record fit (`--record-fit`) is not the default: a 12-item blind ear pack
-# found the difference small and did not prefer it (old 5 / new 3 / none 4), so the default
-# remains the point-sampled 86 Hz-bin record.
-ORACLE_SHA = "bb7e222e41e528a5e482cbe07e54d23253a4dc2df373b5e57b4ebd1104ffc2f2"
+# Re-baselined 2026-12-19 with the generated synthetic C80 cabinet as the default cabinet asset
+# (`synthetic-generic-4x12-v1.kpreset`) and the regenerated table (2ad816c): Mesa 1 measures knee
+# -50.581 dBFS -> Gain 9818 (high cell), cabinet asset `synthetic-generic-4x12-v1.kpreset` composed
+# at 14336. Previous oracle (Mesa Boogie 4x12 asset) was bb7e222e...; the optional fine record fit
+# (`--record-fit`) is not the default.
+ORACLE_SHA = "1cc9351ea458f3209e8257b5a9c206de74292d31062218fe1d7849b236aba198"
 
 EFFECT_UNITS = {6400, 6528, 6656, 6784, 7168, 7424, 7680, 7808}
-DEFAULT_CAB = ROOT / "fixtures/cabs/Mesa Boogie 4x12 - 2026-11-26 16-18-00.kpreset"
+DEFAULT_CAB = ROOT / "fixtures/cabs/synthetic-generic-4x12-v1.kpreset"
 
 FN_OF_KIND = {"param": 2, "string": 3, "extended": 6, "blob": 4}
 
