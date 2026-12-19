@@ -82,6 +82,11 @@ def build_parser() -> argparse.ArgumentParser:
                                "must match a compiled cab row at --ds; missing, changed or "
                                "uncompiled assets are refused). The default is the "
                                "generated first-party asset " + DEFAULT_CAB_ASSET)
+    everyday.add_argument("--drive-correction", action="store_true",
+                          help="measure three extra NAM knees to adjust pre-distortion EQ "
+                               "on eligible automatic Direct Amp conversions. Keeps scalar Gain. "
+                               "Unsupported settings retain stock. Conflicts with non-flat "
+                               "--drive and --record-json.")
     everyday.add_argument("--volume-db", type=float, default=0.0,
                           help="output level trim: offset the amp's `Volume` (1280:3) by this "
                                "many dB (700 units/dB). A level-only control - it does not "
@@ -228,6 +233,7 @@ def parse_request(argv=None) -> Request:
         out=ns.out, report_json=ns.json, work=ns.work,
         nam_core=ns.nam_core, asset_root=ns.asset_root,
         rate=ns.rate, ds=ns.ds, cab=ns.cab, drive=ns.drive, cell=ns.cell,
+        drive_correction=ns.drive_correction,
         gain=ns.gain, fixed_gain=ns.fixed_gain, h3_offset_db=ns.h3_offset_db,
         volume_db=ns.volume_db, gate=ns.gate, clean_ds=ns.clean_ds,
         hot_clean=ns.hot_clean, hot_clean_cut=ns.hot_clean_cut,

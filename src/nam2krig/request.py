@@ -76,6 +76,7 @@ class Request:
     verbose: bool
     instrument: str | None
     no_metadata: bool
+    drive_correction: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -140,4 +141,7 @@ def resolve_paths(req: Request, nam_core: Path | None = None) -> ResolvedPaths:
         if value is None:
             continue
         check_input_collision(paths, label, value)
+    if req.drive_correction:
+        from nam2krig.drive_prediction import calibration_path
+        check_input_collision(paths, "drive calibration", calibration_path())
     return paths

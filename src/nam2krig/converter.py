@@ -419,6 +419,7 @@ class Selected:
     rail_warning: str | None
     rail_reasons: list
     headroom: object = None
+    correction: dict | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -438,6 +439,11 @@ class PublishedRig:
 
 
 def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
+    if req.drive_correction:
+        if req.drive != "flat":
+            raise Refusal("--drive-correction conflicts with non-flat --drive")
+        if req.record_json is not None:
+            raise Refusal("--drive-correction conflicts with --record-json")
     # Static option validation (no measurement, no writes): an explicit preset is only
     # meaningful for --cab on|auto, and --cab on must name the asset to ship.
     if req.cab in ("off", "flat") and req.cab_preset is not None:
@@ -1179,6 +1185,21 @@ def _headroom_cab_evidence(loaded: LoadedInputs, selected: Selected, req) -> tup
     return automatic, direct_off
 
 
+def _fallback_or_retry(selected: Selected) -> bool:
+    """Headroom and drive correction both require the first ordinary selection."""
+    attempt = selected.attempt
+    spec = attempt.spec
+    spec_plain = bool(
+        spec is not None and spec.gain is None and spec.cell is None and spec.ds is None
+        and spec.clean_ds is None and not spec.legacy_chain and spec.hot_alt is None
+    )
+    history = selected.history
+    history_plain = bool(isinstance(history, list) and len(history) == 1
+                         and isinstance(history[0], dict)
+                         and history[0].get("outcome") == "ok")
+    return not (spec_plain and history_plain and selected.hot_info is None)
+
+
 def apply_direct_headroom(loaded: LoadedInputs, selected: Selected, *, emit=print) -> Selected:
     """Stage 7b: automatic direct-amp headroom correction (pure decision + copies).
 
@@ -1214,16 +1235,7 @@ def apply_direct_headroom(loaded: LoadedInputs, selected: Selected, *, emit=prin
     )
     high_cell = bool(gain_prov.get("cell") == "high")
     forced = bool(getattr(req, "force", False) or selected.forced or attempt.forced)
-    spec = attempt.spec
-    spec_plain = bool(
-        spec is not None and spec.gain is None and spec.cell is None and spec.ds is None
-        and spec.clean_ds is None and not spec.legacy_chain and spec.hot_alt is None
-    )
-    history = selected.history
-    history_plain = bool(isinstance(history, list) and len(history) == 1
-                         and isinstance(history[0], dict)
-                         and history[0].get("outcome") == "ok")
-    fallback_or_retry = not (spec_plain and history_plain and selected.hot_info is None)
+    fallback_or_retry = _fallback_or_retry(selected)
     supplied_record = bool(req.record_json is not None or loaded.supplied_record is not None)
     fixed_or_manual_mode = bool(
         req.fixed_gain is not None or attempt.fixed_sweep is not None
@@ -1290,6 +1302,34 @@ def apply_direct_headroom(loaded: LoadedInputs, selected: Selected, *, emit=prin
 # ---------------------------------------------------------------------------
 
 
+def apply_drive_correction(req, loaded, rendered, stock):
+    """Verify a private stock preview before acquiring additional source measurements."""
+    from . import drive_correction as dc, drive_prediction as dp
+
+    _, direct = _headroom_cab_evidence(loaded, stock, loaded.req)
+    trace = dict(requested=True, applied=False, route="cab_on" if stock.cab_row else "direct")
+    reason = dc.skip_reason(req, loaded, stock, direct)
+    if not reason and _fallback_or_retry(stock):
+        reason = "fallback_or_retry"
+    if reason:
+        return replace(stock, correction=dict(trace, status="skipped", reason=reason))
+    try:
+        cal = dp.load_calibration()
+    except dp.DriveCalibrationError as exc:
+        raise Refusal(f"drive correction calibration: {exc}") from exc
+    if cal.asset_sha256 != dc.ASSET_SHA256:
+        raise Refusal("drive correction calibration digest mismatch")
+    a = stock.attempt
+    head = stock.headroom
+    with tempfile.TemporaryDirectory(dir=loaded.work) as tmp:
+        preview = Path(tmp) / "stock.krig"
+        report = build_rig(a.record, a.table, loaded.container_path, preview,
+                           cab_row=stock.cab_row, gate=DEFAULT_GATE, gain_override=a.gain_override,
+                           rig_volume=head.rig_after if head and head.applied else None)
+        verify(preview, a.record, a.table, report, cab_row=stock.cab_row)
+        return dc.apply(loaded, rendered, stock, preview, cal, trace)
+
+
 def build_verify_publish(loaded: LoadedInputs, selected: Selected,
                          *, emit=print) -> PublishedRig:
     req = loaded.req
@@ -1318,6 +1358,9 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
     out.parent.mkdir(parents=True, exist_ok=True)
     headroom = getattr(selected, "headroom", None)
     rig_volume = (headroom.rig_after if headroom is not None and headroom.applied else None)
+    correction = getattr(selected, "correction", None)
+    if correction and correction["applied"]:
+        rig_volume = correction["protection"]["rig_after"]
     report = build_rig(record, table, container_path, build_path, cab_row=cab_row,
                        gate=(req.gate if req.gate is not None else DEFAULT_GATE),
                        drive=drive_entry, gain_override=gain_override,
@@ -1369,6 +1412,13 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
             write_refusal(out, json_path, prov_path, req, rail, [str(exc)], guards or None,
                           measured or None, reason="verification", cab=cab_prov, drive=drive_prov)
             raise
+    if correction and correction["applied"]:
+        from .drive_correction import verify_candidate
+        try:
+            verify_candidate(build_path, correction)
+        except Refusal:
+            build_path.unlink(missing_ok=True)
+            raise
     emit(f"S5 verified  read-back worst {checks['worst_bin_rms_db']:.4f} dB rms; "
           f"structure valid, warnings empty")
     try:
@@ -1376,6 +1426,10 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
     except OSError as exc:
         build_path.unlink(missing_ok=True)
         raise Refusal(f"could not move the verified rig into place ({out}): {exc}") from exc
+    if correction and correction["applied"]:
+        emit(f"drive correction verified: record peak {record_ops.record_peak_db(record):.4f} dB, "
+             f"Amp Volume {correction['protection']['amp_after']}, Rig Volume {rig_volume}. "
+             "Envelope checks and far-build advice refer to the stock selection.")
     if far.get("far_advised"):
         emit(f"note: far-build score {far['score']:.2f} (cut {far['cut']:.2f}) — this conversion is "
               f"likely to land further from the source than the default build. The score is fitted on "
@@ -1386,7 +1440,8 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
         # the far score needs the Gain law's residual; a fixed-Gain build of an extreme record gets
         # no score. Say the class out loud — the ear rated one of these (a bass amp, record mean
         # -20 dB) **1/10** while the report only carried the generic envelope warnings.
-        emit(f"warning: this is the **far class** — the record is "
+        label = "stock record" if correction and correction["applied"] else "record"
+        emit(f"warning: this is the **far class** — the {label} is "
               f"{float(guards['record_mean_shift_db']):+.1f} dB from the flat response, outside the "
               f"±4 dB the conversion is calibrated on. On the corpus the class is caught by the far "
               f"score (84 %) and the ear rates it much lower (the one ear-rated fixed-Gain case: "
@@ -1544,6 +1599,16 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
                    "bytes_changed_vs_container": report["output"]["bytes_changed_vs_container"]},
     }
     json_path.parent.mkdir(parents=True, exist_ok=True)
+    correction = getattr(selected, "correction", None)
+    if correction:
+        provenance["drive_correction"] = {k: v for k, v in correction.items() if k != "expected_params"}
+        if correction["applied"]:
+            provenance["record_policy"]["per_source_correction"] = True
+            provenance["guards"]["scope"] = "stock_selection"
+            provenance["record"]["source"] = "drive_corrected"
+            provenance["record_policy"]["target"] = "p_nam - (stock p_flat + predicted drive change)"
+            provenance["headroom"] = dict(correction["protection"], policy="drive_correction",
+                                          applied=bool(correction["protection"]["applied_cut_db"]))
     trace_rows = build_trace(provenance, operating_point=operating_point)
     provenance["decisions"] = trace_rows
     if req.verbose:
@@ -1559,8 +1624,16 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
     cab_line = (f" cab={req.cab} asset={cab_row['asset']['name']} "
                 f"sha256={cab_row['asset']['sha256'][:16]} row={cab_row['id']} "
                 f"p_flat={cab_prov['row']['p_flat_row']} split={CAB_SPLIT}" if cab_row else "")
-    drive_line = (f" drive={drive_prov['id']} drive_row={drive_prov['row']['id']} "
-                  f"drive_stage=preshaper-0x11" if drive_prov else " drive=flat")
+    drive_line = " drive=flat"
+    if correction and correction["applied"]:
+        drive_line = " drive=measured drive_stage=preshaper-0x11"
+    elif drive_prov:
+        drive_line = (f" drive={drive_prov['id']} drive_row={drive_prov['row']['id']} "
+                      "drive_stage=preshaper-0x11")
+    if correction:
+        drive_line += f" drive_correction={correction['status']}"
+        if correction["reason"]:
+            drive_line += f" drive_reason={correction['reason']}"
     if gain_prov["mode"] == "h3" and gain_prov.get("cell") == "clean":
         gain_line = (f" gain=h3 cell=clean gain_row={gain_prov['value']} "
                      f"record_gain={gain_prov['record_gain']} "
@@ -1642,6 +1715,14 @@ def convert(req: Request, *, emit=print) -> int:
         selected = select_and_compose(loaded, rendered, emit=emit)
         selected = apply_volume_trim(selected, emit=emit)
         selected = apply_direct_headroom(loaded, selected, emit=emit)
+        if req.drive_correction:
+            try:
+                selected = apply_drive_correction(req, loaded, rendered, selected)
+            except (OSError, br.BuildError) as exc:
+                raise Refusal(f"drive correction failed: {exc}") from exc
+            result = selected.correction
+            if not result["applied"]:
+                emit(f"drive correction {result['status']} {result['reason']}")
         published = build_verify_publish(loaded, selected, emit=emit)
         write_report(loaded, selected, published, emit=emit)
         return 0

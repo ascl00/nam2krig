@@ -283,6 +283,16 @@ def build_trace(report: dict, *, operating_point=None) -> list[dict]:
                 "220 Hz stepped-swell reference level — the knee's input, not the probe",
                 "sweep")
 
+    correction = report.get("drive_correction")
+    if correction:
+        add("drive", "correction", correction["route"],
+            correction.get("reason") or "stock knee minus source knee at 440/880/1760 Hz",
+            correction["status"])
+        if correction["applied"]:
+            protection = correction["protection"]
+            add("drive", "record peak", f"{protection['peak_db']:.4f} dB",
+                "cut above 26 dB, up to 6 dB makeup",
+                f"AMP {protection['amp_after']}, Rig {protection['rig_after']}")
     rec = report.get("record") or {}
     if rec:
         supplied = rec.get("source") == "supplied"
@@ -330,7 +340,7 @@ def build_trace(report: dict, *, operating_point=None) -> list[dict]:
         mean_state, dist_state = states["mean_shift"], states["rms_dist"]
         combined = ("exceeded" if "exceeded" in (mean_state, dist_state)
                     else "skipped" if "skipped" in (mean_state, dist_state) else "within")
-        add("guards", "record mean/rms",
+        add("guards", "stock record mean/rms" if guards_report.get("scope") else "record mean/rms",
             f"{_num(guards.get('record_mean_shift_db'), '{:+.2f}')} / "
             f"{_num(guards.get('record_rms_dist_db'), '{:.2f}')} dB",
             f"limits {lim.get('record_mean_shift_max_db', 4):.1f} / "
