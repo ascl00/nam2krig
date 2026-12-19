@@ -1,10 +1,8 @@
 """Tests for `src/nam2krig/measurements.py` — task 04 (explicit source measurements).
 
-Covers the handover's done-when list: a synthetic knee at a known crossing, no
-crossing, an unavailable H3, a truncated render, optional-stage call counts,
-44.1/48 kHz handling, and cold-versus-warm acquisition. Measurement values are
-compared against the task-01 baselines by rig bytes in the verification steps
-recorded in the handover note.
+Covers: a synthetic knee at a known crossing, no crossing, an unavailable H3,
+a truncated render, optional-stage call counts, 44.1/48 kHz handling, and
+cold-versus-warm acquisition.
 """
 
 from __future__ import annotations

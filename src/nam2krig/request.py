@@ -23,8 +23,8 @@ from nam2krig.errors import Refusal
 #: The checkout root this package ships in. Every repo-relative default -- the vendor
 #: NAM core renderer, the shipped calibration table, the reference fixtures -- resolves
 #: against it, so a run works from any working directory. This is the single owner: the
-#: CLI and the pipeline import these names instead of recomputing them (they drifted
-#: once already; see handover/review_todo.md item 2).
+#: CLI and the pipeline import these names instead of recomputing them -- they drifted
+#: apart once already when both sides kept their own copy.
 ROOT = Path(__file__).resolve().parents[2]
 NAM_CORE = ROOT / "vendor" / "NeuralAmpModelerPlugin" / "NeuralAmpModelerCore" / "build" / "tools" / "render"
 SHIPPED_TABLE = ROOT / "char" / "table.json"

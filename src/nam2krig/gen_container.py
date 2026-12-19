@@ -4,7 +4,7 @@
 ``char/rig_defaults.json`` (schema ``nam2krig-rig-defaults/1``) carries the full
 event skeleton of a rig container: default parameter values, the string-slot
 layout, verbatim extended blocks, structural blob placeholders, and a per-field
-provenance mark (see the file and TODO.md). This module replays that skeleton
+provenance mark (see the file). This module replays that skeleton
 as bytes:
 
 * **parameter blocks** (func 2) are re-encoded from unit id and values —

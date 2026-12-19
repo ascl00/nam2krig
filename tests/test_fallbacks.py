@@ -1,8 +1,8 @@
 """Task 08 characterisation: every reachable retry transition of the CLI.
 
-Written BEFORE the recursive retries were removed, per the handover: each test
-drives one reachable transition and pins what the old implementation did (or,
-for the invalid-retry cases, what it must do after the correction). Transitions
+Written while the recursive retries still existed: each test drives one
+reachable transition and pins what the old implementation did (or, for the
+invalid-retry cases, what it must do after the correction). Transitions
 are driven with spies and stubs at the acquisition/decision seams so they are
 deterministic; the mesa fixtures supply a real render (shared warm work dir).
 

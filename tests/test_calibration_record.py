@@ -1,8 +1,9 @@
 """Tests for `nam2krig.calibration` and `nam2krig.record` (task 05).
 
-Covers the handover's done-when additions: switching candidates cannot change a
-previously selected row, Volume saturation, the missing writable Volume field,
-the two distinctly named fit operations, and the capability distinctions.
+Covers the regression surface added after the module split: switching candidates
+cannot change a previously selected row, Volume saturation, the missing
+writable Volume field, the two distinctly named fit operations, and the
+capability distinctions.
 """
 
 from __future__ import annotations

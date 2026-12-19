@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Source measurements: stimulus generation, rendering and measured quantities.
 
-Task 04 of the refactor handover moved every *acquisition* step here out of
-the root CLI so that **acquiring data** and **deciding what to do with it**
-are separate concerns. This module never consults the characterisation table's
+Every *acquisition* step lives here, out of the root CLI, so that **acquiring
+data** and **deciding what to do with it** are separate concerns.
+This module never consults the characterisation table's
 policy thresholds, never chooses a cell or a Gain, and never prints: callers
 receive frozen records (or plain numeric lists) and apply their own policy.
 

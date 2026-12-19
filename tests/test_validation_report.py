@@ -2,8 +2,8 @@
 
 Fixture-independent by construction: the trace/formatter tests build synthetic
 report dicts and task-06 decision bundles, so they need no renderer, NAM or
-table. The rail rule is pinned at non-default thresholds with the handover's
-numbers; the contradictions that motivated this task are regression-tested
+table. The rail rule is pinned at non-default thresholds with concrete
+reference values; the contradictions that motivated this task are regression-tested
 here (actual ordered attempts instead of an inferred "no gate / clean first";
 "passed" instead of "linear"; no-knee policy explicit; unavailable score not a
 low one). One fixture-backed test checks verbose on/off emits identical rigs.
@@ -43,10 +43,10 @@ def _rail(values, status="ok"):
 
 
 class RailRuleTest(unittest.TestCase):
-    """The pre-registered signed rule, at the handover's numbers and a custom
+    """The pre-registered signed rule, at the reference values below and a custom
     threshold. Slope stays descriptive; verdict never consults it."""
 
-    def test_the_handover_numbers_at_a_1_db_threshold(self):
+    def test_the_reference_numbers_at_a_1_db_threshold(self):
         self.assertFalse(rail_decide(-1.42, 6.0, 1.0)["railed"])   # passed
         self.assertFalse(rail_decide(-1.00, 6.0, 1.0)["railed"])   # at the threshold: passed
         self.assertTrue(rail_decide(-0.99, 6.0, 1.0)["railed"])    # above it: railed

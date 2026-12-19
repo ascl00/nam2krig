@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Record arithmetic: composition, per-Gain rows, static EQ and the range fit.
 
-Task 05 of the refactor handover moved record *composition* here so that it is
-separate from calibrated-data access (`nam2krig.calibration`) and from policy
-(the root CLI: which cell, which Gain, what to print). Every function here is
+Record *composition* lives here, separate from calibrated-data access
+(`nam2krig.calibration`) and from policy (the root CLI: which cell, which Gain,
+what to print). Every function here is
 pure arithmetic over its inputs — no table loading, no rendering, no console
 output — and interpolation/arithmetic order, bin-zero handling, held values
 and rounding are exactly the compiled calibration's.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One composition attempt: the gain strategies, rung resolution and attempt bookkeeping.
 
-Split out of `nam2krig.converter` (handover/review_todo.md item 3). The converter
+Split out of `nam2krig.converter` into its own module. The converter
 keeps the pipeline order -- load inputs, acquire signals, select, trim, verify,
 publish; this module owns the machinery of a single `SelectionSpec` realisation:
 resolving the table rows for a rung (`resolve_rung_rows` / `overlay_rows`), the

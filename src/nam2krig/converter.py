@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The conversion pipeline: one readable pass from request to published rig.
 
-Task 09 of the refactor handover moved the orchestration out of the root CLI so
-the command line keeps only argument parsing, request construction, invoking
-this module and mapping outcomes to CLI output and exit status. The runtime
-package never imports the CLI; every acquisition, decision, policy and format
+The orchestration lives here, out of the root CLI, so the command line keeps
+only argument parsing, request construction, invoking this module and mapping
+outcomes to CLI output and exit status. The runtime package never imports the
+CLI; every acquisition, decision, policy and format
 call below goes to its owning module:
 
     nam2krig.calibration   table / cabinet / drive rows      nam2krig.measurements  render + measures
@@ -19,9 +19,11 @@ call below goes to its owning module:
 The reading order of `convert` is the conversion itself:
 
     1 validate request and load calibration          (load_inputs)
-    2 supplied-record branch converges before writing (check_supplied_record)
-    3 render or load the source signals               (render_sources)
-    4 measure source and determine cabinet path      (in load_inputs / render_sources)
+    2 resolve the operating point                     (resolve_operating_point)
+    3 supplied-record branch converges before writing (check_supplied_record)
+    4 render or load the source signals and report
+      the source stage, incl. cabinet path           (acquire_source_signals,
+                                                      report_source_stage)
     5 select operating point and compose candidate   (select_and_compose, incl. guards + range fit)
     6 resolve eligible retries                       (inside select_and_compose: the bounded sequence)
     7 apply final volume trim and direct headroom    (apply_volume_trim, apply_direct_headroom)
@@ -1614,14 +1616,14 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
 
 
 # ---------------------------------------------------------------------------
-# The conversion itself: the reading order of the handover, one named call each.
+# The conversion itself: one named call per stage, in pipeline order.
 # ---------------------------------------------------------------------------
 
 
 def convert(req: Request, *, emit=print) -> int:
     """Run one conversion end to end; 0 on success, `Refusal` on any terminal outcome.
 
-    The bounded selection sequence inside stage 4 owns every retry;
+    The bounded selection sequence inside stage 5 owns every retry;
     this function only threads the stages and cleans the container scratch file.
     """
     loaded = load_inputs(req, emit=emit)

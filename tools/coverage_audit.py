@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Usage and fallback audit for nam2krig build reports (development tooling).
 
-Task 02 of the refactor handover: measure which conversion paths still matter
-**before** any algorithm is retired. This command lives outside the runtime
+Purpose: measure which conversion paths still matter **before** any algorithm
+is retired. This command lives outside the runtime
 package (`src/nam2krig`), is stdlib-only, Python 3.10 compatible, and never
 runs a conversion by itself unless a model list is supplied.
 
