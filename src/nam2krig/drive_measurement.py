@@ -337,9 +337,11 @@ def _marker_template(rate: int, p: Mapping[str, Any]) -> np.ndarray:
         2 * math.pi * float(m["frequency_hz"]) * t)
 
 
-def _samples_sha256(samples: np.ndarray) -> str:
-    arr = np.ascontiguousarray(np.asarray(samples, dtype="<f8"))
-    return hashlib.sha256(arr.tobytes()).hexdigest()
+def _samples_sha256(samples: np.ndarray, rate: int) -> str:
+    # Hash the float32 WAV bytes actually rendered, not the float64 samples:
+    # libm sin/cos differ by an ULP across platforms, which changes a
+    # float64 hash while leaving the float32 stimulus bit-identical.
+    return hashlib.sha256(_wav32_bytes(samples, rate)).hexdigest()
 
 
 def _ordered_levels(levels: Sequence[float], direction: str) -> list[float]:
@@ -494,7 +496,7 @@ def _generate_clip(rate: int, p: Mapping[str, Any], frequency_hz: float) -> dict
         "chunk": 0,
         "levels_dbfs": ordered,
         "samples": samples,
-        "samples_sha256": _samples_sha256(samples),
+        "samples_sha256": _samples_sha256(samples, rate),
         "duration_s": total_n / rate,
         "segments": segments,
         "markers": {

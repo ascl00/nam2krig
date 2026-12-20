@@ -180,10 +180,13 @@ class ProtocolAndClipTest(unittest.TestCase):
 
     def test_anchor_clip_geometry_and_hashes_are_deterministic(self):
         p = dm._validate_protocol(dm.PROTOCOL)
+        # samples_sha256 hashes the float32 WAV bytes actually rendered:
+        # float64 sin/cos differ by an ULP across platforms, the float32
+        # stimulus does not.
         expected = {
-            440: "74c16c818ba5d565de7b66a580289dcc58f18368dfdc0b4807cb5b6699eab30c",
-            880: "4430d8a2ba2e6c72ed5672c49fe64e4f4cacc05049edf6721b9514c6494ea718",
-            1760: "d312e403a5af630ae53d374b2edc4754a3f8079e37fcdc8a99b2be356cb59d69",
+            440: "b7e3f4010f371f127a662ee7c66c86711b8bd16be7d0f58a3ba3c0052f3551ad",
+            880: "0a8d9e03565c5c257e0d5b4d0be7d60dd2042ffb5852ae2dbbef8f27c5b533cb",
+            1760: "fc4df98896c02b5b3bc401c0b3206e798192130ae67ce1c9c53d94d6068404c2",
         }
         for freq, want in expected.items():
             clip = dm._generate_clip(dm.NATIVE_RATE_HZ, p, float(freq))
