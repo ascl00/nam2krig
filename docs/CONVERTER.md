@@ -17,7 +17,8 @@ the frequency correction written into a profile bank for that cell.
 3. Choose a cabinet path, cell and Gain. Compute the record relative to
    the measured response for that combination.
 4. Check calibration limits and fit the record into the available range.
-5. Write the rig, read back the banks, check the structure and add metadata.
+5. Apply frequency-dependent drive on eligible automatic amp-and-cab rigs.
+6. Write the rig, read back the banks, check the structure and add metadata.
 
 A mixed track or isolated wet stem cannot substitute for the NAM. The converter
 needs to vary the input level and compare outputs on the same dry performance.
@@ -80,6 +81,43 @@ by 0.5–1.1 dB for driven sources and 1.6–2.8 dB for a clean source.
 Use the reference DI when comparing settings.
 
 ## Choosing settings
+
+### Frequency-dependent drive
+
+```sh
+python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/dense.krig --work out/dense-work
+python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/stock.krig --no-dense-drive --work out/dense-work
+```
+
+Frequency-dependent drive runs by default after automatic Gain selection. It targets 48 kHz NAM
+captures where the converter detects a cabinet and selects the supplied
+synthetic 4×12 (C80). Keep the default settings, including automatic cabinet
+selection. The calibrated Gain ranges are 6000–8000 for the clean cell and
+8000–13500 for the high cell. Each cell has its own calibration at 8000.
+
+The converter measures compression knees at 40 frequencies from 172 Hz to
+3.53 kHz. At each frequency it subtracts the NAM knee from the predicted
+neutral rig knee. A positive difference boosts that frequency before
+distortion. It tapers the correction above the measured range, encodes the
+drive bank (`0x11`), then uses the decoded values to estimate the resulting
+tonal change and compensate in the record bank (`0x21`). Gain, volume,
+cabinet banks and metadata stay unchanged.
+
+The first conversion took about 24 seconds on the test machine. Reusing
+the same `--work` directory reduced that to about 1–2 seconds. The offline
+calibration is approximate. Some stress tests showed errors over 4 dB in
+individual bands. Use the second command to compare with the original
+conversion at the same Gain.
+
+The JSON report records `dense_drive.status` and `dense_drive.reason`.
+Direct Amp rigs, manual cabinet choices, unsupported measurements or
+out-of-range corrections keep the original rig. For example,
+`gain_below_calibrated_range` means the chosen Gain was too low and
+`candidate_protection_required` means the new record would need a headroom
+cut. Missing or corrupt required calibration data causes a refusal.
+Choosing Direct Amp `--drive-correction`, a non-flat `--drive` or
+`--record-json` disables automatic dense drive. Explicitly combining
+`--dense-drive` with any of these options is an error.
 
 ### Gain and cell selection
 

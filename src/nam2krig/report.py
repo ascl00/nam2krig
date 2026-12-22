@@ -293,6 +293,19 @@ def build_trace(report: dict, *, operating_point=None) -> list[dict]:
             add("drive", "record peak", f"{protection['peak_db']:.4f} dB",
                 "cut above 26 dB, up to 6 dB makeup",
                 f"AMP {protection['amp_after']}, Rig {protection['rig_after']}")
+    dense = report.get("dense_drive")
+    if dense:
+        add("drive", "dense drive", dense.get("route") or "cab_on",
+            dense.get("reason") or "40 measured dense NAM knees; support-gated prediction",
+            dense.get("status") or "skipped")
+        if dense.get("status") == "applied":
+            protection = dense.get("protection") or {}
+            stock = protection.get("stock") or {}
+            candidate = protection.get("candidate") or {}
+            add("drive", "dense record peak",
+                f"stock {stock.get('peak_db')} dB / candidate {candidate.get('peak_db')} dB",
+                "no protection cut; limit 26 dB, ceiling +42 dB",
+                f"route {dense.get('route')}")
     rec = report.get("record") or {}
     if rec:
         supplied = rec.get("source") == "supplied"

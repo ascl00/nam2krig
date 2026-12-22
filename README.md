@@ -108,6 +108,13 @@ sources play quieter, while earlier-stage clipping is not guaranteed to be
 removed. See the [converter reference](docs/CONVERTER.md#automatic-direct-amp-headroom-correction)
 for the exact scope, units and exclusions.
 
+For eligible automatic amp-and-cab builds, the converter measures breakup
+at 40 frequencies and adjusts [drive EQ](docs/CONVERTER.md#frequency-dependent-drive)
+without changing Gain or volume. This adds about 23 seconds on the test
+machine on a first run. Reuse a `--work` directory to cache the measurements.
+Use `--no-dense-drive` to compare against the original conversion.
+The JSON report’s `dense_drive.status` shows whether the correction applied.
+
 `--help` groups the options: everyday conversions need only the first group;
 the advanced and compatibility/research groups cover renderers, caches,
 strict policies and the isolated experiments (legacy Gain strategies,

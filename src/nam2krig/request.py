@@ -77,6 +77,16 @@ class Request:
     instrument: str | None
     no_metadata: bool
     drive_correction: bool = False
+    dense_drive: bool | None = None
+
+    @property
+    def use_dense_drive(self) -> bool:
+        """Explicit choices take priority. Otherwise preserve manual bank inputs
+        and the separate Direct Amp correction. Final eligibility needs the rig.
+        """
+        if self.dense_drive is not None:
+            return self.dense_drive
+        return not self.drive_correction and self.drive == "flat" and self.record_json is None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -144,4 +154,8 @@ def resolve_paths(req: Request, nam_core: Path | None = None) -> ResolvedPaths:
     if req.drive_correction:
         from nam2krig.drive_prediction import calibration_path
         check_input_collision(paths, "drive calibration", calibration_path())
+    if req.use_dense_drive:
+        from nam2krig import dense_correction
+        for asset_path in dense_correction.protected_asset_paths():
+            check_input_collision(paths, "dense calibration", asset_path)
     return paths

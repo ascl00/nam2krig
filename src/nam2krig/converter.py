@@ -37,6 +37,7 @@ small frozen results below -- never through a mutable dict of unspecified keys.
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import json
 import math
@@ -420,6 +421,8 @@ class Selected:
     rail_reasons: list
     headroom: object = None
     correction: dict | None = None
+    dense_correction: dict | None = None
+    dense_readback: dict | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -431,6 +434,7 @@ class PublishedRig:
     source_meta: dict
     meta_written: dict
     instrument: str | None
+    dense_verification: dict | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -444,6 +448,13 @@ def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
             raise Refusal("--drive-correction conflicts with non-flat --drive")
         if req.record_json is not None:
             raise Refusal("--drive-correction conflicts with --record-json")
+    if req.use_dense_drive:
+        if req.drive_correction:
+            raise Refusal("--dense-drive conflicts with --drive-correction")
+        if req.drive != "flat":
+            raise Refusal("--dense-drive conflicts with non-flat --drive")
+        if req.record_json is not None:
+            raise Refusal("--dense-drive conflicts with --record-json")
     # Static option validation (no measurement, no writes): an explicit preset is only
     # meaningful for --cab on|auto, and --cab on must name the asset to ship.
     if req.cab in ("off", "flat") and req.cab_preset is not None:
@@ -1330,6 +1341,23 @@ def apply_drive_correction(req, loaded, rendered, stock):
         return dc.apply(loaded, rendered, stock, preview, cal, trace)
 
 
+def apply_dense_drive(req, loaded, rendered, stock, *, calibration=None,
+                      measure=None, asset_path=None, expected_asset_sha256=None):
+    """Stage 7c: dense drive correction (private preview, no stock move)."""
+    from . import dense_correction as dd
+
+    decision = dd.apply(
+        req, loaded, rendered, stock,
+        calibration=calibration, measure=measure, asset_path=asset_path,
+        expected_asset_sha256=expected_asset_sha256,
+        build_rig_fn=build_rig, verify_fn=verify,
+        gate=(req.gate if req.gate is not None else DEFAULT_GATE),
+        work=loaded.work, container_path=loaded.container_path)
+    if decision.applied:
+        return decision.replacement
+    return replace(stock, dense_correction=dict(decision.trace))
+
+
 def build_verify_publish(loaded: LoadedInputs, selected: Selected,
                          *, emit=print) -> PublishedRig:
     req = loaded.req
@@ -1419,6 +1447,19 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
         except Refusal:
             build_path.unlink(missing_ok=True)
             raise
+    dense_verification = None
+    dense_trace = getattr(selected, "dense_correction", None)
+    if dense_trace and dense_trace.get("status") == "applied":
+        from .dense_correction import verify_candidate as verify_dense_candidate
+        dense_readback = getattr(selected, "dense_readback", None)
+        if not isinstance(dense_readback, dict):
+            build_path.unlink(missing_ok=True)
+            raise Refusal("dense drive: missing candidate read-back expectation")
+        try:
+            dense_verification = verify_dense_candidate(build_path, dense_readback)
+        except Refusal:
+            build_path.unlink(missing_ok=True)
+            raise
     emit(f"S5 verified  read-back worst {checks['worst_bin_rms_db']:.4f} dB rms; "
           f"structure valid, warnings empty")
     try:
@@ -1430,6 +1471,10 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
         emit(f"drive correction verified: record peak {record_ops.record_peak_db(record):.4f} dB, "
              f"Amp Volume {correction['protection']['amp_after']}, Rig Volume {rig_volume}. "
              "Envelope checks and far-build advice refer to the stock selection.")
+    if dense_trace and dense_trace.get("status") == "applied":
+        emit(f"dense drive verified: record peak {record_ops.record_peak_db(record):.4f} dB; "
+             "0x11/0x21 changed, parameters and 0x31/0x41 preserved. "
+             "Envelope checks, rail and far-build advice refer to the stock selection.")
     if far.get("far_advised"):
         emit(f"note: far-build score {far['score']:.2f} (cut {far['cut']:.2f}) — this conversion is "
               f"likely to land further from the source than the default build. The score is fitted on "
@@ -1447,7 +1492,8 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
               f"score (84 %) and the ear rates it much lower (the one ear-rated fixed-Gain case: "
               f"1/10)")
     return PublishedRig(checks=checks, report=report, source_meta=source_meta,
-                        meta_written=meta_written, instrument=instrument)
+                        meta_written=meta_written, instrument=instrument,
+                        dense_verification=dense_verification)
 
 
 # ---------------------------------------------------------------------------
@@ -1600,6 +1646,7 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
     }
     json_path.parent.mkdir(parents=True, exist_ok=True)
     correction = getattr(selected, "correction", None)
+    dense_correction = getattr(selected, "dense_correction", None)
     if correction:
         provenance["drive_correction"] = {k: v for k, v in correction.items() if k != "expected_params"}
         if correction["applied"]:
@@ -1609,6 +1656,19 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
             provenance["record_policy"]["target"] = "p_nam - (stock p_flat + predicted drive change)"
             provenance["headroom"] = dict(correction["protection"], policy="drive_correction",
                                           applied=bool(correction["protection"]["applied_cut_db"]))
+    if dense_correction:
+        dense_section = copy.deepcopy(dense_correction)
+        if published.dense_verification is not None:
+            dense_section.setdefault("verification", {})["final"] = published.dense_verification
+        provenance["dense_drive"] = dense_section
+        if dense_section.get("status") == "applied":
+            provenance["record_policy"]["per_source_correction"] = True
+            provenance["guards"]["scope"] = "stock_selection"
+            provenance["guards"]["basis"] = (
+                "stock final selection; dense drive changes only 0x11 and 0x21")
+            provenance["record"]["source"] = "dense_drive_corrected"
+            provenance["record_policy"]["target"] = (
+                "p_nam - (stock p_flat + predicted decoded-drive flat change)")
     trace_rows = build_trace(provenance, operating_point=operating_point)
     provenance["decisions"] = trace_rows
     if req.verbose:
@@ -1625,7 +1685,13 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
                 f"sha256={cab_row['asset']['sha256'][:16]} row={cab_row['id']} "
                 f"p_flat={cab_prov['row']['p_flat_row']} split={CAB_SPLIT}" if cab_row else "")
     drive_line = " drive=flat"
-    if correction and correction["applied"]:
+    if dense_correction:
+        if dense_correction["status"] == "applied":
+            drive_line = " drive=dense_drive drive_stage=preshaper-0x11"
+        drive_line += f" dense_drive={dense_correction['status']}"
+        if dense_correction.get("reason"):
+            drive_line += f" dense_reason={dense_correction['reason']}"
+    elif correction and correction["applied"]:
         drive_line = " drive=measured drive_stage=preshaper-0x11"
     elif drive_prov:
         drive_line = (f" drive={drive_prov['id']} drive_row={drive_prov['row']['id']} "
@@ -1723,6 +1789,14 @@ def convert(req: Request, *, emit=print) -> int:
             result = selected.correction
             if not result["applied"]:
                 emit(f"drive correction {result['status']} {result['reason']}")
+        if req.use_dense_drive:
+            try:
+                selected = apply_dense_drive(req, loaded, rendered, selected)
+            except (OSError, br.BuildError) as exc:
+                raise Refusal(f"dense drive failed: {exc}") from exc
+            result = selected.dense_correction
+            if result["status"] != "applied":
+                emit(f"dense drive {result['status']} {result['reason']}")
         published = build_verify_publish(loaded, selected, emit=emit)
         write_report(loaded, selected, published, emit=emit)
         return 0
