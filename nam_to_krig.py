@@ -91,6 +91,15 @@ def build_parser() -> argparse.ArgumentParser:
                                "on eligible automatic Direct Amp conversions. Keeps scalar Gain. "
                                "Unsupported settings retain stock. Conflicts with non-flat "
                                "--drive and --record-json.")
+    everyday.add_argument("--single-cell", action="store_true",
+                          help="opt-in renderer-free single-cell path using the reviewer-approved "
+                               "revised 89D v2 asset (explicit fallback on unsupported cases; "
+                               "bins at/above 11 kHz may be capped to the 26 dB shipping peak "
+                               "limit). Rebuilds drive 0x11, record 0x21 and clean-parent "
+                               "controls from source measurements. Does not change the default "
+                               "path. Conflicts with explicit dense flags, "
+                               "--drive-correction, manual drive/record/cab/operating-point "
+                               "options and --container.")
     everyday.add_argument("--volume-db", type=float, default=0.0,
                           help="output level trim: offset the amp's `Volume` (1280:3) by this "
                                "many dB (700 units/dB). A level-only control - it does not "
@@ -238,6 +247,7 @@ def parse_request(argv=None) -> Request:
         nam_core=ns.nam_core, asset_root=ns.asset_root,
         rate=ns.rate, ds=ns.ds, cab=ns.cab, drive=ns.drive, cell=ns.cell,
         drive_correction=ns.drive_correction, dense_drive=ns.dense_drive,
+        single_cell=ns.single_cell,
         gain=ns.gain, fixed_gain=ns.fixed_gain, h3_offset_db=ns.h3_offset_db,
         volume_db=ns.volume_db, gate=ns.gate, clean_ds=ns.clean_ds,
         hot_clean=ns.hot_clean, hot_clean_cut=ns.hot_clean_cut,

@@ -141,7 +141,8 @@ def measure_nam_fine_power(nam_out: Path, fine: dict) -> list[float] | None:
 def build_rig(record: list[float], row: dict, container: Path, out: Path,
               cab_row: dict | None = None, drive: dict | None = None,
               gain_override: int | None = None, gate: int | None = None,
-              rig_volume: int | None = None) -> dict:
+              rig_volume: int | None = None,
+              companion_flat: bool = False) -> dict:
     """Assemble the rig from bank plans. `cab_row` selects the cab-enabled path
     (asset banks, cabinet on); `drive` is a pre-shaper row written to `0x11`.
 
@@ -155,7 +156,12 @@ def build_rig(record: list[float], row: dict, container: Path, out: Path,
         0x21: br.BankPlan("derive", bins),
         0x31: br.BankPlan("derive", FLAT),
         0x11: br.BankPlan("derive", drive_bins),
-        0x41: br.BankPlan("derive", drive_bins, reason="0x41 := 0x11 (computed convention)"),
+        0x41: br.BankPlan(
+            "derive",
+            FLAT if companion_flat else drive_bins,
+            reason=("single-cell Direct route: 0x41 stays the flat zero bank"
+                    if companion_flat else "0x41 := 0x11 (computed convention)"),
+        ),
     }
     explicit = {}
     for unit, values in row["param_units"].items():
@@ -423,6 +429,8 @@ class Selected:
     correction: dict | None = None
     dense_correction: dict | None = None
     dense_readback: dict | None = None
+    single_cell: dict | None = None
+    single_cell_readback: dict | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -435,6 +443,7 @@ class PublishedRig:
     meta_written: dict
     instrument: str | None
     dense_verification: dict | None = None
+    single_cell_verification: dict | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -455,6 +464,9 @@ def load_inputs(req: Request, *, emit=print) -> LoadedInputs:
             raise Refusal("--dense-drive conflicts with non-flat --drive")
         if req.record_json is not None:
             raise Refusal("--dense-drive conflicts with --record-json")
+    if getattr(req, "single_cell", False):
+        from . import dense_single_cell
+        dense_single_cell.validate_request(req)
     # Static option validation (no measurement, no writes): an explicit preset is only
     # meaningful for --cab on|auto, and --cab on must name the asset to ship.
     if req.cab in ("off", "flat") and req.cab_preset is not None:
@@ -1358,6 +1370,23 @@ def apply_dense_drive(req, loaded, rendered, stock, *, calibration=None,
     return replace(stock, dense_correction=dict(decision.trace))
 
 
+def apply_single_cell(req, loaded, rendered, stock, *, calibration=None,
+                      measure=None, asset_path=None, expected_asset_sha256=None):
+    """Stage 7d: opt-in renderer-free single-cell path (no stock mutation)."""
+    from . import dense_single_cell as sc
+
+    decision = sc.apply(
+        req, loaded, rendered, stock,
+        calibration=calibration, measure=measure, asset_path=asset_path,
+        expected_asset_sha256=expected_asset_sha256,
+        build_rig_fn=build_rig, verify_fn=verify,
+        gate=(req.gate if req.gate is not None else DEFAULT_GATE),
+        work=loaded.work, container_path=loaded.container_path)
+    if decision.applied:
+        return decision.replacement
+    return replace(stock, single_cell=dict(decision.trace))
+
+
 def build_verify_publish(loaded: LoadedInputs, selected: Selected,
                          *, emit=print) -> PublishedRig:
     req = loaded.req
@@ -1389,10 +1418,15 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
     correction = getattr(selected, "correction", None)
     if correction and correction["applied"]:
         rig_volume = correction["protection"]["rig_after"]
+    single_cell_trace = getattr(selected, "single_cell", None)
+    single_cell_applied = bool(
+        single_cell_trace and single_cell_trace.get("status") == "applied")
     report = build_rig(record, table, container_path, build_path, cab_row=cab_row,
                        gate=(req.gate if req.gate is not None else DEFAULT_GATE),
                        drive=drive_entry, gain_override=gain_override,
-                       rig_volume=rig_volume)
+                       rig_volume=rig_volume,
+                       companion_flat=bool(single_cell_applied
+                                           and single_cell_trace.get("route") == "Direct"))
     if headroom is not None and headroom.applied:
         eq = (report.get("params") or {}).get("equal_requested") or {}
         if not (eq.get("1280") and eq.get("513")):
@@ -1460,6 +1494,19 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
         except Refusal:
             build_path.unlink(missing_ok=True)
             raise
+    single_cell_verification = None
+    if single_cell_applied:
+        from .dense_single_cell import verify_single_cell_candidate
+        single_cell_readback = getattr(selected, "single_cell_readback", None)
+        if not isinstance(single_cell_readback, dict):
+            build_path.unlink(missing_ok=True)
+            raise Refusal("single cell: missing candidate read-back expectation")
+        try:
+            single_cell_verification = verify_single_cell_candidate(
+                build_path, single_cell_readback)
+        except Refusal:
+            build_path.unlink(missing_ok=True)
+            raise
     emit(f"S5 verified  read-back worst {checks['worst_bin_rms_db']:.4f} dB rms; "
           f"structure valid, warnings empty")
     try:
@@ -1475,6 +1522,12 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
         emit(f"dense drive verified: record peak {record_ops.record_peak_db(record):.4f} dB; "
              "0x11/0x21 changed, parameters and 0x31/0x41 preserved. "
              "Envelope checks, rail and far-build advice refer to the stock selection.")
+    if single_cell_applied:
+        emit(f"single cell verified: record peak {record_ops.record_peak_db(record):.4f} dB; "
+             "0x11/0x21 and clean parent controls rebuilt from source measurements; "
+             "0x31/0x41 preserved. Opt-in approved 89D v2 asset (shipping cap at "
+             ">=11 kHz may apply); stock guards/rail/far-build advice refer to the "
+             "stock selection.")
     if far.get("far_advised"):
         emit(f"note: far-build score {far['score']:.2f} (cut {far['cut']:.2f}) — this conversion is "
               f"likely to land further from the source than the default build. The score is fitted on "
@@ -1493,7 +1546,8 @@ def build_verify_publish(loaded: LoadedInputs, selected: Selected,
               f"1/10)")
     return PublishedRig(checks=checks, report=report, source_meta=source_meta,
                         meta_written=meta_written, instrument=instrument,
-                        dense_verification=dense_verification)
+                        dense_verification=dense_verification,
+                        single_cell_verification=single_cell_verification)
 
 
 # ---------------------------------------------------------------------------
@@ -1669,6 +1723,30 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
             provenance["record"]["source"] = "dense_drive_corrected"
             provenance["record_policy"]["target"] = (
                 "p_nam - (stock p_flat + predicted decoded-drive flat change)")
+    single_cell = getattr(selected, "single_cell", None)
+    if single_cell:
+        single_section = copy.deepcopy(single_cell)
+        if published.single_cell_verification is not None:
+            single_section.setdefault("verification", {})["final"] = (
+                published.single_cell_verification)
+        if single_section.get("status") == "applied":
+            delivered_method = "single_cell"
+        elif dense_correction and dense_correction.get("status") == "applied":
+            delivered_method = "dense_drive_v1_fallback"
+        else:
+            delivered_method = "stock_default_fallback"
+        single_section["effective_method"] = delivered_method
+        single_section["requested_method"] = "single_cell_v2_opt_in"
+        provenance["single_cell"] = single_section
+        if single_section.get("status") == "applied":
+            provenance["record_policy"]["per_source_correction"] = True
+            provenance["guards"]["scope"] = "stock_selection"
+            provenance["guards"]["basis"] = (
+                "stock final selection; single-cell rebuilds 0x11/0x21 and clean "
+                "parent controls from source measurements and the v2 asset")
+            provenance["record"]["source"] = "single_cell"
+            provenance["record_policy"]["target"] = (
+                "p_nam - (mapped neutral base + predicted decoded-drive delta)")
     trace_rows = build_trace(provenance, operating_point=operating_point)
     provenance["decisions"] = trace_rows
     if req.verbose:
@@ -1685,7 +1763,10 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
                 f"sha256={cab_row['asset']['sha256'][:16]} row={cab_row['id']} "
                 f"p_flat={cab_prov['row']['p_flat_row']} split={CAB_SPLIT}" if cab_row else "")
     drive_line = " drive=flat"
-    if dense_correction:
+    single_cell = getattr(selected, "single_cell", None)
+    if single_cell and single_cell.get("status") == "applied":
+        drive_line = " drive=single_cell drive_stage=preshaper-0x11"
+    elif dense_correction:
         if dense_correction["status"] == "applied":
             drive_line = " drive=dense_drive drive_stage=preshaper-0x11"
         drive_line += f" dense_drive={dense_correction['status']}"
@@ -1694,12 +1775,24 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
     elif correction and correction["applied"]:
         drive_line = " drive=measured drive_stage=preshaper-0x11"
     elif drive_prov:
-        drive_line = (f" drive={drive_prov['id']} drive_row={drive_prov['row']['id']} "
-                      "drive_stage=preshaper-0x11")
+        row_id = (drive_prov.get("row") or {}).get("id") \
+            if isinstance(drive_prov.get("row"), dict) else None
+        if row_id is not None:
+            drive_line = (f" drive={drive_prov['id']} drive_row={row_id} "
+                          "drive_stage=preshaper-0x11")
+        else:
+            drive_line = (f" drive={drive_prov.get('id', 'drive')} "
+                          "drive_stage=preshaper-0x11")
     if correction:
         drive_line += f" drive_correction={correction['status']}"
         if correction["reason"]:
             drive_line += f" drive_reason={correction['reason']}"
+    if single_cell:
+        if single_cell.get("status") == "applied":
+            drive_line = " drive=single_cell drive_stage=preshaper-0x11"
+        drive_line += f" single_cell={single_cell['status']}"
+        if single_cell.get("reason"):
+            drive_line += f" single_cell_reason={single_cell['reason']}"
     if gain_prov["mode"] == "h3" and gain_prov.get("cell") == "clean":
         gain_line = (f" gain=h3 cell=clean gain_row={gain_prov['value']} "
                      f"record_gain={gain_prov['record_gain']} "
@@ -1779,24 +1872,44 @@ def convert(req: Request, *, emit=print) -> int:
             acquired = acquire_source_signals(loaded)
             rendered = report_source_stage(loaded, acquired, emit=emit)
         selected = select_and_compose(loaded, rendered, emit=emit)
-        selected = apply_volume_trim(selected, emit=emit)
-        selected = apply_direct_headroom(loaded, selected, emit=emit)
-        if req.drive_correction:
+        # Opt-in single-cell path: built from the stock selection's source
+        # measurements/route before any trim/headroom/correction; on fallback the
+        # original post-selection sequence below runs unchanged (fallback parity).
+        single_cell_applied = False
+        if getattr(req, "single_cell", False):
             try:
-                selected = apply_drive_correction(req, loaded, rendered, selected)
+                selected = apply_single_cell(req, loaded, rendered, selected)
             except (OSError, br.BuildError) as exc:
-                raise Refusal(f"drive correction failed: {exc}") from exc
-            result = selected.correction
-            if not result["applied"]:
-                emit(f"drive correction {result['status']} {result['reason']}")
-        if req.use_dense_drive:
-            try:
-                selected = apply_dense_drive(req, loaded, rendered, selected)
-            except (OSError, br.BuildError) as exc:
-                raise Refusal(f"dense drive failed: {exc}") from exc
-            result = selected.dense_correction
-            if result["status"] != "applied":
-                emit(f"dense drive {result['status']} {result['reason']}")
+                raise Refusal(f"single cell failed: {exc}") from exc
+            result = selected.single_cell
+            if result is not None and result.get("status") == "applied":
+                single_cell_applied = True
+                emit("single cell applied (opt-in approved 89D v2 asset; 0x11/0x21 and "
+                     "clean parent controls rebuilt from source measurements; shipping "
+                     ">=11 kHz cap may apply)")
+            else:
+                reason = result.get("reason") if isinstance(result, dict) else None
+                status = result.get("status") if isinstance(result, dict) else "fallback"
+                emit(f"single cell {status} {reason} -> original conversion path")
+        if not single_cell_applied:
+            selected = apply_volume_trim(selected, emit=emit)
+            selected = apply_direct_headroom(loaded, selected, emit=emit)
+            if req.drive_correction:
+                try:
+                    selected = apply_drive_correction(req, loaded, rendered, selected)
+                except (OSError, br.BuildError) as exc:
+                    raise Refusal(f"drive correction failed: {exc}") from exc
+                result = selected.correction
+                if not result["applied"]:
+                    emit(f"drive correction {result['status']} {result['reason']}")
+            if req.use_dense_drive:
+                try:
+                    selected = apply_dense_drive(req, loaded, rendered, selected)
+                except (OSError, br.BuildError) as exc:
+                    raise Refusal(f"dense drive failed: {exc}") from exc
+                result = selected.dense_correction
+                if result["status"] != "applied":
+                    emit(f"dense drive {result['status']} {result['reason']}")
         published = build_verify_publish(loaded, selected, emit=emit)
         write_report(loaded, selected, published, emit=emit)
         return 0

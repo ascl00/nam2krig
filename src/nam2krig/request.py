@@ -78,6 +78,9 @@ class Request:
     no_metadata: bool
     drive_correction: bool = False
     dense_drive: bool | None = None
+    #: Explicit opt-in to the renderer-free single-cell path (Task 89E). Off by
+    #: default; the existing dense-drive tri-state and default path are untouched.
+    single_cell: bool = False
 
     @property
     def use_dense_drive(self) -> bool:
@@ -87,6 +90,11 @@ class Request:
         if self.dense_drive is not None:
             return self.dense_drive
         return not self.drive_correction and self.drive == "flat" and self.record_json is None
+
+    @property
+    def use_single_cell(self) -> bool:
+        """The single-cell path is strictly opt-in; nothing else enables it."""
+        return bool(self.single_cell)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -158,4 +166,8 @@ def resolve_paths(req: Request, nam_core: Path | None = None) -> ResolvedPaths:
         from nam2krig import dense_correction
         for asset_path in dense_correction.protected_asset_paths():
             check_input_collision(paths, "dense calibration", asset_path)
+    if req.use_single_cell:
+        from nam2krig import dense_single_cell
+        for asset_path in dense_single_cell.protected_asset_paths():
+            check_input_collision(paths, "single-cell calibration", asset_path)
     return paths

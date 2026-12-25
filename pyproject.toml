@@ -19,7 +19,7 @@ packages = ["nam2krig", "tonekemper", "nam2krig.drive_data"]
 package-dir = {"" = "src", "nam2krig.drive_data" = "char"}
 
 [tool.setuptools.package-data]
-"nam2krig.drive_data" = ["drive_correction_v1.json", "dense_drive_v1.json"]
+"nam2krig.drive_data" = ["drive_correction_v1.json", "dense_drive_v1.json", "dense_drive_v2.json"]
 
 [tool.pytest.ini_options]
 # Bare `python -m pytest` must not wander into the ignored out/research/ tree.
