@@ -46,6 +46,7 @@ from . import build_rig as br
 from . import calibration
 from . import dense_correction as dc
 from . import dense_measurement
+from . import dense_retries as dr
 from . import dense_prediction as dp
 from . import dense_selector as ds
 from . import dense_asset_v2 as v2
@@ -906,14 +907,16 @@ def apply(req: Any, loaded: Any, rendered: Any, stock: Any, *,
           build_rig_fn=None, verify_fn=None,
           gate: int = SHIPPED_GATE_PLAYBACK,
           measure=None,
+          retry=None,
           work: str | Path | None = None,
           container_path: str | Path | None = None):
     """Evaluate the opt-in single-cell path from the final stock selection.
 
-    ``calibration``/``measure``/``build_rig_fn``/``verify_fn`` are dependency
-    injection seams for tests; the converter passes its normal builder/verifier
-    and leaves calibration/measurement at their production defaults (pinned
-    v2 asset, cached dense measurement).
+    ``calibration``/``measure``/``retry``/``build_rig_fn``/``verify_fn`` are
+    dependency injection seams for tests; the converter passes its normal
+    builder/verifier and leaves calibration/measurement at their production
+    defaults (pinned v2 asset, cached dense measurement, reason-specific
+    eligible retries).
     """
     from .dense_types import DenseDecision
 
@@ -1043,7 +1046,59 @@ def apply(req: Any, loaded: Any, rendered: Any, stock: Any, *,
         raise Refusal(f"single cell: invalid NAM measurement: {exc}") from exc
     trace["measurement"] = _measurement_trace(measurement)
     trace["runtime"] = {"measurement_cache": _jsonable(dict(measurement.cache_provenance or {}))}
-    trace["measurement"]["invalid_points"] = _invalid_points(measurement)
+    invalid_points = _invalid_points(measurement)
+    trace["measurement"]["invalid_points"] = invalid_points
+
+    # ---- reason-specific retries for originally invalid eligible bins only ----
+    if invalid_points:
+        stock_model_sha = trace["model"]["sha256"] if trace["model"] else None
+        measured_model_sha = measurement.source_digest
+        if stock_model_sha and measured_model_sha \
+                and stock_model_sha.lower() != measured_model_sha.lower():
+            raise Refusal("single cell: stock measurement source identity differs from NAM bytes")
+        model_sha = measured_model_sha or stock_model_sha
+        core = getattr(loaded, "nam_core", None) \
+            or dense_measurement._measurements.DEFAULT_NAM_CORE
+        core_sha = measurement.core_digest \
+            or dense_measurement._measurements.renderer_identity(Path(core))
+        retry_args = {
+            "measurement": measurement,
+            "model": model_path,
+            "model_sha256": model_sha,
+            "core": core,
+            "core_sha256": core_sha,
+            "nam_rate": getattr(loaded, "nam_rate", None),
+            "work": work_dir,
+        }
+        try:
+            report = retry(**retry_args) if retry is not None \
+                else dr.apply_retries(**retry_args)
+        except dr.RetryError as exc:
+            raise Refusal(f"single cell: NAM measurement retry failed: {exc}") from exc
+        trace["measurement_retries"] = _jsonable(report.report)
+        cache_runtime = trace["runtime"].setdefault("measurement_cache", {})
+        cache_runtime["retry_cache"] = {
+            "cache_dirname": dr.RETRY_CACHE_DIRNAME,
+            "applied": bool(report.applied),
+            "skipped_reason": report.skipped_reason,
+            "failure_reason": report.failure_reason,
+            "cache_hits": int(report.report.get("cache_hits", 0)),
+            "cache_misses": int(report.report.get("cache_misses", 0)),
+            "native_calls": int(report.report.get("native_calls", 0)),
+        }
+        if report.applied and report.effective_measurement is not None:
+            measurement = report.effective_measurement
+            trace["effective_measurement"] = {
+                "protocol_digest": measurement.protocol_digest,
+                "distinct_from_stock_protocol": (
+                    measurement.protocol_digest != PROTOCOL_SHA256),
+                "protocol_identities": report.report.get("protocol_identities"),
+                "bins": report.report.get("bins"),
+                "unchanged_valid_bins": report.report.get("unchanged_valid_bins"),
+                "recovered_bins": report.report.get("recovered_bins"),
+                "cache_provenance": _jsonable(
+                    (measurement.cache_provenance or {}).get("retry") or {}),
+            }
 
     # ---- A's selector over the v2 route selection grid and 40 source knees ----
     try:
