@@ -1127,7 +1127,8 @@ class SingleCellPackagingAndHygiene(unittest.TestCase):
         text = (ROOT / "pyproject.toml").read_text()
         self.assertIn('"dense_drive_v2.json"', text)
         self.assertIn('"nam2krig.drive_data" = ["drive_correction_v1.json", '
-                      '"dense_drive_v1.json", "dense_drive_v2.json"]', text)
+                      '"dense_drive_v1.json", "dense_drive_v2.json", "table.json", '
+                      '"rig_defaults.json", "direct_rig_assets_v1.json"]', text)
         self.assertEqual(sc.calibration_path(), V2_ASSET)
         self.assertEqual(_sha(V2_ASSET), APPROVED_DIGEST)
         loaded = sc.load_calibration_asset()
