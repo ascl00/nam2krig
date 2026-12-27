@@ -41,6 +41,19 @@ TABLE = ROOT / "char" / "table.json"
 C80 = ROOT / "fixtures" / "cabs" / "synthetic-generic-4x12-v1.kpreset"
 MESA = ROOT / "fixtures" / "Mesa 1.nam"
 
+# Small deterministic fixture identities for ordinary dense-correction tests.
+# The reference DI (fixtures/di441.wav) and Mesa NAM are ignored downloads; the
+# ordinary tests must not depend on them.  The real shipped digest and files stay
+# covered by the separate integration checks at the end of this module.
+CONTROLLED_DI = ROOT / "tests" / "data" / "controlled_di.wav"
+CONTROLLED_DI_SHA256 = hashlib.sha256(CONTROLLED_DI.read_bytes()).hexdigest()
+CONTROLLED_SOURCE = ROOT / "tests" / "data" / "controlled_source.json"
+CONTROLLED_SOURCE_METADATA = {
+    "name": "Controlled Test Amp",
+    "modeled_by": "Controlled Tester",
+    "gear_model": "Controlled Cabinet",
+}
+
 # Frozen C1 readback cell fingerprints (stock playback gate normalised to 0).
 FINGERPRINTS = {
     "clean": "62900185744ab91c027911c42bbe4e627487e199dce808a0bb503994793f3e20",
@@ -58,7 +71,8 @@ def fixture_calibration() -> dt.DenseCalibration:
 
 def make_request(**overrides) -> Request:
     base = dict(
-        nam=MESA, di=DEFAULT_DI, probe=DEFAULT_PROBE, table=SHIPPED_TABLE,
+        nam=CONTROLLED_SOURCE, di=CONTROLLED_DI, probe=DEFAULT_PROBE,
+        table=SHIPPED_TABLE,
         container=None, cab_preset=None, record_json=None, record_eq_json=None,
         out=Path("/tmp/dense-unused.krig"), report_json=None, work=None,
         nam_core=None, asset_root=None, rate=44100, ds=14336, cab="auto",
@@ -78,11 +92,19 @@ def nsw(obj, **changes):
 
 
 def make_case(cell: str = "high", gain: int = 9441, *, target_above: float = 5.0,
-              tmp: str | Path, out_name: str = "out.krig"):
+              tmp: str | Path, out_name: str = "out.krig",
+              di: Path | None = None, nam: Path | None = None):
     """Build an eligible final stock selection using real shipped assets."""
     tmp = Path(tmp)
     tmp.mkdir(parents=True, exist_ok=True)
     req = make_request(out=tmp / out_name)
+    if di is not None or nam is not None:
+        changes = {}
+        if di is not None:
+            changes["di"] = di
+        if nam is not None:
+            changes["nam"] = nam
+        req = replace(req, **changes)
     cal = calibration.Calibration.load(TABLE, 44100, 14336)
     rows = attempts.resolve_rung_rows(
         cal, cab_requested="on", cab_preset=C80, drive="flat", ds=14336,
@@ -222,7 +244,19 @@ def mutate_bank_block(path: Path, bank: int) -> None:
     path.write_bytes(raw[:index] + changed + raw[index + len(original):])
 
 
-class DenseConflictsAndResolution(unittest.TestCase):
+class ControlledDenseFixtures(unittest.TestCase):
+    """Patch only the dense-correction DI identity boundary to controlled data."""
+
+    def setUp(self):
+        di_path = mock.patch.object(dd, "DEFAULT_DI", CONTROLLED_DI)
+        di_sha = mock.patch.object(dd, "DI_SHA256", CONTROLLED_DI_SHA256)
+        di_path.start()
+        di_sha.start()
+        self.addCleanup(di_sha.stop)
+        self.addCleanup(di_path.stop)
+
+
+class DenseConflictsAndResolution(ControlledDenseFixtures):
     def test_cli_default_and_shipped_calibration(self):
         from nam_to_krig import parse_request
 
@@ -292,8 +326,9 @@ class DenseConflictsAndResolution(unittest.TestCase):
                     resolve_paths(req)
 
 
-class DenseEligibility(unittest.TestCase):
+class DenseEligibility(ControlledDenseFixtures):
     def setUp(self):
+        super().setUp()
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
@@ -315,6 +350,9 @@ class DenseEligibility(unittest.TestCase):
         self.assertTrue(self._reasons(stock=warned).eligible)
 
     def test_every_reason_branch(self):
+        # The controlled baseline must be eligible, otherwise every branch below
+        # would merely observe an earlier unrelated refusal.
+        self.assertTrue(self._reasons().eligible)
         cases = []
 
         def add(name, code, mutate):
@@ -468,9 +506,45 @@ class DenseEligibility(unittest.TestCase):
                 else:
                     result = self._reasons(req, loaded, stock)
                 self.assertFalse(result.eligible, name)
+                self.assertEqual(result.reason, code, name)
                 self.assertIn(code, result.reasons, name)
                 self.assertEqual(result.reason, result.reasons[0])
                 self.assertIn(result.reason, dd.REASON_CODES)
+
+    def test_wrong_di_digest_refuses_before_asset_or_measurement(self):
+        # Baseline uses the controlled DI path and digest and is eligible.
+        self.assertEqual(hashlib.sha256(CONTROLLED_DI.read_bytes()).hexdigest(),
+                         CONTROLLED_DI_SHA256)
+        self.assertTrue(self._reasons().eligible)
+        wrong = "0" * 64
+        self.assertNotEqual(wrong, CONTROLLED_DI_SHA256)
+        with mock.patch.object(dd, "DI_SHA256", wrong):
+            result = self._reasons()
+            self.assertFalse(result.eligible)
+            self.assertEqual(result.reasons, ("di_digest_mismatch",))
+            self.assertEqual(result.reason, "di_digest_mismatch")
+            with mock.patch.object(dd, "load_calibration_asset") as loader, \
+                    mock.patch.object(dm, "measure_dense_knees") as measure:
+                out = apply_dense(self.req, self.loaded, self.rendered,
+                                  self.stock, None, None)
+        loader.assert_not_called()
+        measure.assert_not_called()
+        self.assertEqual(out.dense_correction["status"], "skipped")
+        self.assertEqual(out.dense_correction["reason"], "di_digest_mismatch")
+        self.assertEqual(out.dense_correction["eligibility"]["reasons"],
+                         ["di_digest_mismatch"])
+        self.assertIs(out.attempt, self.stock.attempt)
+        # A supplied controlled DI whose bytes differ from the expected identity
+        # is refused on the digest branch alone (same path, no custom-fixture reason).
+        with tempfile.TemporaryDirectory() as td:
+            bad_di = Path(td) / "di441.wav"
+            bad_di.write_bytes(b"corrupted controlled DI fixture\n")
+            with mock.patch.object(dd, "DEFAULT_DI", bad_di), \
+                    mock.patch.object(dd, "DI_SHA256", CONTROLLED_DI_SHA256):
+                result = self._reasons(req=replace(self.req, di=bad_di))
+            self.assertFalse(result.eligible)
+            self.assertEqual(result.reasons, ("di_digest_mismatch",))
+            self.assertEqual(result.reason, "di_digest_mismatch")
 
     def test_ineligible_skips_before_asset_or_measurement_and_keeps_stock(self):
         bad_req = replace(self.req, cab="off")
@@ -486,8 +560,9 @@ class DenseEligibility(unittest.TestCase):
         self.assertEqual(result.dense_correction["reason"], "manual_cabinet")
 
 
-class DenseAssetAndFingerprint(unittest.TestCase):
+class DenseAssetAndFingerprint(ControlledDenseFixtures):
     def setUp(self):
+        super().setUp()
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
@@ -578,8 +653,11 @@ class DenseAssetAndFingerprint(unittest.TestCase):
             ("high", "39acb30657", ROOT / "out/research/69-full-resolution-drive/c/rigs/39acb30657/stock.krig"),
             ("high", "549dc8f79a", ROOT / "out/research/69-full-resolution-drive/c/rigs/549dc8f79a/stock.krig"),
         ]
-        if not all(path.is_file() for _, _, path in pilots):
-            self.skipTest("archived pilot stock rigs absent")
+        missing = [str(path.relative_to(ROOT)) for _, _, path in pilots
+                   if not path.is_file()]
+        if missing:
+            self.skipTest("optional archived task 69 pilot stock rig(s) absent: "
+                          + ", ".join(missing))
         for cell, label, path in pilots:
             with self.subTest(rig=label):
                 params, banks = parse_krig_events(path)
@@ -626,8 +704,9 @@ class DenseAssetAndFingerprint(unittest.TestCase):
         self.assertIn("c80_digest_mismatch", reasons)
 
 
-class DenseStage(unittest.TestCase):
+class DenseStage(ControlledDenseFixtures):
     def setUp(self):
+        super().setUp()
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
@@ -749,11 +828,14 @@ class DenseStage(unittest.TestCase):
         converter.write_report(stock_loaded, stock, stock_pub, emit=lambda *a: None)
         pub = converter.build_verify_publish(loaded, result, emit=lambda *a: None)
         converter.write_report(loaded, result, pub, emit=lambda *a: None)
-        # Real populated NAM metadata (not blank container placeholders).
-        self.assertEqual(stock_pub.source_meta.get("name"), "Mesa 1")
-        self.assertEqual(stock_pub.source_meta.get("modeled_by"), "gotzonxxl")
+        # Populated NAM metadata from the controlled deterministic fixture
+        # (not blank container placeholders).
+        self.assertEqual(stock_pub.source_meta.get("name"),
+                         CONTROLLED_SOURCE_METADATA["name"])
+        self.assertEqual(stock_pub.source_meta.get("modeled_by"),
+                         CONTROLLED_SOURCE_METADATA["modeled_by"])
         self.assertEqual(stock_pub.source_meta.get("gear_model"),
-                         "Mesa Boogie Dual Rectifier")
+                         CONTROLLED_SOURCE_METADATA["gear_model"])
         self.assertTrue(stock_pub.meta_written)
         self.assertEqual(stock_pub.meta_written, pub.meta_written)
 
@@ -769,7 +851,7 @@ class DenseStage(unittest.TestCase):
         # detectable by the metadata comparison.
         mutated = self.tmp / "metadata-mutated.krig"
         mutated.write_bytes(loaded.out.read_bytes())
-        km.set_strings(mutated, {0x000001: "Mesa 1 changed"})
+        km.set_strings(mutated, {0x000001: CONTROLLED_SOURCE_METADATA["name"] + " changed"})
         q_dense, b_dense = parse_krig_events(loaded.out)
         q_mut, b_mut = parse_krig_events(mutated)
         self.assertEqual(q_dense, q_mut)
@@ -1088,6 +1170,82 @@ class DenseStage(unittest.TestCase):
         self.assertEqual(result.attempt.gain_override, stock.attempt.gain_override)
         self.assertEqual(result.attempt.table["param_units"], stock.attempt.table["param_units"])
         self.assertEqual(result.attempt.record_offset["applied"], False)
+
+
+class ShippedIdentityConstants(unittest.TestCase):
+    """The shipped DI identity remains pinned without the ignored download."""
+
+    def test_shipped_di_digest_constant_preserved(self):
+        self.assertEqual(
+            dt.DI_SHA256,
+            "d263b0cf27f5795aeab99b78db1a458f10c1b252bb725e326caf647959bc1725")
+        self.assertEqual(dd.DI_SHA256, dt.DI_SHA256)
+        self.assertEqual(dd.DEFAULT_DI, DEFAULT_DI)
+        self.assertEqual(DEFAULT_DI, ROOT / "fixtures" / "di441.wav")
+
+
+class RealShippedIdentityIntegration(unittest.TestCase):
+    """Integration checks against the ignored shipped reference DI download."""
+
+    def test_real_reference_di_digest_and_eligibility(self):
+        if not DEFAULT_DI.is_file():
+            self.skipTest("optional shipped reference DI fixture absent: fixtures/di441.wav")
+        self.assertEqual(hashlib.sha256(DEFAULT_DI.read_bytes()).hexdigest(),
+                         dt.DI_SHA256)
+        self.assertEqual(dd.DI_SHA256, dt.DI_SHA256)
+        self.assertEqual(dd.DEFAULT_DI, DEFAULT_DI)
+        with tempfile.TemporaryDirectory() as td:
+            req, loaded, rendered, stock = make_case(
+                "high", 9441, tmp=Path(td) / "real-di", di=DEFAULT_DI)
+            result = dd.check_eligibility(req, loaded, stock)
+            self.assertTrue(result.eligible, result.reasons)
+
+
+class RealFixtureMetadataIntegration(unittest.TestCase):
+    """Optional integration check for the real ignored Mesa NAM metadata."""
+
+    def test_real_fixture_metadata_fields_preserved(self):
+        missing = [str(path.relative_to(ROOT))
+                   for path in (DEFAULT_DI, MESA) if not path.is_file()]
+        if missing:
+            self.skipTest("optional shipped/ignored fixture(s) absent: "
+                          + ", ".join(missing))
+        cal = fixture_calibration()
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            req, loaded, rendered, stock = make_case(
+                "high", 9441, tmp=tmp / "real-meta", di=DEFAULT_DI, nam=MESA)
+            meas = fixture_measurement(cal, "high", 9441)
+            result = apply_dense(req, loaded, rendered, stock, cal, meas)
+            self.assertEqual(result.dense_correction["status"], "applied",
+                             result.dense_correction.get("reason"))
+            stock_out = tmp / "metadata-stock.krig"
+            stock_loaded = nsw(
+                loaded, out=stock_out, json_path=stock_out.with_suffix(".json"),
+                prov_path=stock_out.with_suffix(".provenance.txt"),
+                build_path=stock_out.with_name(".metadata-stock.partial"))
+            stock_pub = converter.build_verify_publish(stock_loaded, stock,
+                                                       emit=lambda *a: None)
+            converter.write_report(stock_loaded, stock, stock_pub,
+                                   emit=lambda *a: None)
+            pub = converter.build_verify_publish(loaded, result,
+                                                 emit=lambda *a: None)
+            converter.write_report(loaded, result, pub, emit=lambda *a: None)
+            self.assertEqual(stock_pub.source_meta.get("name"), "Mesa 1")
+            self.assertEqual(stock_pub.source_meta.get("modeled_by"), "gotzonxxl")
+            self.assertEqual(stock_pub.source_meta.get("gear_model"),
+                             "Mesa Boogie Dual Rectifier")
+            self.assertTrue(stock_pub.meta_written)
+            self.assertEqual(stock_pub.meta_written, pub.meta_written)
+
+            def metadata_events(path):
+                return [(func, rest) for func, rest in parse_events(Path(path).read_bytes())
+                        if func in (3, 6)]
+
+            stock_meta = metadata_events(stock_out)
+            dense_meta = metadata_events(loaded.out)
+            self.assertEqual(stock_meta, dense_meta)
+            self.assertTrue(any(rest for _func, rest in stock_meta))
 
 
 if __name__ == "__main__":
