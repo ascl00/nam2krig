@@ -137,7 +137,7 @@ class FrequencyBandSupport:
 
     @property
     def total_count(self) -> int:
-        return len(KNEE_BINS)
+        return self.k_high - self.k_low + 1
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -149,7 +149,7 @@ class FrequencyBandSupport:
             "valid_bins": [int(k) for k in self.valid_bins],
             "missing_bins": [int(k) for k in self.missing_bins],
             "valid_count": int(self.valid_count),
-            "total_count": int(self.k_high - self.k_low + 1),
+            "total_count": int(self.total_count),
             "present": bool(self.present),
         }
 

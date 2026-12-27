@@ -434,6 +434,8 @@ class ObservationsContract:
     ``ok``/``valid``, valid_mask True); ``unavailable``/``invalid``/``error``/
     ``unsupported`` carry ``None`` and valid_mask False; absent/skipped points stay
     visible in ``knee_statuses``/``knee_reasons`` (never converted to zero).
+    ``knee_measured_mask`` records attempt evidence, not validity: attempted but
+    invalid probes are measured, while an explicitly skipped probe is not.
     """
 
     nam_sha256: str
@@ -493,6 +495,13 @@ class ObservationsContract:
         for i in range(KNEE_COUNT):
             value = values[i]
             ok_status = statuses[i] in ("ok", "valid")
+            if statuses[i] == "skipped":
+                if measured[i] or valid[i] or value is not None:
+                    raise ContractError(
+                        f"skipped probe {KNEE_BINS[i]} must be unmeasured, invalid and valueless")
+            elif not measured[i]:
+                raise ContractError(
+                    f"unattempted probe {KNEE_BINS[i]} must use status='skipped'")
             if value is None:
                 if valid[i]:
                     raise ContractError(f"valid_mask[{i}] true with no knee value")

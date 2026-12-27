@@ -92,6 +92,7 @@ from .measure.source import (
     KNEE_COUNT,
     SourceObservationError,
     SourceObservationSet,
+    ensure_all_attempted,
     observe_source,
     observations_from_records,
 )
@@ -767,6 +768,12 @@ def _acquire(
                                      detail=str(exc)) from exc
         original_points = [p.to_dict() for p in obs_set.original_points]
 
+    try:
+        ensure_all_attempted(obs_set.points)
+    except SourceObservationError as exc:
+        raise CompositionRefusal("invalid_source_observations", stage="observations",
+                                 detail=str(exc))
+
     trace["measurement"] = {
         "protocol_digest": obs_set.protocol_digest,
         "original_protocol_digest": obs_set.original_protocol_digest,
@@ -783,7 +790,9 @@ def _acquire(
         "unmeasured_bins": [int(k) for k in obs_set.invalid_bins],
         "invalid_reasons": [[int(k), r] for k, r in obs_set.invalid_reasons],
         "valid_mask": [bool(v) for v in obs_set.effective_mask],
+        # Legacy report field: usable/valid measurements, not attempt evidence.
         "measured_mask": [bool(v) for v in obs_set.effective_mask],
+        "attempted_mask": [bool(v) for v in obs_set.attempted_mask],
         "unresolved_onset_bins": [int(k) for k in obs_set.unresolved_onset_bins],
         "retry": retry_report,
         "retry_attempted": bool(retry_attempted),

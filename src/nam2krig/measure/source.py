@@ -91,6 +91,23 @@ class ObservationRecord:
     retry_protocol: str | None = None
     retry_selected: bool = False
     origin: str = "measured"
+    attempted: bool | None = None
+
+    def __post_init__(self) -> None:
+        # Attempt evidence is independent of whether the resulting knee is
+        # valid.  A skipped probe is explicitly unattempted; all other records
+        # in this path represent an acquisition attempt.
+        if self.attempted is None:
+            object.__setattr__(self, "attempted", self.status != "skipped")
+        if not isinstance(self.attempted, bool):
+            raise SourceObservationError("attempted must be a boolean")
+        if self.status == "skipped":
+            if self.attempted or self.knee_dbfs is not None or self.valid:
+                raise SourceObservationError(
+                    "skipped probe must be unattempted, invalid and valueless")
+        elif not self.attempted:
+            raise SourceObservationError(
+                "unattempted probe must use status='skipped'")
 
     @property
     def ok(self) -> bool:
@@ -139,6 +156,7 @@ class ObservationRecord:
             "retry_protocol": self.retry_protocol,
             "retry_selected": bool(self.retry_selected),
             "origin": str(self.origin),
+            "attempted": bool(self.attempted),
         }
 
 
@@ -196,7 +214,18 @@ class SourceObservationSet:
 
     @property
     def effective_mask(self) -> tuple[bool, ...]:
+        """Usable/valid measurements (the legacy measured-mask meaning)."""
         return tuple(bool(p.ok) for p in self.points)
+
+    @property
+    def attempted_mask(self) -> tuple[bool, ...]:
+        """Whether each source probe was attempted, independent of validity."""
+        return tuple(bool(p.attempted) for p in self.points)
+
+    @property
+    def measured_mask(self) -> tuple[bool, ...]:
+        """Attempt evidence for the 93A contract, not drive usability."""
+        return self.attempted_mask
 
     @property
     def valid_bins(self) -> tuple[int, ...]:
@@ -240,6 +269,7 @@ class SourceObservationSet:
             "core_digest": self.core_digest,
             "knee_count": len(self.points),
             "valid_bins": list(self.valid_bins),
+            "attempted_mask": list(self.attempted_mask),
             "invalid_bins": list(self.invalid_bins),
             "invalid_reasons": [[int(k), reason] for k, reason in self.invalid_reasons],
             "unresolved_onset_bins": list(self.unresolved_onset_bins),
@@ -376,6 +406,9 @@ def validate_observation_records(
         retry_protocol = _raw_get(raw, "retry_protocol")
         if retry_protocol is not None and not isinstance(retry_protocol, str):
             raise SourceObservationError("retry_protocol must be a string or None")
+        attempted = _raw_get(raw, "attempted", None)
+        if attempted is None:
+            attempted = status != "skipped"
         record = ObservationRecord(
             k=int(k),
             hz=float(KNEE_HZ[k]),
@@ -388,6 +421,7 @@ def validate_observation_records(
             retry_protocol=retry_protocol,
             retry_selected=bool(_raw_get(raw, "retry_selected", False)),
             origin=origin,
+            attempted=attempted,
         )
         by_k[int(k)] = record
 
@@ -442,6 +476,20 @@ def _retry_failure_warning(failure_reason: str, invalid: Sequence[ObservationRec
     )
 
 
+def ensure_all_attempted(points: Sequence[ObservationRecord]) -> None:
+    """Require the production path's 40 attempted source probes.
+
+    Generic record/contract adapters may represent an explicitly skipped
+    probe.  The live converter cannot silently relabel that as an attempt;
+    reject it here instead of weakening the measurement invariant.
+    """
+    skipped = tuple(int(p.k) for p in points if not p.attempted)
+    if skipped:
+        raise SourceObservationError(
+            "skipped source probe(s) " + ",".join(map(str, skipped)) +
+            "; live conversion requires all 40 probes to be attempted")
+
+
 def observe_source(
     measurement: Any,
     *,
@@ -485,6 +533,7 @@ def observe_source(
     src_digest = _validate_digest(src_digest, "source_digest")
     core = _validate_digest(core, "core_digest")
 
+    ensure_all_attempted(points)
     invalid = [p for p in points if not p.ok]
     if not invalid:
         return SourceObservationSet(
@@ -737,4 +786,5 @@ __all__ = [
     "validate_observation_records",
     "observe_source",
     "observations_from_records",
+    "ensure_all_attempted",
 ]

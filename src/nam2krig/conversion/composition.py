@@ -718,11 +718,6 @@ def compose(inputs: CompositionInputs, out_path: str | Path, *,
     # ---- prediction / drive ----------------------------------------------
     target, base, delta = _validate_prediction(inputs)
     requested_drive, drive_enc = _validate_drive(inputs)
-    if route == "C80" and max(abs(requested_drive[k]) for k in range(93, BIN_COUNT)) > 1.0e-9:
-        # C80 has no O1 edit; a non-flat upper drive would be an uncalibrated
-        # direct-edit leak. Keep the C80 drive exactly as supplied by B/C.
-        pass
-
     # ---- record composition and protection -------------------------------
     calibrated_target = target
     if route == "Direct":

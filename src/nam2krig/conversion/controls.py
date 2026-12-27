@@ -7,9 +7,6 @@ The functions here are intentionally renderer-free and side-effect free:
   and the recomputation of written Gain from the *applied* DS value.
 * :func:`delivery_refusal_reason` applies the validated asset delivery policy
   (domain, DS saturation, asset maximum) after the law is evaluated.
-* :func:`apply_volume_saturation` mirrors the documented 14-bit Volume field
-  saturation from the legacy range-fit arithmetic, recomputing the applied
-  compensation from the stored value and rechecking the legal range.
 * :func:`redistribute_direct_volumes` is the validated Task 90C Direct pair
   (Amp -8 dB / Rig +8 dB), retaining its refusal of out-of-range or maxed
   controls rather than silently clamping.
@@ -203,102 +200,6 @@ def delivery_refusal_reason(law: LawResult, *,
 
 
 @dataclass(frozen=True, kw_only=True)
-class VolumeAdjustment:
-    before: int
-    requested: int
-    stored: int
-    requested_delta: int
-    applied_delta: int
-    saturated: bool
-    adjustments: tuple[ControlAdjustment, ...] = ()
-    recheck_ok: bool = True
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "before": self.before,
-            "requested": self.requested,
-            "stored": self.stored,
-            "requested_delta": self.requested_delta,
-            "applied_delta": self.applied_delta,
-            "saturated": self.saturated,
-            "recheck_ok": self.recheck_ok,
-            "adjustments": [a.to_dict() for a in self.adjustments],
-        }
-
-
-def volume_adjustment_warning(adjustment: VolumeAdjustment) -> Any:
-    """Return a validated 93A ``legal_control_adjustment`` warning for a saturation."""
-    from .. import contracts as a
-
-    warning = a.Warning(
-        code="legal_control_adjustment",
-        stage="protections",
-        applicable_range=a.ApplicableRange(
-            description="14-bit parameter field 0..16383",
-            low=float(FIELD_MIN), high=float(FIELD_MAX),
-            unit="parameter", inclusive=True),
-        action="apply_documented_legal_adjustment_recompute_and_recheck",
-        consequence=("Requested Volume was saturated at the legal field rail; the applied "
-                     "compensation was recomputed from the stored value and rechecked."),
-        observed_value=float(adjustment.requested),
-        observed_unit="parameter",
-        details=(
-            ("stable_code", "legal_volume_saturation"),
-            ("before", str(adjustment.before)),
-            ("requested", str(adjustment.requested)),
-            ("stored", str(adjustment.stored)),
-            ("requested_delta", str(adjustment.requested_delta)),
-            ("applied_delta", str(adjustment.applied_delta)),
-        ),
-    )
-    warning.validate()
-    return warning
-
-
-def apply_volume_saturation(before: int, requested: int, *,
-                            field_min: int = FIELD_MIN,
-                            field_max: int = FIELD_MAX) -> VolumeAdjustment:
-    """Apply the documented 14-bit Volume field saturation and recheck it.
-
-    Mirrors the legacy record range-fit bookkeeping: the requested target is
-    saturated into the legal field range, the applied compensation is computed
-    from the *stored* value, and the result is rechecked.  A caller must still
-    decide whether the resulting compensation is safe for delivery.
-    """
-    if isinstance(before, bool) or not isinstance(before, int) \
-            or not field_min <= before <= field_max:
-        raise CompositionRefusal("control_out_of_physical_range", stage="volume_protection",
-                                 detail=f"starting Volume {before!r} is outside the legal range")
-    if isinstance(requested, bool) or not isinstance(requested, int):
-        raise CompositionRefusal("invalid_control", stage="volume_protection",
-                                 detail="requested Volume must be an integer")
-    stored = int(max(field_min, min(field_max, requested)))
-    requested_delta = int(requested - before)
-    applied_delta = int(stored - before)
-    saturated = stored != requested
-    adjustments: tuple[ControlAdjustment, ...] = ()
-    if saturated:
-        adjustments = (ControlAdjustment(
-            code="control_legal_saturation",
-            control="volume",
-            requested=requested,
-            applied=stored,
-            legal_basis="14-bit parameter field saturation 0..16383",
-            recomputed={"applied_delta": applied_delta},
-            detail=(f"requested Volume {requested} clamped to legal field value "
-                    f"{stored}; compensation recomputed from applied value"),
-        ),)
-    recheck_ok = field_min <= stored <= field_max and applied_delta == stored - before
-    if not recheck_ok:
-        raise CompositionRefusal("unresolved_unsafe_result", stage="volume_protection",
-                                 detail="volume saturation recheck failed")
-    return VolumeAdjustment(
-        before=int(before), requested=int(requested), stored=int(stored),
-        requested_delta=requested_delta, applied_delta=applied_delta,
-        saturated=bool(saturated), adjustments=adjustments, recheck_ok=True)
-
-
-@dataclass(frozen=True, kw_only=True)
 class DirectVolumeResult:
     amp_volume: int
     rig_volume: int
@@ -419,10 +320,7 @@ __all__ = [
     "ROUNDING",
     "SHIPPED_GATE_PLAYBACK",
     "UNIT_1408_0_EXPECTED",
-    "VolumeAdjustment",
     "apply_linked_law",
-    "apply_volume_saturation",
     "delivery_refusal_reason",
     "redistribute_direct_volumes",
-    "volume_adjustment_warning",
 ]

@@ -167,6 +167,58 @@ def test_drive_adapter_preserves_warning_order_and_masks():
     assert a.to_dict(roundtrip) == a.to_dict(dc)
 
 
+def test_observation_attempt_and_valid_masks_and_serialization():
+    missing = (5, 6, 7, 8, 9, 10, 33)
+    obs = _obs(missing=missing)
+    contract = ca.observations_to_contract(obs, nam_sha256="c" * 64)
+    # All 40 probes were attempted; only 33 produced usable knees.
+    assert contract.knee_measured_mask == (True,) * len(KNEE_BINS)
+    assert sum(contract.knee_valid_mask) == 33
+    assert tuple(k for k, valid in zip(KNEE_BINS, contract.knee_valid_mask)
+                 if not valid) == missing
+    roundtrip = a.contract_from_dict(a.to_dict(contract))
+    assert a.to_dict(roundtrip) == a.to_dict(contract)
+
+    neutral = tuple(-25.0 - 0.2 * k for k in KNEE_BINS)
+    drive = build_drive_with_inferred_corrections(obs, neutral, route="C80", E=12025)
+    assert drive.supported
+    assert sum(drive.measured_mask) == 33
+    assert tuple(k for k, inferred in zip(KNEE_BINS, drive.inferred_mask)
+                 if inferred) == missing
+    decoded = tuple(float(v) for v in drive.requested_drive_db)
+    drive_contract = ca.drive_to_contract(
+        drive, decoded_256_db=decoded, block_sha256="d" * 64,
+        quant_rms_db_vs_request=0.0, max_request_decode_error_db=0.0)
+    assert drive_contract.measured_bins == tuple(
+        k for k in KNEE_BINS if k not in missing)
+    assert drive_contract.inferred_bins == missing
+
+
+def test_observation_zero_skip_and_attempt_serialization():
+    records = _records()
+    records[0]["knee_dbfs"] = 0.0
+    zero_obs = observations_from_records(
+        records, source_digest=SRC, core_digest=CORE, protocol_digest=PROTOCOL)
+    zero_contract = ca.observations_to_contract(zero_obs, nam_sha256="c" * 64)
+    assert zero_contract.knee_measured_mask[0] is True
+    assert zero_contract.knee_valid_mask[0] is True
+    assert zero_contract.knee_values_dbfs[0] == 0.0
+
+    records[0].update(status="skipped", knee_dbfs=None, reason="probe_skipped")
+    skipped_obs = observations_from_records(
+        records, source_digest=SRC, core_digest=CORE, protocol_digest=PROTOCOL)
+    assert skipped_obs.attempted_mask[0] is False
+    assert skipped_obs.effective_mask[0] is False
+    skipped_contract = ca.observations_to_contract(skipped_obs, nam_sha256="c" * 64)
+    assert skipped_contract.knee_measured_mask[0] is False
+    assert skipped_contract.knee_valid_mask[0] is False
+    assert skipped_contract.skipped_bins == (2,)
+    roundtrip = a.contract_from_dict(a.to_dict(skipped_contract))
+    assert a.to_dict(roundtrip) == a.to_dict(skipped_contract)
+    assert skipped_obs.to_dict()["attempted_mask"][0] is False
+    assert skipped_obs.to_dict()["points"][0]["attempted"] is False
+
+
 def test_warning_conversion_keeps_all_required_fields():
     ev = SourceRouteEvidence(metadata_gain=0.8, gear_type="amp_cab",
                              hf_ratio_db=-11.0, measurement_valid=False)

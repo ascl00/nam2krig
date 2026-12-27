@@ -165,7 +165,9 @@ def observations_to_contract(
     statuses = tuple(str(p.status) for p in observations.points)
     reasons = tuple(p.reason for p in observations.points)
     valid_mask = tuple(bool(p.ok) for p in observations.points)
-    measured_mask = (True,) * len(observations.points)
+    # Attempt evidence is distinct from validity: attempted-but-invalid
+    # probes remain measured, while explicitly skipped probes are not.
+    measured_mask = observations.attempted_mask
     warnings = tuple(
         warning_to_contract(w, stage="observations") for w in observations.warnings)
     contract = a.ObservationsContract(

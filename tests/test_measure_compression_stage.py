@@ -148,6 +148,8 @@ def test_bounded_retry_applied_once_preserves_original_reason_and_marks_origin()
     assert obs.protocol_digest == EFFECTIVE
     assert obs.original_protocol_digest == PROTOCOL
     assert obs.warnings == ()
+    assert obs.attempted_mask == (True,) * len(KNEE_BINS)
+    assert obs.measured_mask == obs.attempted_mask
 
 
 def test_floor_limited_maps_to_m2a_and_retry_calls_stay_bounded():
@@ -195,6 +197,9 @@ def test_retries_disabled_skips_with_zero_calls():
                          allow_retries=False)
     assert obs.retries.skipped_reason == "retries_disabled"
     assert obs.retries.attempts == 0
+    # A skipped retry does not erase the original acquisition attempt.
+    assert obs.attempted_mask == (True,) * len(KNEE_BINS)
+    assert all(p.attempted for p in obs.original_points)
 
 
 def test_failed_retry_keeps_original_observation_and_warns_once():
@@ -290,6 +295,13 @@ def test_retry_applied_without_effective_measurement_is_an_error():
 
     with pytest.raises(SourceObservationError, match="without an effective measurement"):
         observe_source(_measurement(pts), retry_fn=fake)
+
+
+def test_live_observer_rejects_explicitly_skipped_probe():
+    points = _points()
+    points[0].update(status="skipped", knee_dbfs=None, reason="probe_skipped")
+    with pytest.raises(SourceObservationError, match="skipped source probe"):
+        observe_source(_measurement(points), allow_retries=False)
 
 
 def test_contradictory_observations_and_malformed_shapes_raise():

@@ -360,6 +360,28 @@ def test_contradictory_evidence_refused(cal):
     assert sat.impossibility is not None and "missing bins" in sat.impossibility
 
 
+def test_band_support_totals_for_complete_partial_and_empty_masks(cal):
+    grid = neutral_grid_from_v2(cal, "C80")
+    cases = (
+        ("complete", _obs(cal, "C80", 13500), (0, 0, 0)),
+        ("partial", _obs(cal, "C80", 13500, missing=(2, 3, 11, 24)), (2, 1, 1)),
+        ("empty", _obs(cal, "C80", 13500, missing=tuple(KNEE_BINS)), (9, 13, 18)),
+    )
+    for label, obs, expected_missing in cases:
+        decision = resolve_operating_point(obs, grid)
+        bands = decision.band_support
+        assert [b.total_count for b in bands] == [9, 13, 18]
+        assert sum(b.total_count for b in bands) == 40
+        assert [len(b.missing_bins) for b in bands] == list(expected_missing)
+        for band in bands:
+            payload = band.to_dict()
+            assert band.valid_count + len(band.missing_bins) == band.total_count
+            assert payload["total_count"] == band.total_count
+            assert payload["valid_count"] == band.valid_count
+        if label == "empty":
+            assert not decision.selected
+
+
 def test_support_records_frequency_bands_and_conditioning(cal):
     grid = neutral_grid_from_v2(cal, "C80")
     obs = _obs(cal, "C80", 13500, missing=(2, 3, 4, 32),

@@ -46,10 +46,14 @@ def protection_info(curve: Sequence[float]) -> dict[str, Any]:
                 "max_non_dc_db": None, "threshold_db": PROTECTION_PEAK_LIMIT_DB,
                 "ceiling_db": REPRESENTATION_CEILING_DB, "volume_edit": False,
                 "safe": False, "reason": "nonfinite_record"}
-    peak = record_peak_db(curve)
+    # Policy decisions use the full-precision non-DC maximum.  The existing
+    # four-decimal peak is reporting precision only and must not hide a
+    # near-limit request from the protection checks.
     max_non_dc = max(values)
-    cut = max(0, math.ceil(peak - PROTECTION_PEAK_LIMIT_DB))
-    safe = cut == 0 and max_non_dc <= REPRESENTATION_CEILING_DB
+    cut = max(0, math.ceil(max_non_dc - PROTECTION_PEAK_LIMIT_DB))
+    safe = (max_non_dc <= PROTECTION_PEAK_LIMIT_DB
+            and max_non_dc <= REPRESENTATION_CEILING_DB)
+    peak = record_peak_db(curve)
     return {
         "peak_db": float(peak),
         "cut_db": int(cut),

@@ -24,7 +24,6 @@ from nam2krig.conversion import controls as ctl
 from nam2krig.conversion import direct as direct_mod
 from nam2krig.conversion import protection as prot
 from nam2krig.conversion import record as record_mod
-from nam2krig.conversion import warnings as warn_mod
 from nam2krig.conversion.contracts import (
     CabinetSpec,
     CompositionInputs,
@@ -148,6 +147,67 @@ class DirectAndC80CompositionTests(CompositionBaseTest):
         pairs = {(v.unit, v.index): (v.before, v.after) for v in pc.volume_edits}
         self.assertEqual(pairs[(1280, 3)], (7160, 1560))
         self.assertEqual(pairs[(513, 0)], (8192, 13653))
+
+    def test_c80_upper_drive_encoding_invariant(self):
+        requested = list(ZERO)
+        requested[93] = -3.0
+        self.assertIsNone(prot.encode_drive_bank(requested))
+        out = self.out("c80-nonzero-upper.krig")
+        with self.assertRaises(CompositionRefusal) as ctx:
+            compose(_base_inputs(route="C80", requested=requested, decoded=requested), out)
+        self.assertEqual(ctx.exception.code, "drive_encoding_error")
+        self.assertFalse(out.exists())
+
+        # A tiny requested value may quantize to flat; the encoded invariant,
+        # not the requested floating-point value, is authoritative.
+        tiny = list(ZERO)
+        tiny[93] = 1.0e-6
+        encoded = prot.encode_drive_bank(tiny)
+        self.assertIsNotNone(encoded)
+        self.assertEqual(encoded["decoded_db"][93], 0.0)
+        out = self.out("c80-quantized-flat-upper.krig")
+        res = compose(_base_inputs(
+            route="C80", requested=tiny, decoded=encoded["decoded_db"],
+            drive_kwargs={"block_sha256": hashlib.sha256(encoded["block"]).hexdigest()}), out)
+        self.assertEqual(res.transform_counts["O1"], 0)
+        self.assertTrue(all(abs(v) < 1.0e-9 for v in res.drive["final_decoded_drive_db"][48:]))
+
+    def test_direct_o1_preserves_lower_drive_once(self):
+        requested = list(ZERO)
+        requested[2] = -2.0
+        requested[41] = -1.0
+        requested[47] = -0.5
+        encoded = prot.encode_drive_bank(requested)
+        self.assertIsNotNone(encoded)
+        res = compose(_base_inputs(
+            route="Direct",
+            drive_kwargs={
+                "requested_drive_db": requested,
+                "decoded_drive_db": encoded["decoded_db"],
+                "block_sha256": hashlib.sha256(encoded["block"]).hexdigest(),
+            }), self.out("direct-o1-lower-drive.krig"))
+        initial = res.drive["decoded_drive_db"]
+        final = res.drive["final_decoded_drive_db"]
+        self.assertEqual(final[:93], initial[:93])
+        self.assertEqual(res.transform_counts["O1"], 1)
+        self.assertTrue(any(abs(final[k] - initial[k]) > 1.0e-9
+                            for k in range(93, 256)))
+
+    def test_production_volume_pairs_and_readback(self):
+        from nam2krig.krig_events import parse_krig_events
+
+        for route, expected, redistribution_count in (
+                ("C80", (7160, 8192), 0), ("Direct", (1560, 13653), 1)):
+            out = self.out(f"volume-{route}.krig")
+            res = compose(_base_inputs(route=route), out)
+            params, _ = parse_krig_events(out)
+            self.assertEqual((res.amp_volume, res.rig_volume), expected)
+            self.assertEqual((params[1280][3], params[513][0]), expected)
+            self.assertEqual(res.transform_counts["volume_redistribution"],
+                             redistribution_count)
+            edits = [e for e in res.protection_edits
+                     if e.get("kind") == "volume_redistribution"]
+            self.assertEqual(len(edits), redistribution_count)
 
     def test_direct_k1_changes_target_above_knee_only_once(self):
         target = list(ZERO)
@@ -318,6 +378,94 @@ class ProtectionBoundaryTests(CompositionBaseTest):
         self.assertEqual(res2.record["used_curve_db"][128], 26.0)
         self.assertEqual(len(res2.warnings), 1)
 
+    def test_protection_info_uses_full_precision_for_policy(self):
+        for k in (127, 128):
+            for value, expected_safe in ((25.99996, True), (26.0, True),
+                                         (26.00004, False), (26.0001, False)):
+                curve = list(ZERO)
+                curve[k] = value
+                info = prot.protection_info(curve)
+                self.assertEqual(info["safe"], expected_safe)
+                self.assertEqual(info["max_non_dc_db"], value)
+                # Reporting remains rounded even when policy uses raw precision.
+                self.assertEqual(info["peak_db"], round(value, 4))
+                if not expected_safe:
+                    self.assertGreater(info["cut_db"], 0)
+
+    def test_composition_protection_precision_at_k127_and_k128(self):
+        for k in (127, 128):
+            for value in (25.99996, 26.0):
+                out = self.out(f"pass-{k}-{value}.krig")
+                res = compose(_base_inputs(
+                    route="C80", target=_target_with_bins(**{f"k{k}": value})), out)
+                self.assertEqual(res.record["requested_curve_db"][k], value)
+                self.assertEqual(res.record["used_curve_db"][k], value)
+                self.assertFalse(res.record["shipping_upper_band_cap"])
+                self.assertTrue(res.record["decoded_protection"]["safe"])
+                self.assertAlmostEqual(res.record["decoded_curve_db"][k],
+                                       25.993414008, places=6)
+            for value in (26.00004, 26.0001):
+                out = self.out(f"limit-{k}-{value}.krig")
+                if k == 127:
+                    with self.assertRaises(CompositionRefusal) as ctx:
+                        compose(_base_inputs(
+                            route="C80", target=_target_with_bins(k127=value)), out)
+                    self.assertEqual(ctx.exception.code, "candidate_protection_required")
+                    self.assertFalse(out.exists())
+                else:
+                    res = compose(_base_inputs(
+                        route="C80", target=_target_with_bins(k128=value)), out)
+                    self.assertEqual(res.record["requested_curve_db"][k], value)
+                    self.assertEqual(res.record["used_curve_db"][k], 26.0)
+                    self.assertEqual([e["k"] for e in res.record["cap_edits"]], [128])
+                    self.assertFalse(res.record["requested_protection"]["safe"])
+                    self.assertTrue(res.record["used_protection"]["safe"])
+                    self.assertTrue(res.record["decoded_protection"]["safe"])
+                    self.assertTrue(res.record["shipping_upper_band_cap"])
+                    self.assertIn("shipping_upper_cap_applied",
+                                  [w.code for w in res.warnings])
+                    self.assertAlmostEqual(res.record["decoded_curve_db"][k],
+                                           25.993414008, places=6)
+
+    def test_protection_exact_ceiling_mixed_and_nonfinite_inputs(self):
+        for k in (127, 128):
+            with self.assertRaises(CompositionRefusal) as ctx:
+                compose(_base_inputs(
+                    route="C80", target=_target_with_bins(**{f"k{k}": 42.0001})),
+                    self.out(f"above-ceiling-{k}.krig"))
+            self.assertEqual(ctx.exception.code, "candidate_record_range_exceeded")
+
+        with self.assertRaises(CompositionRefusal) as ctx:
+            compose(_base_inputs(route="C80", target=_target_with_bins(k127=42.0)),
+                    self.out("exact-42-k127.krig"))
+        self.assertEqual(ctx.exception.code, "candidate_protection_required")
+        res = compose(_base_inputs(route="C80", target=_target_with_bins(k128=42.0)),
+                      self.out("exact-42-k128.krig"))
+        self.assertEqual(res.record["used_curve_db"][128], 26.0)
+        self.assertEqual(res.record["cap_edits"][0]["before"], 42.0)
+        self.assertTrue(res.record["decoded_protection"]["safe"])
+
+        mixed = prot.compose_protected_record(
+            _target_with_bins(k127=30.0, k128=30.0), ZERO, ZERO)
+        self.assertEqual(mixed.status, "refused")
+        self.assertEqual(mixed.reason, "candidate_protection_required")
+        self.assertEqual([e["k"] for e in mixed.cap_provenance["requested_gt26_bins"]],
+                         [127, 128])
+        self.assertFalse(mixed.cap_provenance["gt26_exclusively_at_or_above_11khz"])
+        self.assertEqual(mixed.cap_edits, ())
+        self.assertFalse(mixed.requested_protection["safe"])
+
+        for index, bad in enumerate((float("nan"), float("inf"), float("-inf"))):
+            curve = list(ZERO)
+            curve[128] = bad
+            info = prot.protection_info(curve)
+            self.assertFalse(info["safe"])
+            self.assertEqual(info["reason"], "nonfinite_record")
+            out = self.out(f"nonfinite-{index}.krig")
+            with self.assertRaises(CompositionRefusal):
+                compose(_base_inputs(route="C80", target=_target_with_bins(k128=bad)), out)
+            self.assertFalse(out.exists())
+
     def test_protection_excess_below_k128_refuses_and_preserves_output(self):
         out = self.out("existing.krig")
         out.write_bytes(b"previous-good-rig")
@@ -442,27 +590,6 @@ class ControlAndLegalSaturationTests(CompositionBaseTest):
                 self.assertEqual(oc.refusal.stage, "operating_point")
                 self.assertEqual(len(oc.warnings), 1)
                 self.assertEqual(oc.warnings[0].code, "legal_control_adjustment")
-
-    def test_legal_volume_saturation_recomputes_warns_and_rechecks(self):
-        high = ctl.apply_volume_saturation(7160, 20000)
-        self.assertEqual(high.stored, 16383)
-        self.assertTrue(high.saturated)
-        self.assertEqual(high.requested_delta, 20000 - 7160)
-        self.assertEqual(high.applied_delta, 16383 - 7160)
-        self.assertTrue(high.recheck_ok)
-        warning = warn_mod.coerce_warning(ctl.volume_adjustment_warning(high))
-        self.assertEqual((warning.code, warning.stage),
-                         ("legal_control_adjustment", "protections"))
-        self.assertEqual(warning.observed_value, 20000.0)
-        self.assertIn(("stable_code", "legal_volume_saturation"), warning.details)
-        low = ctl.apply_volume_saturation(7160, -20)
-        self.assertEqual(low.stored, 0)
-        self.assertTrue(low.saturated)
-        self.assertEqual(low.applied_delta, -7160)
-        # An unknown/non-integer start is refused, not silently clamped.
-        with self.assertRaises(CompositionRefusal) as ctx:
-            ctl.apply_volume_saturation(20000, 1)
-        self.assertEqual(ctx.exception.code, "control_out_of_physical_range")
 
     def test_requested_controls_beyond_field_range_or_mismatched_refuse(self):
         cases = [
