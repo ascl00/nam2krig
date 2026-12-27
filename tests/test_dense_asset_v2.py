@@ -17,6 +17,36 @@ from nam2krig import dense_selector as ds
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _require_optional_research(testcase, *relative_paths):
+    """Skip only when the named optional research archive files are absent.
+
+    A supplied but corrupt or mismatched archive is never skipped: loading or
+    asserting against it raises/fails as usual.
+    """
+    missing = [rel for rel in relative_paths if not (ROOT / rel).is_file()]
+    if missing:
+        testcase.skipTest("optional research archive prerequisite(s) absent: "
+                          + ", ".join(missing))
+
+
+def _controlled_deep_cut_drive(low=-10.0, tail=-1.0):
+    values = [0.0] * 256
+    for k in range(2, 26):
+        values[k] = float(low)
+    for k in range(26, 42):
+        values[k] = float(tail)
+    return tuple(values)
+
+
+def _controlled_mixed_drive():
+    values = [0.0] * 256
+    for k in range(2, 12):
+        values[k] = -10.0
+    for k in range(26, 42):
+        values[k] = 9.0
+    return tuple(values)
+
+
 def _law_fields(E):
     law = v2.law_at(E)
     return {"E": E, "written_gain": law.written_gain, "ds": law.ds,
@@ -730,6 +760,10 @@ class RealAssetDeepCutTest(unittest.TestCase):
         cls.cal = v2.load_dense_v2(ROOT / "char" / v2.ASSET_FILENAME)
 
     def test_alpha_one_on_dev_and_held_deep_cuts(self):
+        _require_optional_research(
+            self,
+            "out/research/88/pilot/manifest88c.json",
+            "out/research/88/pilot/sealed_holdout_shapes88c.json")
         for sid in ("DEV_NEG_00", "DEV_NEG_01", "DEV_NEG_02", "DEV_NEG_03"):
             d = _real_dev_shape(sid)
             self.assertEqual(v2.deep_cut_activations_v2(self.cal, "C80", 6000, d),
@@ -740,6 +774,11 @@ class RealAssetDeepCutTest(unittest.TestCase):
                              (1.0, 0.0))
 
     def test_alpha_zero_toneking_val_cases_e_window_and_direct(self):
+        _require_optional_research(
+            self,
+            "out/research/87/arms87.json",
+            "out/research/89/b/pilot_manifest89b.json",
+            "out/research/88/pilot/manifest88c.json")
         arms = json.loads((ROOT / "out/research/87/arms87.json").read_text())["sources"]
         tk = [float(v) for v in arms["toneking_b901"]["D"]["drive_decoded_db"]]
         self.assertEqual(v2.deep_cut_activations_v2(self.cal, "C80", 6000, tk),
@@ -764,6 +803,10 @@ class RealAssetDeepCutTest(unittest.TestCase):
                          (0.0, 0.0))
 
     def test_dev_mixed_and_tail_family_activation(self):
+        _require_optional_research(
+            self,
+            "out/research/89/b/pilot_manifest89b.json",
+            "out/research/88/pilot/manifest88c.json")
         m89 = json.loads(
             (ROOT / "out/research/89/b/pilot_manifest89b.json").read_text())
         for sid in ("MIXED_SIGN_00", "NEG_BROAD_TAIL_00", "NEG_BROAD_TAIL_01",
@@ -777,7 +820,7 @@ class RealAssetDeepCutTest(unittest.TestCase):
         self.assertEqual(v2.deep_cut_activations_v2(self.cal, "C80", 6000, mixed)[1], 1.0)
         self.assertEqual(v2.deep_cut_activations_v2(self.cal, "C80", 6000, mixed)[0], 0.0)
 
-    def test_real_coefficient_matrices_unchanged_and_provenance_clean(self):
+    def test_real_coefficient_matrices_and_provenance_invariants(self):
         expected = {
             6000: "aec4158c4284c3a5e4eb291cc7a018ff04aef32cd66611299106323fa7236a74",
             8000: "901dec074a0ba00bc6e2aa1420ab06d73aceabf3bcbfccd622b579928b92b109",
@@ -788,6 +831,35 @@ class RealAssetDeepCutTest(unittest.TestCase):
         self.assertEqual([k.gain for k in knots], [6000, 8000, 10000, 12000])
         for k in knots:
             self.assertEqual(k.provenance.weights_sha256_f64le, expected[k.gain])
+        terms = self.cal.deep_cut_corrections
+        self.assertEqual([t.name for t in terms],
+                         ["deep_scoop_gain_extended", "mixed_and_persistent_tail"])
+        self.assertEqual(terms[0].provenance.asset_pin_sha256,
+                         "a88378d019ac6bce8510550950b93d7c1fe04d8ffee528d3f284b1755ade5c15")
+        self.assertEqual(terms[1].provenance.asset_pin_sha256,
+                         "b0887a5d9c2a79c6990b24ec1142335742fee7287782a3e90454c322eb00ad40")
+        for t in terms:
+            self.assertEqual([k.E for k in t.gain_knots], [6000, 8000])
+            self.assertEqual(t.correction_db, t.gain_knots[0].correction_db)
+            self.assertEqual(t.correction_db[0], 0.0)
+            for k in range(93, 256):
+                self.assertEqual(t.correction_db[k], 0.0)
+        self.assertEqual(terms[0].provenance.dev_shape_ids[:4],
+                         ("DEV_NEG_00", "DEV_NEG_01", "DEV_NEG_02", "DEV_NEG_03"))
+        self.assertAlmostEqual(terms[0].correction_db[14], 2.0526, places=3)
+        self.assertAlmostEqual(terms[0].correction_db[40], -5.6105, places=3)
+        self.assertAlmostEqual(terms[1].correction_db[14], 0.1270, places=3)
+        self.assertAlmostEqual(terms[1].correction_db[40], -1.8986, places=3)
+
+    def test_real_coefficient_matrices_archive_comparisons(self):
+        _require_optional_research(
+            self,
+            "out/research/89/g2/dense_drive_v2_pre_g2.json",
+            "out/research/89/g3/scripts/recalibrate_e800089g3.py",
+            "out/research/89/g2/scripts/fit_family89g2.py",
+            "out/research/89/g/deep_cut_fit89g.json",
+            "out/research/89/g3/correction_recalibration89g3.json")
+        knots = self.cal.routes["C80"].coefficient_policy.knots
         pre = json.loads(
             (ROOT / "out/research/89/g2/dense_drive_v2_pre_g2.json").read_text())
         pre_knots = {k["gain"]: k["weights"]
@@ -795,29 +867,16 @@ class RealAssetDeepCutTest(unittest.TestCase):
         for k in knots:
             self.assertEqual(k.weights, tuple(tuple(row) for row in pre_knots[k.gain]))
         terms = self.cal.deep_cut_corrections
-        self.assertEqual([t.name for t in terms],
-                         ["deep_scoop_gain_extended", "mixed_and_persistent_tail"])
-        self.assertEqual(terms[0].provenance.asset_pin_sha256,
-                         "a88378d019ac6bce8510550950b93d7c1fe04d8ffee528d3f284b1755ade5c15")
         self.assertEqual(terms[0].provenance.fit_script_sha256,
                          hashlib.sha256((ROOT / "out/research/89/g3/scripts/"
                                          "recalibrate_e800089g3.py").read_bytes()).hexdigest())
-        self.assertEqual(terms[1].provenance.asset_pin_sha256,
-                         "b0887a5d9c2a79c6990b24ec1142335742fee7287782a3e90454c322eb00ad40")
         self.assertEqual(terms[1].provenance.fit_script_sha256,
                          hashlib.sha256((ROOT / "out/research/89/g2/scripts/"
                                          "fit_family89g2.py").read_bytes()).hexdigest())
-        for t in terms:
-            self.assertEqual([k.E for k in t.gain_knots], [6000, 8000])
-            self.assertEqual(t.correction_db, t.gain_knots[0].correction_db)
-            for k in range(93, 256):
-                self.assertEqual(t.correction_db[k], 0.0)
         g_fit = json.loads(
             (ROOT / "out/research/89/g/deep_cut_fit89g.json").read_text())
         self.assertEqual(terms[0].correction_db,
                          tuple(float(v) for v in g_fit["correction_db"]))
-        self.assertEqual(terms[0].provenance.dev_shape_ids[:4],
-                         ("DEV_NEG_00", "DEV_NEG_01", "DEV_NEG_02", "DEV_NEG_03"))
         rec = json.loads(
             (ROOT / "out/research/89/g3/correction_recalibration89g3.json").read_text())
         self.assertEqual(terms[0].gain_knots[1].correction_db,
@@ -831,6 +890,8 @@ class RealAssetDeepCutTest(unittest.TestCase):
         self.assertEqual(before["c1_6000_unchanged"]["tilt_C_pres_minus_low_db"], -2.7920233883729924)
 
     def test_eleven_listened_rigs_and_toneking_bank_pins_unchanged(self):
+        _require_optional_research(
+            self, "out/research/89/f/freeze_manifest89f.json")
         pins = {
             "013267b012": "3f75f7e8c3ca42dfd042457c40acaceaa59a3a036435a8e0da7d146a6fb48500",
             "50106f8ec2": "8fd3ecdf62f958eab0d78ee39d0e6574e80df12fcb4ae5b2b458c59062b44f7c",
@@ -864,6 +925,10 @@ class RealAssetDeepCutTest(unittest.TestCase):
                          "6e3a125f99b36e1308b46cd36abc6832f866926db855f50ed47a4e9acc178e6a")
 
     def test_vht_mesa_shipping_cap_reports_unchanged(self):
+        _require_optional_research(
+            self,
+            "out/research/89/f/cap_vht_mesa/mesa/mesa_single_cell.krig.json",
+            "out/research/89/f/cap_vht_mesa/vht_7d5e/vht_7d5e_single_cell.krig.json")
         for rel in ("mesa/mesa_single_cell.krig.json",
                     "vht_7d5e/vht_7d5e_single_cell.krig.json"):
             report = json.loads(
@@ -883,6 +948,85 @@ class RealAssetDeepCutTest(unittest.TestCase):
                              (0.0, 0.0))
             pred = v2.predict_delta_v2(self.cal, "C80", E, d)
             self.assertEqual(list(pred.delta_db), sc["delta"]["delta_db"])
+
+    def test_controlled_deep_cut_family_activation_without_research(self):
+        # Independent smoothstep gates on deterministic drive shapes:
+        # tail=-1.0 is above the term-1 tail band and outside the term-2 tail
+        # band, so the deep scoop saturates while mixed/tail stays off.
+        self.assertEqual(
+            v2.deep_cut_activations_v2(self.cal, "C80", 6000,
+                                       _controlled_deep_cut_drive(-10.0, -1.0)),
+            (1.0, 0.0))
+        # tail=-2.5 is the midpoint of the term-1 tail window (smoothstep 0.5)
+        # and saturates the term-2 tail window.
+        self.assertEqual(
+            v2.deep_cut_activations_v2(self.cal, "C80", 6000,
+                                       _controlled_deep_cut_drive(-10.0, -2.5)),
+            (0.5, 1.0))
+        # tail=-3.0 gives smoothstep(0.25)=0.15625 for term 1 and 1 for term 2.
+        self.assertEqual(
+            v2.deep_cut_activations_v2(self.cal, "C80", 6000,
+                                       _controlled_deep_cut_drive(-10.0, -3.0)),
+            (0.15625, 1.0))
+        # Mixed-sign core activates only the mixed/persistent-tail term.
+        mixed = _controlled_mixed_drive()
+        self.assertEqual(
+            v2.deep_cut_activations_v2(self.cal, "C80", 6000, mixed),
+            (0.0, 1.0))
+        self.assertGreater(
+            v2.deep_cut_activations_v2(self.cal, "C80", 8000, mixed)[1], 0.0)
+        self.assertEqual(
+            v2.deep_cut_activations_v2(self.cal, "C80", 8975, mixed),
+            (0.0, 0.0))
+        for drive in ((0.0,) * 256, _tail_drive(1.0),
+                      _controlled_deep_cut_drive(0.0, 0.0)):
+            self.assertEqual(
+                v2.deep_cut_activations_v2(self.cal, "C80", 6000, drive),
+                (0.0, 0.0))
+
+    def test_controlled_deep_cut_gain_window_and_direct_zero(self):
+        deep = _controlled_deep_cut_drive(-10.5, -1.0)
+        self.assertEqual(
+            v2.deep_cut_activations_v2(self.cal, "C80", 6000, deep),
+            (1.0, 0.0))
+        self.assertEqual(
+            v2.deep_cut_activations_v2(self.cal, "C80", 8000, deep),
+            (1.0, 0.0))
+        self.assertEqual(v2.deep_cut_activations_v2(self.cal, "C80", 8250, deep),
+                         (0.5, 0.0))
+        for E in (8500, 8975, 10000, 12000, 12900):
+            self.assertEqual(
+                v2.deep_cut_activations_v2(self.cal, "C80", E, deep),
+                (0.0, 0.0))
+        for E in (6000, 8000, 8975, 12900):
+            self.assertEqual(
+                v2.deep_cut_activations_v2(self.cal, "Direct", E, deep),
+                (0.0, 0.0))
+
+    def test_shipping_upper_cap_policy_without_research(self):
+        from nam2krig import dense_experimental as dx
+
+        table = {"clean_cell": {"level_offset_db": 0.0, "shelf_db": 0.0}}
+        p_nam = [0.0] * 256
+        base = [0.0] * 256
+        delta = [0.0] * 256
+        delta[128] = -30.0  # +30 dB record peak at k=128 (11025 Hz, >= 11 kHz)
+        comp = dx.compose_experimental_record(p_nam, base, delta, table)
+        self.assertEqual(comp.status, "supported")
+        self.assertTrue(comp.shipping_upper_band_cap)
+        self.assertFalse(comp.lab_only_upper_band_cap)
+        self.assertTrue(comp.shipping_protection_compliant)
+        self.assertEqual(len(comp.cap_edits), 1)
+        self.assertEqual(comp.cap_edits[0]["k"], 128)
+        self.assertEqual(comp.cap_edits[0]["after"], 26.0)
+        self.assertAlmostEqual(comp.decoded_protection["peak_db"], 25.9934, places=4)
+        # The real shipped asset predicts the controlled deep-cut shape without
+        # needing any archived report.
+        drive = _controlled_deep_cut_drive(-10.0, -1.0)
+        pred = v2.predict_delta_v2(self.cal, "C80", 6000, drive)
+        self.assertEqual(pred.status, "supported")
+        self.assertEqual(pred.deep_cut_activations, (1.0, 0.0))
+        self.assertEqual(pred.deep_cut_activation, 1.0)
 
 
 class RealAssetContractTest(unittest.TestCase):
