@@ -111,7 +111,7 @@ class PackagedAssetTests(unittest.TestCase):
 
     def test_packaged_asset_hash_versions_units_dimensions(self):
         self.assertEqual(pl.APPROVED_ASSET_SHA256,
-                         "f774825a45b96ab496489cb18f71dcb4476c5ec55e6c9313de7158201495783f")
+                         "cc4a9265430e0dc24b68f87f66baa78047323fa0437448cff480f24ff4ca4ec3")
         self.assertEqual(hashlib.sha256(ASSET_PATH.read_bytes()).hexdigest(),
                          pl.APPROVED_ASSET_SHA256)
         self.assertEqual(self.asset.asset_sha256, pl.APPROVED_ASSET_SHA256)
@@ -129,12 +129,13 @@ class PackagedAssetTests(unittest.TestCase):
         self.assertEqual(self.asset.protocol.stimulus_sha256, dt.DI_SHA256)
         self.assertEqual(set(self.asset.routes), {"C80", "Direct"})
         self.assertEqual([k.effective_gain for k in self.asset.routes["C80"].knots],
-                         [6000, 13500])
+                         [6000, 10000, 13500])
         self.assertEqual([k.effective_gain for k in self.asset.routes["Direct"].knots],
-                         [6000])
+                         [6000, 10000, 13500])
         self.assertEqual([k.basis_count for k in self.asset.routes["C80"].knots],
-                         [23, 24])
-        self.assertEqual(self.asset.routes["Direct"].knots[0].basis_count, 30)
+                         [23, 24, 24])
+        self.assertEqual([k.basis_count for k in self.asset.routes["Direct"].knots],
+                         [23, 24, 24])
         for route in self.asset.routes.values():
             for knot in route.knots:
                 self.assertEqual(len(knot.basis_drives), knot.basis_count)
@@ -467,44 +468,62 @@ class PredictorBehaviorTests(unittest.TestCase):
 
     def test_real_asset_exact_knots_both_routes_and_ds_boundary_estimate(self):
         asset = pl.load_packaged_predictor_asset()
-        for route, E, gain, ds in (("C80", 6000, 6000, 8192),
-                                   ("C80", 13500, 12000, 13174),
-                                   ("Direct", 6000, 6000, 8192)):
-            knot = asset.routes[route].knot(E)
-            core = list(knot.basis_drives[0])
-            req = _request(route=route, E=E, gain=gain, ds=ds, core=core)
-            res = pr.predict_delta(asset, req)
-            self.assertTrue(res.supported)
-            self.assertEqual(res.evaluation_kind, pr.EVALUATION_EXACT_KNOT)
-            self.assertEqual(res.evaluated_coordinates.effective_gain, E)
-            self.assertTrue(res.evaluated_coordinates.requested_matches_evaluated)
-            self.assertEqual(len(res.delta_db), 256)
-            self.assertTrue(all(math.isfinite(v) for v in res.delta_db))
-            self.assertAlmostEqual(sum(res.weights), 1.0, places=12)
-            self.assertTrue(all(w >= -1e-15 for w in res.weights))
-        # real C80 between-knot estimate warning/unvalidated
+        for route in ("C80", "Direct"):
+            for E in (6000, 10000, 13500):
+                law = v2.law_at(E)
+                knot = asset.routes[route].knot(E)
+                core = list(knot.basis_drives[0])
+                req = _request(route=route, E=E, gain=law.written_gain,
+                               ds=law.ds, core=core)
+                res = pr.predict_delta(asset, req)
+                self.assertTrue(res.supported)
+                self.assertEqual(res.evaluation_kind, pr.EVALUATION_EXACT_KNOT)
+                self.assertEqual(res.evaluated_coordinates.effective_gain, E)
+                self.assertTrue(res.evaluated_coordinates.requested_matches_evaluated)
+                self.assertEqual(len(res.delta_db), 256)
+                self.assertTrue(all(math.isfinite(v) for v in res.delta_db))
+                self.assertAlmostEqual(sum(res.weights), 1.0, places=12)
+                self.assertTrue(all(w >= -1e-15 for w in res.weights))
+        # real between-knot estimate inside the shared 6000..10000 base-DS span
         req_between = _law_request("C80", 9000, core=[0.0] * 40)
         res_between = pr.predict_delta(asset, req_between)
         self.assertTrue(res_between.supported)
         self.assertEqual(res_between.evaluation_kind, pr.EVALUATION_BETWEEN_KNOTS)
         self.assertTrue(res_between.between_knots)
         self.assertTrue(res_between.unvalidated_for_f)
-        self.assertIn(pr.WARN_BETWEEN_KNOT, res_between.warning_codes)
-        self.assertIn(pr.WARN_DS_REGIME_CROSSED, res_between.warning_codes)
+        self.assertEqual(res_between.warning_codes, (pr.WARN_BETWEEN_KNOT,))
         self.assertEqual(res_between.evaluated_coordinates.bracket_low_effective_gain, 6000)
-        self.assertEqual(res_between.evaluated_coordinates.bracket_high_effective_gain, 13500)
-        # real Direct E8000 out-of-domain boundary estimate at 6000
-        req_boundary = _law_request("Direct", 8000, core=[0.0] * 40)
-        res_boundary = pr.predict_delta(asset, req_boundary)
-        self.assertTrue(res_boundary.supported)
-        self.assertEqual(res_boundary.evaluation_kind, pr.EVALUATION_OUT_OF_DOMAIN_BOUNDARY)
-        self.assertTrue(res_boundary.out_of_domain)
-        self.assertFalse(res_boundary.exact_knot)
-        self.assertEqual(res_boundary.requested_coordinates.effective_gain, 8000)
-        self.assertEqual(res_boundary.evaluated_coordinates.effective_gain, 6000)
-        self.assertFalse(res_boundary.evaluated_coordinates.requested_matches_evaluated)
-        self.assertIn(pr.WARN_OUT_OF_DOMAIN_BOUNDARY, res_boundary.warning_codes)
-        self.assertTrue(res_boundary.unvalidated_for_f)
+        self.assertEqual(res_between.evaluated_coordinates.bracket_high_effective_gain, 10000)
+        # crossing the 10000..13500 DS regime boundary warns and remains unvalidated
+        req_cross = _law_request("C80", 12000, core=[0.0] * 40)
+        res_cross = pr.predict_delta(asset, req_cross)
+        self.assertTrue(res_cross.supported)
+        self.assertIn(pr.WARN_BETWEEN_KNOT, res_cross.warning_codes)
+        self.assertIn(pr.WARN_DS_REGIME_CROSSED, res_cross.warning_codes)
+        self.assertEqual(res_cross.evaluated_coordinates.bracket_low_effective_gain, 10000)
+        self.assertEqual(res_cross.evaluated_coordinates.bracket_high_effective_gain, 13500)
+        # Direct E8000 is now a supported between-knot estimate (no longer out-of-domain)
+        req_direct_between = _law_request("Direct", 8000, core=[0.0] * 40)
+        res_direct_between = pr.predict_delta(asset, req_direct_between)
+        self.assertTrue(res_direct_between.supported)
+        self.assertEqual(res_direct_between.evaluation_kind, pr.EVALUATION_BETWEEN_KNOTS)
+        self.assertEqual(res_direct_between.evaluated_coordinates.bracket_low_effective_gain, 6000)
+        self.assertEqual(res_direct_between.evaluated_coordinates.bracket_high_effective_gain, 10000)
+        # above-range request estimates at the preserved 13500 boundary for both routes
+        for route in ("C80", "Direct"):
+            req_boundary = _law_request(route, 13700, core=[0.0] * 40)
+            res_boundary = pr.predict_delta(asset, req_boundary)
+            self.assertTrue(res_boundary.supported)
+            self.assertEqual(res_boundary.evaluation_kind,
+                             pr.EVALUATION_OUT_OF_DOMAIN_BOUNDARY)
+            self.assertTrue(res_boundary.out_of_domain)
+            self.assertFalse(res_boundary.exact_knot)
+            self.assertEqual(res_boundary.requested_coordinates.effective_gain, 13700)
+            self.assertEqual(res_boundary.evaluated_coordinates.effective_gain, 13500)
+            self.assertFalse(res_boundary.evaluated_coordinates.requested_matches_evaluated)
+            self.assertIn(pr.WARN_OUT_OF_DOMAIN_BOUNDARY, res_boundary.warning_codes)
+            self.assertIn(pr.WARN_DS_REGIME_CROSSED, res_boundary.warning_codes)
+            self.assertTrue(res_boundary.unvalidated_for_f)
 
     def test_large_residual_warns_and_band_is_diagnostic(self):
         asset, _ = _asset()
@@ -576,9 +595,9 @@ class PredictorBehaviorTests(unittest.TestCase):
 
     def test_between_knot_warning_order_and_ds_crossing_with_large_residual(self):
         asset = pl.load_packaged_predictor_asset()
-        # large residual + between 6000/13500 -> between, ds crossing, large residual
+        # large residual + between 10000/13500 (DS crossing) -> ordered warnings
         core = [0.0] * 40; core[0] = 12.0; core[1] = 9.0
-        res = pr.predict_delta(asset, _law_request("C80", 9000, core=core))
+        res = pr.predict_delta(asset, _law_request("C80", 12000, core=core))
         self.assertTrue(res.supported)
         self.assertEqual(
             res.warning_codes,
@@ -587,6 +606,11 @@ class PredictorBehaviorTests(unittest.TestCase):
             res.unvalidated_regions,
             ("between_knot_effective_gain", "ds_regime_boundary_crossing"))
         self.assertTrue(res.unvalidated_for_f)
+        # between 6000/10000 stays in one DS regime: no DS crossing warning
+        res_base = pr.predict_delta(asset, _law_request("C80", 9000, core=core))
+        self.assertEqual(
+            res_base.warning_codes,
+            (pr.WARN_BETWEEN_KNOT, pr.WARN_LARGE_RESIDUAL))
 
     def test_out_of_range_boundary_preserves_requested_controls_and_reports_both(self):
         asset, _ = _asset(c80_knots=[
@@ -760,59 +784,59 @@ class PredictorBehaviorTests(unittest.TestCase):
         self.assertEqual({route for route in stage_contracts.ROUTE_CONTROLS},
                          {"C80", "Direct"})
         base = [0.0] * 256
-        for route, E, gain, ds in (("C80", 6000, 6000, 8192),
-                                   ("C80", 13500, 12000, 13174),
-                                   ("Direct", 6000, 6000, 8192)):
-            knot = asset.routes[route].knot(E)
-            core = list(knot.basis_drives[0])
-            res = pr.predict_delta(asset, _request(
-                route=route, E=E, gain=gain, ds=ds, core=core))
-            contract = res.to_predicted_response_contract(base)
-            stage_contracts.validate_contract(contract)
-            self.assertEqual(contract.status, "supported")
-            self.assertEqual(contract.requested_route, route)
-            self.assertEqual(contract.evaluated_route, route)
-            self.assertEqual(contract.requested_effective_gain_E, E)
-            self.assertEqual(contract.evaluated_effective_gain_E, E)
-            self.assertFalse(contract.out_of_domain)
-            self.assertFalse(contract.missing_calibration)
-            self.assertEqual(contract.predicted_delta_256_db, res.delta_db)
-            self.assertEqual(contract.knots_used, (E,))
-            self.assertTrue(contract.central_slopes_applied)
-            self.assertTrue(contract.support_ok)
-            self.assertAlmostEqual(sum(w.weight for w in contract.mixture_weights), 1.0,
-                                   places=12)
-            self.assertAlmostEqual(contract.mixture_weight_sum, 1.0, places=12)
-            self.assertTrue(all(not w.example_id.startswith("92") for w in contract.mixture_weights))
+        for route in ("C80", "Direct"):
+            for E in (6000, 10000, 13500):
+                law = v2.law_at(E)
+                knot = asset.routes[route].knot(E)
+                core = list(knot.basis_drives[0])
+                res = pr.predict_delta(asset, _request(
+                    route=route, E=E, gain=law.written_gain, ds=law.ds, core=core))
+                contract = res.to_predicted_response_contract(base)
+                stage_contracts.validate_contract(contract)
+                self.assertEqual(contract.status, "supported")
+                self.assertEqual(contract.requested_route, route)
+                self.assertEqual(contract.evaluated_route, route)
+                self.assertEqual(contract.requested_effective_gain_E, E)
+                self.assertEqual(contract.evaluated_effective_gain_E, E)
+                self.assertFalse(contract.out_of_domain)
+                self.assertFalse(contract.missing_calibration)
+                self.assertEqual(contract.predicted_delta_256_db, res.delta_db)
+                self.assertEqual(contract.knots_used, (E,))
+                self.assertTrue(contract.central_slopes_applied)
+                self.assertTrue(contract.support_ok)
+                self.assertAlmostEqual(sum(w.weight for w in contract.mixture_weights), 1.0,
+                                       places=12)
+                self.assertAlmostEqual(contract.mixture_weight_sum, 1.0, places=12)
+                self.assertTrue(all(not w.example_id.startswith("92") for w in contract.mixture_weights))
         # between-knot contract keeps bracket and unvalidated warning
-        res_between = pr.predict_delta(asset, _law_request("C80", 9000, core=[0.0] * 40))
+        res_between = pr.predict_delta(asset, _law_request("C80", 12000, core=[0.0] * 40))
         contract_between = res_between.to_predicted_response_contract(base)
         stage_contracts.validate_contract(contract_between)
         self.assertEqual(contract_between.status, "supported")
         self.assertFalse(contract_between.out_of_domain)
-        self.assertEqual(contract_between.bracket[0], 6000)
+        self.assertEqual(contract_between.bracket[0], 10000)
         self.assertEqual(contract_between.bracket[1], 13500)
-        self.assertAlmostEqual(contract_between.bracket[2], 0.4, places=12)
-        self.assertEqual(contract_between.knots_used, (6000, 13500))
+        self.assertAlmostEqual(contract_between.bracket[2], 4.0 / 7.0, places=12)
+        self.assertEqual(contract_between.knots_used, (10000, 13500))
         self.assertEqual([w.code for w in contract_between.warnings],
                          [pr.WARN_BETWEEN_KNOT, pr.WARN_DS_REGIME_CROSSED])
         self.assertTrue(all(w.stage == "predicted_response"
                             for w in contract_between.warnings))
         # out-of-domain boundary contract status separates requested/evaluated
-        res_bound = pr.predict_delta(asset, _law_request("Direct", 8000, core=[0.0] * 40))
+        res_bound = pr.predict_delta(asset, _law_request("Direct", 13700, core=[0.0] * 40))
         contract_bound = res_bound.to_predicted_response_contract(base)
         stage_contracts.validate_contract(contract_bound)
         self.assertEqual(contract_bound.status, "out_of_domain_boundary_evaluation")
         self.assertTrue(contract_bound.out_of_domain)
-        self.assertEqual(contract_bound.requested_effective_gain_E, 8000)
-        self.assertEqual(contract_bound.evaluated_effective_gain_E, 6000)
+        self.assertEqual(contract_bound.requested_effective_gain_E, 13700)
+        self.assertEqual(contract_bound.evaluated_effective_gain_E, 13500)
         self.assertEqual(contract_bound.requested_route, "Direct")
         self.assertEqual(contract_bound.evaluated_route, "Direct")
         self.assertEqual([w.code for w in contract_bound.warnings],
-                         [pr.WARN_OUT_OF_DOMAIN_BOUNDARY])
+                         [pr.WARN_OUT_OF_DOMAIN_BOUNDARY, pr.WARN_DS_REGIME_CROSSED])
         # large residual contract warning carries observed value/bins and validates
         core = [0.0] * 40; core[0] = 12.0; core[1] = 9.0
-        res_large = pr.predict_delta(asset, _law_request("C80", 9000, core=core))
+        res_large = pr.predict_delta(asset, _law_request("C80", 12000, core=core))
         contract_large = res_large.to_predicted_response_contract(base)
         stage_contracts.validate_contract(contract_large)
         codes = [w.code for w in contract_large.warnings]

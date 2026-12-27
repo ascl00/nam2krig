@@ -7,6 +7,13 @@ measured broad driven-minus-neutral responses, and the paired central slopes.
 No NAM identifiers, target profiles, private paths, renderer calls or KRIG
 render outputs are part of the asset.
 
+The packaged revision carries one shared driven-minus-neutral response model
+at effective gains 6000, 10000 and 13500 for both physical routes (C80 and
+Direct).  Route-specific neutral bases and knees stay in the separate v2
+calibration asset; cabinet routing and Direct composition remain route
+specific.  Only redistributable generic numerical tables are packaged, and
+the exact canonical asset digest is pinned in :data:`APPROVED_ASSET_SHA256`.
+
 This module owns all disk/resource access and integrity validation for the
 asset.  The pure prediction function lives in
 :mod:`nam2krig.conversion.predictor`.
@@ -94,7 +101,7 @@ PACKAGED_RESOURCE_PACKAGE = "nam2krig.calibration_assets"
 PACKAGED_RESOURCE_NAME = f"{PACKAGED_RESOURCE_PACKAGE}/{ASSET_FILENAME}"
 
 #: Set by the frozen package export (digest of the exact canonical asset bytes).
-APPROVED_ASSET_SHA256: str | None = "f774825a45b96ab496489cb18f71dcb4476c5ec55e6c9313de7158201495783f"
+APPROVED_ASSET_SHA256: str | None = "cc4a9265430e0dc24b68f87f66baa78047323fa0437448cff480f24ff4ca4ec3"
 
 _FORBIDDEN_TEXT = (
     "out" + "/" + "research", "handover" + "/", "/" + "Users" + "/",
