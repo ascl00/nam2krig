@@ -714,6 +714,41 @@ class ApiWarningAndRefusalTests(_Base):
         self.assertEqual(res.refusal["code"], "di_digest_mismatch")
         self.assertFalse(req.out.exists())
 
+    def test_refusal_and_io_failure_preserve_existing_published_pair_on_same_paths(self):
+        req = self.h.request(out_name="existing_pair.krig")
+        first = pipe.convert(req, services=self.h.services("C80"))
+        self.assertEqual(first.status, "normal")
+        report_path = Path(first.report_path)
+        rig_bytes = req.out.read_bytes()
+        report_bytes = report_path.read_bytes()
+        # Refused rebuild on the same paths preserves both files; diagnostics
+        # remain in the API result and no failure report replaces the good one.
+        all_missing = {k: ("unavailable", "multiple_knee_slope_crossings")
+                       for k in KNEE_BINS}
+        refused = pipe.convert(
+            req, services=self.h.services("C80", missing=all_missing))
+        self.assertEqual(refused.status, "refused")
+        self.assertEqual(refused.exit_code, 2)
+        self.assertEqual(req.out.read_bytes(), rig_bytes)
+        self.assertEqual(report_path.read_bytes(), report_bytes)
+        self.assertIsNone(refused.report_path)
+        self.assertEqual(refused.trace["preserved_report_path"], str(report_path))
+        self.assertEqual(refused.refusal["code"],
+                         "no_valid_source_knees_and_no_positive_clean_evidence")
+        self.assertNotIn("report_write_error", refused.trace)
+        self.assertFalse(pipe._txn_path(req.out).exists())
+        # I/O failure on the same paths also preserves the existing pair.
+        failed = pipe.convert(
+            req, services=self.h.services("C80", render_exc=OSError("injected render I/O")))
+        self.assertEqual(failed.status, "error")
+        self.assertEqual(failed.exit_code, 1)
+        self.assertEqual(failed.error["code"], "io_error")
+        self.assertEqual(req.out.read_bytes(), rig_bytes)
+        self.assertEqual(report_path.read_bytes(), report_bytes)
+        self.assertIsNone(failed.report_path)
+        self.assertEqual(failed.trace["preserved_report_path"], str(report_path))
+        self.assertNotIn("report_write_error", failed.trace)
+
 
 class CliAndPublicationTests(_Base):
     def _run_cli(self, argv, services):
@@ -872,6 +907,106 @@ class CliAndPublicationTests(_Base):
         leftovers = list(self.tmp.glob(".pub.krig.stage.*"))
         self.assertEqual(leftovers, [])
 
+    def test_failed_report_rollback_retains_transaction_and_retry_succeeds(self):
+        req = self.h.request(out_name="retry.krig")
+        out = req.out
+        report = Path(str(out) + ".json")
+        old_rig = b"OLD-GOOD-RIG"
+        old_report = '{"old": true}\n'
+        out.write_bytes(old_rig)
+        report.write_text(old_report, encoding="utf-8")
+        real_replace = os.replace
+
+        def flaky_replace(src, dst, *args, **kwargs):
+            try:
+                dst_p = Path(dst).resolve()
+                src_p = Path(src).resolve()
+            except OSError:
+                dst_p = Path(str(dst))
+                src_p = Path(str(src))
+            if dst_p == out.resolve():
+                raise OSError("injected final rig publish failure")
+            if dst_p == report.resolve() and src_p.name == "report.backup":
+                raise OSError("injected rollback restore failure")
+            return real_replace(src, dst, *args, **kwargs)
+
+        with mock.patch.object(pipe.os, "replace", side_effect=flaky_replace):
+            res = pipe.convert(req, services=self.h.services("C80"))
+        self.assertEqual(res.status, "error")
+        self.assertEqual(res.exit_code, 1)
+        self.assertEqual(res.error["code"], "publication_failed")
+        self.assertIn("rollback", res.error["reason"])
+        self.assertEqual(out.read_bytes(), old_rig)
+        self.assertTrue(pipe._txn_path(out).is_file())
+        stages = list(self.tmp.glob(".retry.krig.stage.*"))
+        self.assertEqual(len(stages), 1)
+        backup = stages[0] / "report.backup"
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.read_text(encoding="utf-8"), old_report)
+        self.assertTrue((stages[0] / "rig.stage").is_file())
+        # The failed attempt left the new report in place; successful retry
+        # recovers the prior report first, then publishes a complete new pair.
+        retried = pipe.convert(req, services=self.h.services("C80"))
+        self.assertEqual(retried.status, "normal")
+        self.assertNotEqual(out.read_bytes(), old_rig)
+        self.assertEqual(hashlib.sha256(out.read_bytes()).hexdigest(),
+                         retried.rig_sha256)
+        report_json = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(report_json["status"], "normal")
+        self.assertEqual(report_json["result"]["rig_sha256"], retried.rig_sha256)
+        self.assertFalse(pipe._txn_path(out).exists())
+        self.assertEqual(list(self.tmp.glob(".retry.krig.stage.*")), [])
+
+    def test_transaction_path_is_reserved_in_collision_checks(self):
+        req = self.h.request(out_name="txn_collision.krig")
+        txn_path = pipe._txn_path(req.out)
+        req_json_alias = replace(req, report_json=txn_path)
+        res = pipe.convert(req_json_alias, services=self.h.services("C80"))
+        self.assertEqual(res.status, "refused")
+        self.assertEqual(res.refusal["code"], "output_collision")
+        self.assertFalse(req.out.exists())
+        self.assertFalse(txn_path.exists())
+        # The transaction path may not alias the work path either.
+        req_work_alias = replace(req, work=txn_path)
+        res2 = pipe.convert(req_work_alias, services=self.h.services("C80"))
+        self.assertEqual(res2.status, "refused")
+        self.assertEqual(res2.refusal["code"], "output_collision")
+        self.assertFalse(req.out.exists())
+        self.assertFalse(txn_path.exists())
+        # The transaction path may not alias an input file either.
+        nam_bytes = req.nam.read_bytes()
+        txn_path.write_bytes(nam_bytes)
+        req_input_alias = replace(req, nam=txn_path)
+        res3 = pipe.convert(req_input_alias, services=self.h.services("C80"))
+        self.assertEqual(res3.status, "refused")
+        self.assertEqual(res3.refusal["code"], "output_collision")
+        self.assertEqual(txn_path.read_bytes(), nam_bytes)
+        self.assertFalse(req.out.exists())
+
+    def test_cli_refusal_and_io_failure_report_on_stderr_and_preserve_pair(self):
+        req = self.h.request(out_name="cli_existing.krig")
+        rc, _out, _err = self._run_cli(self._argv(req), self.h.services("C80"))
+        self.assertEqual(rc, 0)
+        report_path = Path(str(req.out) + ".json")
+        rig_bytes = req.out.read_bytes()
+        report_bytes = report_path.read_bytes()
+        all_missing = {k: ("unavailable", "multiple_knee_slope_crossings")
+                       for k in KNEE_BINS}
+        rc_r, out_r, err_r = self._run_cli(
+            self._argv(req), self.h.services("C80", missing=all_missing))
+        self.assertEqual(rc_r, 2)
+        self.assertIn("REFUSED [", err_r)
+        self.assertIn("REFUSED [", out_r)
+        self.assertEqual(req.out.read_bytes(), rig_bytes)
+        self.assertEqual(report_path.read_bytes(), report_bytes)
+        rc_e, out_e, err_e = self._run_cli(
+            self._argv(req), self.h.services("C80", render_exc=OSError("render I/O")))
+        self.assertEqual(rc_e, 1)
+        self.assertIn("ERROR [", err_e)
+        self.assertIn("ERROR [", out_e)
+        self.assertEqual(req.out.read_bytes(), rig_bytes)
+        self.assertEqual(report_path.read_bytes(), report_bytes)
+
     def test_collision_aliases_renderer_asset_workfile_and_sidecar(self):
         # effective renderer aliased by --out
         core_bytes = self.h.core.read_bytes()
@@ -912,45 +1047,340 @@ class CliAndPublicationTests(_Base):
     def test_recover_pending_publication_rolls_back_or_finishes(self):
         out = self.tmp / "rec.krig"
         report = self.tmp / "rec.krig.json"
-        out.write_bytes(b"OLD-RIG")
-        report.write_text("OLD-REPORT")
+        old_rig = b"OLD-RIG"
+        old_report = b"OLD-REPORT"
+        new_report = b"NEW-REPORT"
+        staged_rig_bytes = b"STAGED-NEW-RIG"
+        out.write_bytes(old_rig)
+        report.write_bytes(new_report)
         stage = self.tmp / ".rec.krig.stage.test"
         stage.mkdir()
         backup = stage / "report.backup"
-        backup.write_text("OLD-REPORT")
-        report.write_text("NEW-REPORT")
+        backup.write_bytes(old_report)
+        (stage / "rig.stage").write_bytes(staged_rig_bytes)
         txn = pipe._txn_path(out)
         txn.write_text(json.dumps({
-            "schema": "nam2krig.single-cell.publication-txn/1",
+            "schema": pipe._PUBLICATION_TXN_SCHEMA,
             "out_path": str(out), "report_path": str(report),
             "stage_dir": str(stage), "staged_rig": str(stage / "rig.stage"),
-            "rig_sha256_after": "f" * 64,
-            "report_sha256_after": hashlib.sha256(b"NEW-REPORT").hexdigest(),
+            "rig_sha256_before": hashlib.sha256(old_rig).hexdigest(),
+            "rig_sha256_after": hashlib.sha256(staged_rig_bytes).hexdigest(),
+            "rig_existed": True,
+            "report_sha256_after": hashlib.sha256(new_report).hexdigest(),
             "report_existed": True, "report_backup_path": str(backup),
+            "report_backup_sha256": hashlib.sha256(old_report).hexdigest(),
         }))
         self.assertTrue(pipe.recover_pending_publication(out, report))
-        self.assertEqual(out.read_bytes(), b"OLD-RIG")
-        self.assertEqual(report.read_text(), "OLD-REPORT")
+        self.assertEqual(out.read_bytes(), old_rig)
+        self.assertEqual(report.read_bytes(), old_report)
         self.assertFalse(txn.exists())
         self.assertFalse(stage.exists())
-        # committed rig: cleanup only, keep new rig
+        # committed rig and report: verify both, then cleanup only
         new_rig = b"NEW-RIG"
         out.write_bytes(new_rig)
-        report.write_text("NEW-REPORT")
+        report.write_bytes(new_report)
         stage.mkdir()
+        backup.write_bytes(old_report)
+        # staged rig was moved to out at the rig commit point
         txn.write_text(json.dumps({
-            "schema": "nam2krig.single-cell.publication-txn/1",
+            "schema": pipe._PUBLICATION_TXN_SCHEMA,
             "out_path": str(out), "report_path": str(report),
             "stage_dir": str(stage), "staged_rig": str(stage / "rig.stage"),
+            "rig_sha256_before": hashlib.sha256(old_rig).hexdigest(),
             "rig_sha256_after": hashlib.sha256(new_rig).hexdigest(),
-            "report_sha256_after": hashlib.sha256(b"NEW-REPORT").hexdigest(),
-            "report_existed": True, "report_backup_path": None,
+            "rig_existed": True,
+            "report_sha256_after": hashlib.sha256(new_report).hexdigest(),
+            "report_existed": True, "report_backup_path": str(backup),
+            "report_backup_sha256": hashlib.sha256(old_report).hexdigest(),
         }))
         self.assertTrue(pipe.recover_pending_publication(out, report))
         self.assertEqual(out.read_bytes(), new_rig)
-        self.assertEqual(report.read_text(), "NEW-REPORT")
+        self.assertEqual(report.read_bytes(), new_report)
         self.assertFalse(txn.exists())
         self.assertFalse(stage.exists())
+
+
+class PublicationRecoveryValidationTests(unittest.TestCase):
+    """Fixture-free validation of the publication transaction recovery state."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+
+    def _state(self, name: str = "rec.krig") -> dict:
+        out = self.tmp / name
+        report = out.with_name(out.name + ".json")
+        old_rig = b"OLD-RIG"
+        old_report = b"OLD-REPORT"
+        new_rig = b"NEW-RIG"
+        new_report = b"NEW-REPORT"
+        out.write_bytes(old_rig)
+        report.write_bytes(new_report)
+        stage = out.parent / f".{out.name}.stage.unit"
+        stage.mkdir()
+        staged_rig = stage / "rig.stage"
+        staged_rig.write_bytes(new_rig)
+        backup = stage / "report.backup"
+        backup.write_bytes(old_report)
+        record = {
+            "schema": pipe._PUBLICATION_TXN_SCHEMA,
+            "out_path": str(out),
+            "report_path": str(report),
+            "stage_dir": str(stage),
+            "staged_rig": str(staged_rig),
+            "rig_sha256_before": hashlib.sha256(old_rig).hexdigest(),
+            "rig_sha256_after": hashlib.sha256(new_rig).hexdigest(),
+            "rig_existed": True,
+            "report_sha256_after": hashlib.sha256(new_report).hexdigest(),
+            "report_existed": True,
+            "report_backup_path": str(backup),
+            "report_backup_sha256": hashlib.sha256(old_report).hexdigest(),
+        }
+        txn = pipe._txn_path(out)
+        txn.write_text(json.dumps(record), encoding="utf-8")
+        return {
+            "out": out, "report": report, "stage": stage,
+            "staged_rig": staged_rig, "backup": backup, "txn": txn,
+            "record": record, "old_rig": old_rig, "old_report": old_report,
+            "new_rig": new_rig, "new_report": new_report,
+        }
+
+    def _assert_retained(self, state: dict) -> None:
+        self.assertEqual(state["out"].read_bytes(), state["old_rig"])
+        self.assertTrue(state["txn"].is_file())
+        self.assertTrue(state["stage"].is_dir())
+        self.assertTrue(state["backup"].is_file())
+        self.assertEqual(state["backup"].read_bytes(), state["old_report"])
+
+    def test_mismatched_transaction_destinations_rejected_without_deletion(self):
+        state = self._state()
+        other_report = self.tmp / "other.krig.json"
+        other_report.write_bytes(b"OTHER-REPORT")
+        with self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(state["out"], other_report)
+        self._assert_retained(state)
+        self.assertEqual(state["report"].read_bytes(), state["new_report"])
+        self.assertEqual(other_report.read_bytes(), b"OTHER-REPORT")
+        # Saved output path must also match exactly.
+        state2 = self._state("rec2.krig")
+        record2 = dict(state2["record"])
+        record2["out_path"] = str(self.tmp / "unrelated.krig")
+        state2["txn"].write_text(json.dumps(record2), encoding="utf-8")
+        with self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(state2["out"], state2["report"])
+        self._assert_retained(state2)
+        # Correct destinations still recover normally.
+        self.assertTrue(pipe.recover_pending_publication(state["out"], state["report"]))
+        self.assertEqual(state["out"].read_bytes(), state["old_rig"])
+        self.assertEqual(state["report"].read_bytes(), state["old_report"])
+        self.assertFalse(state["txn"].exists())
+        self.assertFalse(state["stage"].exists())
+
+    def test_malformed_or_unowned_state_rejected_without_deleting_sentinels(self):
+        sentinel = self.tmp / "unrelated-sentinel.txt"
+        sentinel.write_bytes(b"KEEP-SENTINEL")
+        # Malformed JSON must not unlink the transaction.
+        state = self._state("bad_json.krig")
+        state["txn"].write_text("{not valid json", encoding="utf-8")
+        with self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(state["out"], state["report"])
+        self.assertEqual(state["txn"].read_text(), "{not valid json")
+        self._assert_retained(state)
+        self.assertEqual(sentinel.read_bytes(), b"KEEP-SENTINEL")
+        # Wrong schema, missing fields, relative paths, and unowned staging
+        # directories are rejected without touching the pointed-to sentinels.
+        unowned = self.tmp / "unrelated-stage"
+        unowned.mkdir()
+        unrelated_file = unowned / "keep.txt"
+        unrelated_file.write_bytes(b"KEEP-UNRELATED-DIR")
+        sentinel_backup = self.tmp / "sentinel-report-backup"
+        sentinel_backup.write_bytes(b"OLD-REPORT")
+        cases = []
+
+        def add(name, mutate):
+            item = self._state(name)
+            record = dict(item["record"])
+            mutate(record)
+            item["txn"].write_text(json.dumps(record), encoding="utf-8")
+            cases.append(item)
+
+        add("bad_schema.krig", lambda r: r.__setitem__("schema", "wrong/1"))
+        add("missing_field.krig", lambda r: r.pop("rig_sha256_before"))
+        add("relative_path.krig", lambda r: r.__setitem__("stage_dir", "relative/stage"))
+        add("unowned_stage.krig", lambda r: (
+            r.__setitem__("stage_dir", str(unowned)),
+            r.__setitem__("staged_rig", str(unowned / "rig.stage")),
+        ))
+        add("unowned_backup.krig", lambda r: r.__setitem__(
+            "report_backup_path", str(sentinel_backup)))
+        for item in cases:
+            with self.subTest(txn=item["txn"].name):
+                with self.assertRaises(pipe.PublicationRecoveryError):
+                    pipe.recover_pending_publication(item["out"], item["report"])
+                self._assert_retained(item)
+        self.assertEqual(sentinel.read_bytes(), b"KEEP-SENTINEL")
+        self.assertEqual(unrelated_file.read_bytes(), b"KEEP-UNRELATED-DIR")
+        self.assertEqual(sentinel_backup.read_bytes(), b"OLD-REPORT")
+        # A tampered backup digest is also rejected; nothing is deleted.
+        state_backup = self._state("tampered_backup.krig")
+        state_backup["backup"].write_bytes(b"TAMPERED-SENTINEL")
+        with self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(
+                state_backup["out"], state_backup["report"])
+        self.assertEqual(state_backup["backup"].read_bytes(), b"TAMPERED-SENTINEL")
+        self.assertEqual(state_backup["report"].read_bytes(), state_backup["new_report"])
+        self.assertTrue(state_backup["txn"].is_file())
+        self.assertTrue(state_backup["stage"].is_dir())
+
+    def test_committed_rig_requires_both_files_before_discarding_backups(self):
+        state = self._state()
+        # Rig commit point completed, staged rig moved to the destination.
+        state["out"].write_bytes(state["new_rig"])
+        state["staged_rig"].unlink()
+        state["report"].unlink()  # missing committed report
+        with self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(state["out"], state["report"])
+        self.assertTrue(state["txn"].is_file())
+        self.assertTrue(state["stage"].is_dir())
+        self.assertTrue(state["backup"].is_file())
+        self.assertFalse(state["report"].exists())
+        # Different committed report is rejected and preserved.
+        state["report"].write_bytes(b"DIFFERENT-COMMITTED-REPORT")
+        with self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(state["out"], state["report"])
+        self.assertEqual(state["report"].read_bytes(), b"DIFFERENT-COMMITTED-REPORT")
+        self.assertTrue(state["txn"].is_file())
+        self.assertTrue(state["backup"].is_file())
+        # Both committed files verified: backup/stage/txn are discarded.
+        state["report"].write_bytes(state["new_report"])
+        self.assertTrue(pipe.recover_pending_publication(state["out"], state["report"]))
+        self.assertEqual(state["out"].read_bytes(), state["new_rig"])
+        self.assertEqual(state["report"].read_bytes(), state["new_report"])
+        self.assertFalse(state["txn"].exists())
+        self.assertFalse(state["stage"].exists())
+
+    def test_unrelated_report_and_rig_sentinels_are_preserved(self):
+        state = self._state("sentinel_report.krig")
+        state["report"].write_bytes(b"UNRELATED-REPORT-SENTINEL")
+        with self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(state["out"], state["report"])
+        self.assertEqual(state["report"].read_bytes(), b"UNRELATED-REPORT-SENTINEL")
+        self._assert_retained(state)
+        self.assertEqual(state["staged_rig"].read_bytes(), state["new_rig"])
+        state2 = self._state("sentinel_rig.krig")
+        state2["out"].write_bytes(b"UNRELATED-RIG-SENTINEL")
+        with self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(state2["out"], state2["report"])
+        self.assertEqual(state2["out"].read_bytes(), b"UNRELATED-RIG-SENTINEL")
+        self.assertEqual(state2["report"].read_bytes(), state2["new_report"])
+        self.assertTrue(state2["txn"].is_file())
+        self.assertTrue(state2["stage"].is_dir())
+        self.assertTrue(state2["backup"].is_file())
+
+    def test_failed_backup_restore_retains_transaction_and_retry_succeeds(self):
+        state = self._state("restore_fail.krig")
+        real_replace = os.replace
+
+        def fail_backup_restore(src, dst, *args, **kwargs):
+            try:
+                src_p = Path(src).resolve()
+            except OSError:
+                src_p = Path(str(src))
+            if (src_p == state["backup"].resolve()
+                    and Path(dst).resolve() == state["report"].resolve()):
+                raise OSError("injected recovery restore failure")
+            return real_replace(src, dst, *args, **kwargs)
+
+        with mock.patch.object(pipe.os, "replace", side_effect=fail_backup_restore), \
+                self.assertRaises(pipe.PublicationRecoveryError):
+            pipe.recover_pending_publication(state["out"], state["report"])
+        self._assert_retained(state)
+        self.assertEqual(state["report"].read_bytes(), state["new_report"])
+        self.assertEqual(state["staged_rig"].read_bytes(), state["new_rig"])
+        # Retry succeeds and restores the prior complete pair.
+        self.assertTrue(pipe.recover_pending_publication(state["out"], state["report"]))
+        self.assertEqual(state["out"].read_bytes(), state["old_rig"])
+        self.assertEqual(state["report"].read_bytes(), state["old_report"])
+        self.assertFalse(state["txn"].exists())
+        self.assertFalse(state["stage"].exists())
+
+    def test_first_build_recovery_removes_only_expected_uncommitted_report(self):
+        out = self.tmp / "first.krig"
+        report = out.with_name(out.name + ".json")
+        new_rig = b"FIRST-NEW-RIG"
+        new_report = b"FIRST-NEW-REPORT"
+        report.write_bytes(new_report)
+        stage = out.parent / f".{out.name}.stage.first"
+        stage.mkdir()
+        staged_rig = stage / "rig.stage"
+        staged_rig.write_bytes(new_rig)
+        record = {
+            "schema": pipe._PUBLICATION_TXN_SCHEMA,
+            "out_path": str(out),
+            "report_path": str(report),
+            "stage_dir": str(stage),
+            "staged_rig": str(staged_rig),
+            "rig_sha256_before": None,
+            "rig_sha256_after": hashlib.sha256(new_rig).hexdigest(),
+            "rig_existed": False,
+            "report_sha256_after": hashlib.sha256(new_report).hexdigest(),
+            "report_existed": False,
+            "report_backup_path": None,
+            "report_backup_sha256": None,
+        }
+        txn = pipe._txn_path(out)
+        txn.write_text(json.dumps(record), encoding="utf-8")
+        self.assertTrue(pipe.recover_pending_publication(out, report))
+        self.assertFalse(out.exists())
+        self.assertFalse(report.exists())
+        self.assertFalse(txn.exists())
+        self.assertFalse(stage.exists())
+
+    def test_publish_pair_stores_absolute_paths_in_transaction_record(self):
+        old_cwd = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            out = Path("rel.krig")
+            out.write_bytes(b"OLD-RIG")
+            report = Path("rel.krig.json")
+            report.write_text("OLD-REPORT", encoding="utf-8")
+            stage = Path(".rel.krig.stage.unit")
+            stage.mkdir()
+            staged = stage / "rig.stage"
+            staged.write_bytes(b"NEW-RIG")
+            captured = []
+            real_write = pipe._write_json_atomic
+
+            def capture(path, payload):
+                captured.append(pipe._jsonable(payload))
+                return real_write(path, payload)
+
+            with mock.patch.object(pipe, "_write_json_atomic", side_effect=capture):
+                pipe._publish_pair(out, staged, report, {"status": "normal"},
+                                   stage_dir=stage)
+            self.assertEqual(len(captured), 1)
+            record = captured[0]
+            root = Path(os.getcwd())
+            for field in ("out_path", "report_path", "stage_dir", "staged_rig",
+                          "report_backup_path"):
+                self.assertTrue(Path(record[field]).is_absolute(), field)
+            self.assertEqual(Path(record["out_path"]), root / "rel.krig")
+            self.assertEqual(Path(record["report_path"]), root / "rel.krig.json")
+            self.assertEqual(Path(record["stage_dir"]),
+                             root / ".rel.krig.stage.unit")
+            self.assertEqual(Path(record["staged_rig"]),
+                             root / ".rel.krig.stage.unit" / "rig.stage")
+            self.assertEqual(Path(record["report_backup_path"]),
+                             root / ".rel.krig.stage.unit" / "report.backup")
+            self.assertEqual(record["rig_sha256_before"],
+                             hashlib.sha256(b"OLD-RIG").hexdigest())
+            self.assertEqual(record["rig_sha256_after"],
+                             hashlib.sha256(b"NEW-RIG").hexdigest())
+            self.assertEqual(out.read_bytes(), b"NEW-RIG")
+            self.assertEqual(json.loads(report.read_text())["status"], "normal")
+        finally:
+            os.chdir(old_cwd)
 
 
 class NoStockAndPackagingTests(unittest.TestCase):
