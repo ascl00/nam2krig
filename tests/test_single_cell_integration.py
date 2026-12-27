@@ -632,13 +632,44 @@ class ApiWarningAndRefusalTests(_Base):
         self.assertEqual(res.trace["drive"]["validation_status"],
                          "pending_validation_93F")
 
-    def test_direct_above_knot_boundary_estimate_warns_without_rewriting_controls(self):
+    def test_direct_intermediate_between_knot_estimate_preserves_controls(self):
         E = 8275
-        obs, _ = self.h.observations("Direct", E=E)
+        (self.tmp / "mid_direct").mkdir()
+        h = SyntheticHarness(self.tmp / "mid_direct", metadata={"gear_type": "amp"})
+        obs, _ = h.observations("Direct", E=E)
+        # target base at the requested E keeps the composed record small
+        base = v2.predict_base_v2(_calibration(), "Direct", E).values
+        target = [0.0] + [float(v) for v in base[1:]]
+        req = h.request(out_name="mid_direct.krig")
+        res = pipe.convert(req, services=h.services(
+            "Direct", hf=2.0, E=E, measure=obs, target=target))
+        self.assertEqual(res.status, "warning")
+        self.assertTrue(Path(res.rig_path).is_file())
+        codes = [w["code"] for w in res.warnings]
+        self.assertIn("prediction_between_knot_estimate", codes)
+        self.assertNotIn("prediction_out_of_domain_boundary_estimate", codes)
+        pred = res.trace["prediction"]
+        self.assertEqual(pred["evaluation_kind"], "between_knots")
+        self.assertEqual(pred["result"]["requested_coordinates"]["effective_gain"], E)
+        self.assertEqual(pred["result"]["evaluated_coordinates"]["effective_gain"], E)
+        self.assertEqual(pred["result"]["evaluated_coordinates"]["bracket_low_effective_gain"], 6000)
+        self.assertEqual(pred["result"]["evaluated_coordinates"]["bracket_high_effective_gain"], 10000)
+        self.assertTrue(pred["unvalidated_for_f"])
+        self.assertEqual(res.trace["result"]["effective_gain"], E)
+        self.assertEqual(res.trace["result"]["requested_controls"]["effective_gain"], E)
+        self.assertEqual(res.trace["result"]["applied_controls"]["effective_gain"], E)
+        contract = res.trace["contracts"]["predicted_response"]
+        self.assertEqual(contract["status"], "supported")
+        self.assertFalse(contract["out_of_domain"])
+        self.assertEqual(contract["requested_effective_gain_E"], E)
+        self.assertEqual(contract["evaluated_effective_gain_E"], E)
+        self.assertNotIn("ds_saturation_not_supported", codes)
+
+    def test_direct_above_range_boundary_estimate_warns_without_rewriting_controls(self):
+        E = 13700
         (self.tmp / "above").mkdir()
         h = SyntheticHarness(self.tmp / "above", metadata={"gear_type": "amp"})
         obs, _ = h.observations("Direct", E=E)
-        # target base at the requested E keeps the composed record small
         base = v2.predict_base_v2(_calibration(), "Direct", E).values
         target = [0.0] + [float(v) for v in base[1:]]
         req = h.request(out_name="above.krig")
@@ -646,12 +677,13 @@ class ApiWarningAndRefusalTests(_Base):
             "Direct", hf=2.0, E=E, measure=obs, target=target))
         self.assertEqual(res.status, "warning")
         self.assertTrue(Path(res.rig_path).is_file())
-        self.assertIn("prediction_out_of_domain_boundary_estimate",
-                      [w["code"] for w in res.warnings])
+        codes = [w["code"] for w in res.warnings]
+        self.assertIn("prediction_out_of_domain_boundary_estimate", codes)
+        self.assertIn("prediction_ds_regime_boundary_crossed", codes)
         pred = res.trace["prediction"]
         self.assertEqual(pred["evaluation_kind"], "out_of_domain_boundary")
         self.assertEqual(pred["result"]["requested_coordinates"]["effective_gain"], E)
-        self.assertEqual(pred["result"]["evaluated_coordinates"]["effective_gain"], 6000)
+        self.assertEqual(pred["result"]["evaluated_coordinates"]["effective_gain"], 13500)
         self.assertTrue(pred["unvalidated_for_f"])
         self.assertEqual(res.trace["result"]["effective_gain"], E)
         self.assertEqual(res.trace["result"]["requested_controls"]["effective_gain"], E)
@@ -660,8 +692,8 @@ class ApiWarningAndRefusalTests(_Base):
         self.assertEqual(contract["status"], "out_of_domain_boundary_evaluation")
         self.assertTrue(contract["out_of_domain"])
         self.assertEqual(contract["requested_effective_gain_E"], E)
-        self.assertEqual(contract["evaluated_effective_gain_E"], 6000)
-        self.assertNotIn("ds_saturation_not_supported", [w["code"] for w in res.warnings])
+        self.assertEqual(contract["evaluated_effective_gain_E"], 13500)
+        self.assertNotIn("ds_saturation_not_supported", codes)
 
     def test_shipping_upper_cap_preserves_pre_cap_requested_record_and_warns(self):
         base = list(v2.predict_base_v2(_calibration(), "C80", 6000).values)
@@ -1574,7 +1606,7 @@ class WarningPresentationTests(_Base):
     def test_actionable_direct_boundary_example_default_and_verbose(self):
         (self.tmp / "boundary").mkdir()
         h = SyntheticHarness(self.tmp / "boundary", metadata={"gear_type": "amp"})
-        E = 8275
+        E = 13700
         obs, _ = h.observations("Direct", E=E)
         base = v2.predict_base_v2(_calibration(), "Direct", E).values
         target = [0.0] + [float(v) for v in base[1:]]
@@ -1591,8 +1623,8 @@ class WarningPresentationTests(_Base):
         self.assertEqual(len(warning_lines_a), 1)
         self.assertEqual(warning_lines_a, warning_lines_b)
         self.assertIn("WARNING [unsupported_domain_boundary_estimate]:", err_a)
-        self.assertIn("E=8275", err_a)
-        self.assertIn("E=6000", err_a)
+        self.assertIn("E=13700", err_a)
+        self.assertIn("E=13500", err_a)
         self.assertIn("controls preserved", err_a)
         self.assertNotIn("WARNING [", out_b)
         self.assertIn("cause [predicted_response/prediction_out_of_domain_boundary_estimate]:",
