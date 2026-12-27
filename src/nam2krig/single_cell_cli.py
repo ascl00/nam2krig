@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -125,33 +126,129 @@ def parse_request(argv: list[str] | None = None) -> Request:
     )
 
 
-def format_warning(warning: dict[str, Any]) -> str:
-    stage = warning.get("stage", "outcome")
-    code = warning.get("code", "warning")
-    consequence = warning.get("consequence") or code
+def _exact_text(value: Any) -> str:
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_exact_text(v) for v in value) + "]"
+    if isinstance(value, Mapping):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return str(value)
+
+
+def _compact_bins(bins: Any) -> str:
+    ordered = sorted({int(k) for k in (bins or [])})
+    if not ordered:
+        return ""
+    runs: list[str] = []
+    start = prev = ordered[0]
+    for k in ordered[1:]:
+        if k == prev + 1:
+            prev = k
+            continue
+        runs.append(str(start) if start == prev else f"{start}..{prev}")
+        start = prev = k
+    runs.append(str(start) if start == prev else f"{start}..{prev}")
+    return ",".join(runs)
+
+
+def _exact_sequence(values: Any) -> str:
+    items = list(values or [])
+    if len(items) > 8 and all(item == items[0] for item in items):
+        return f"[{_exact_text(items[0])} x {len(items)}]"
+    return "[" + ", ".join(_exact_text(v) for v in items) + "]"
+
+
+def _event_extras(warning: Mapping[str, Any]) -> list[str]:
     extras: list[str] = []
     bins = warning.get("observed_bins") or []
     if bins:
-        extras.append("bins=" + ",".join(str(k) for k in bins))
+        extras.append("bins=" + _compact_bins(bins))
     inferred = warning.get("inferred_bins") or []
     if inferred:
-        extras.append("inferred_bins=" + ",".join(str(k) for k in inferred))
+        extras.append("inferred_bins=" + _compact_bins(inferred))
     measured = warning.get("measured_bins") or []
     if measured:
-        extras.append("measured_bins=" + ",".join(str(k) for k in measured))
+        extras.append("measured_bins=" + _compact_bins(measured))
     value = warning.get("observed_value")
     if value is not None:
         unit = warning.get("observed_unit") or ""
-        extras.append(f"observed={value:g}{unit}")
+        extras.append(f"observed={_exact_text(value)}{unit}")
+    bin_values = warning.get("observed_bin_values") or []
+    if bin_values:
+        extras.append("observed_bin_values=" + _exact_sequence(bin_values))
+    applicable = warning.get("applicable_range")
+    if isinstance(applicable, Mapping):
+        low = applicable.get("low")
+        high = applicable.get("high")
+        unit = applicable.get("unit") or ""
+        range_bits = []
+        if applicable.get("description"):
+            range_bits.append(str(applicable.get("description")))
+        if low is not None or high is not None:
+            range_bits.append(f"low={low!r} high={high!r}")
+        if unit:
+            range_bits.append(f"unit={unit}")
+        if range_bits:
+            extras.append("applicable_range=(" + "; ".join(range_bits) + ")")
+    details = warning.get("details") or []
+    if isinstance(details, Mapping):
+        detail_map = {str(k): details[k] for k in sorted(details)}
+    else:
+        detail_map = {}
+        for pair in details:
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                detail_map[str(pair[0])] = pair[1]
+    if detail_map:
+        extras.append("details=" + json.dumps(
+            detail_map, sort_keys=True, separators=(",", ":"), default=str))
+    return extras
+
+
+def format_warning(warning: Mapping[str, Any]) -> str:
+    """Preserved raw-event formatter (kept for external callers)."""
+    stage = warning.get("stage", "outcome")
+    code = warning.get("code", "warning")
+    consequence = warning.get("consequence") or code
+    extras = _event_extras(warning)
     suffix = f" ({'; '.join(extras)})" if extras else ""
     return f"WARNING [{stage}/{code}]: {consequence}{suffix}"
 
 
-def _print_verbose(result: BuildResult, *, stream: TextIO) -> None:
+def format_actionable_warning(item: Any) -> str:
+    """One concise user-facing warning per distinct issue."""
+    return f"WARNING [{item.issue}]: {item.message}"
+
+
+def format_diagnostic_event(diagnostic: Any, warning: Mapping[str, Any]) -> str:
+    consequence = warning.get("consequence") or diagnostic.message
+    extras = _event_extras(warning)
+    suffix = f" ({'; '.join(extras)})" if extras else ""
+    return (
+        f"DIAGNOSTIC [{diagnostic.category}] "
+        f"[{diagnostic.stage}/{diagnostic.code}]: {consequence}{suffix}"
+    )
+
+
+def format_cause_event(event: Mapping[str, Any]) -> str:
+    code = event.get("code", "warning")
+    stage = event.get("stage", "outcome")
+    consequence = event.get("consequence") or code
+    extras = _event_extras(event)
+    suffix = f" ({'; '.join(extras)})" if extras else ""
+    return f"cause [{stage}/{code}]: {consequence}{suffix}"
+
+
+def _print_verbose(result: BuildResult, classification: Any, *, stream: TextIO) -> None:
     trace = result.trace
     print("decision trace (--verbose):", file=stream)
     print(f"  schema: {trace.get('schema')} v{trace.get('schema_version')}", file=stream)
-    print(f"  status: {result.status} (exit {result.exit_code})", file=stream)
+    print(
+        f"  result: legacy_status={result.status} exit={result.exit_code} "
+        f"warnings={classification.warning_count} "
+        f"diagnostics={classification.diagnostic_count}",
+        file=stream,
+    )
     identities = trace.get("identities") or {}
     if identities:
         print(f"  model: {identities.get('nam_name')} sha256={identities.get('nam_sha256')}",
@@ -196,9 +293,21 @@ def _print_verbose(result: BuildResult, *, stream: TextIO) -> None:
               f"block_sha256={drive.get('block_sha256')}", file=stream)
     prediction = trace.get("prediction") or {}
     if isinstance(prediction, dict) and prediction:
+        prediction_result = prediction.get("result") or {}
+        residual_max = (prediction_result.get("residual_max_abs_db")
+                        if isinstance(prediction_result, dict) else None)
+        residual_rms = (prediction_result.get("residual_rms_db")
+                        if isinstance(prediction_result, dict) else None)
+        residual_worst = (prediction_result.get("residual_worst_bin")
+                          if isinstance(prediction_result, dict) else None)
         print(f"  prediction evaluation_kind={prediction.get('evaluation_kind')} "
               f"unvalidated_for_f={prediction.get('unvalidated_for_f')} "
               f"regions={prediction.get('unvalidated_regions')}", file=stream)
+        # Keep exact residual evidence in verbose even when no residual warning
+        # event was emitted.
+        print(f"  prediction residual_max_abs_db={_exact_text(residual_max)} "
+              f"residual_rms_db={_exact_text(residual_rms)} "
+              f"residual_worst_bin={_exact_text(residual_worst)}", file=stream)
     result_section = trace.get("result") or {}
     if isinstance(result_section, dict) and result_section:
         print(f"  result: route={result_section.get('route')} "
@@ -208,8 +317,28 @@ def _print_verbose(result: BuildResult, *, stream: TextIO) -> None:
               file=stream)
         print(f"  applied_controls={json.dumps(result_section.get('applied_controls'), sort_keys=True)}",
               file=stream)
-    for warning in trace.get("warnings") or []:
-        print("  " + format_warning(warning), file=stream)
+
+    # Every original warning event is exposed exactly once: diagnostics as
+    # diagnostics, actionable events as causes of the concise warnings printed
+    # once on stderr.  Never repeat the concise warning lines in stdout.
+    print(f"  actionable warning causes ({classification.warning_count}):", file=stream)
+    if not classification.actionable:
+        print("    none", file=stream)
+    for item in classification.actionable:
+        print(
+            f"    warning [{item.issue}] codes={list(item.codes)} "
+            f"event_indices={list(item.event_indices)}",
+            file=stream,
+        )
+        for index in item.event_indices:
+            event = classification.events[index].event
+            print("      " + format_cause_event(event), file=stream)
+    print(f"  diagnostics ({classification.diagnostic_count}):", file=stream)
+    if not classification.diagnostics:
+        print("    none", file=stream)
+    for diagnostic in classification.diagnostics:
+        event = classification.events[diagnostic.event_index].event
+        print("    " + format_diagnostic_event(diagnostic, event), file=stream)
     if trace.get("terminal_reason"):
         print(f"  terminal_reason: {json.dumps(trace['terminal_reason'], sort_keys=True)}",
               file=stream)
@@ -222,16 +351,22 @@ def main(argv: list[str] | None = None, *, services: PipelineServices | None = N
     stderr = sys.stderr if stderr is None else stderr
     request = parse_request(list(sys.argv[1:] if argv is None else argv))
     result = convert(request, services=services)
+    classification = result.warning_classification
 
-    # Warnings always appear on stderr, in order, even without --verbose.
-    for warning in result.trace.get("warnings") or []:
-        print(format_warning(warning), file=stderr)
+    # Default mode: one concise actionable warning per distinct issue on
+    # stderr.  Diagnostics never print a warning banner or count as warnings.
+    for item in classification.actionable:
+        print(format_actionable_warning(item), file=stderr)
     if request.verbose:
-        _print_verbose(result, stream=stdout)
+        _print_verbose(result, classification, stream=stdout)
 
     if result.status in ("normal", "warning"):
-        print(f"built {result.rig_path} sha256={result.rig_sha256} "
-              f"warnings={len(result.trace.get('warnings') or [])}", file=stdout)
+        print(
+            f"built {result.rig_path} sha256={result.rig_sha256} "
+            f"warnings={classification.warning_count} "
+            f"diagnostics={classification.diagnostic_count}",
+            file=stdout,
+        )
         return 0
     if result.status == "refused":
         refusal = result.trace.get("refusal") or {}

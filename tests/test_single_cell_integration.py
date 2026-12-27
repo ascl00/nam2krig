@@ -36,6 +36,10 @@ from nam2krig.dense_types import KNEE_BINS
 from nam2krig.krig_events import parse_krig_events
 from nam2krig.measure.source import observations_from_records
 from nam2krig.request import Request
+from nam2krig.warning_policy import (
+    classify_warnings,
+    warning_context_from_trace,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DI = ROOT / "fixtures" / "di441.wav"
@@ -800,16 +804,33 @@ class CliAndPublicationTests(_Base):
                            if line.startswith("WARNING [")]
         warning_lines_b = [line for line in err_b.splitlines()
                            if line.startswith("WARNING [")]
-        self.assertEqual(len(warning_lines_a), 4)
+        # 93L: overlapping partial-knee/onset/edge notices are consolidated
+        # into one concise actionable warning line; diagnostics are not a
+        # stderr warning banner.
+        self.assertEqual(len(warning_lines_a), 1)
         self.assertEqual(warning_lines_a, warning_lines_b)
+        self.assertIn("incomplete_inferred_drive", err_a)
+        self.assertIn("k=40..41", err_a)
+        self.assertIn("warnings=1 diagnostics=0", out_a)
+        self.assertNotIn("WARNING [", out_b)
+        self.assertIn("actionable warning causes (1):", out_b)
+        self.assertIn("diagnostics (0):", out_b)
+        self.assertIn("cause [decoded_drive/drive_correction_edge_held_treble]:", out_b)
         self.assertEqual(req_a.out.read_bytes(), req_b.out.read_bytes())
         self.assertEqual(hashlib.sha256(req_a.out.read_bytes()).hexdigest(),
                          pipe.convert(self.h.request(out_name="warn_c.krig"),
                                       services=svc_warn).rig_sha256)
         report = json.loads(Path(str(req_a.out) + ".json").read_text())
         self.assertEqual(report["status"], "warning")
-        self.assertIn("measured_bins=2,3,", err_a)
-        self.assertIn("inferred_bins=40,41", err_a)
+        # Original events, schema and legacy accounting are intact.
+        self.assertEqual(report["schema"], pipe.REPORT_SCHEMA)
+        self.assertEqual(report["warning_count"], 4)
+        self.assertEqual([w["code"] for w in report["warnings"]], [
+            "partial_knee_evidence_selected",
+            "unresolved_onset_evidence",
+            "drive_correction_edge_held_treble",
+            "unresolved_onset_used_for_interpolation",
+        ])
         # refused: nonzero, reason on stderr, JSON, no new rig / prior rig kept
         sentinel = b"OLD-RIG"
         all_missing = {k: ("unavailable", "multiple_knee_slope_crossings")
@@ -1463,6 +1484,192 @@ class NoStockAndPackagingTests(unittest.TestCase):
             self.assertEqual(r2.status, "normal")
             self.assertEqual(req1.out.read_bytes(), req2.out.read_bytes())
             self.assertEqual(r1.rig_sha256, r2.rig_sha256)
+
+
+class WarningPresentationTests(_Base):
+    """Task 93L presentation, API parity and deterministic stream checks."""
+
+    def _run_cli(self, argv, services):
+        out = io.StringIO()
+        err = io.StringIO()
+        rc = cli.main(argv, services=services, stdout=out, stderr=err)
+        return rc, out.getvalue(), err.getvalue()
+
+    def _argv(self, req: Request, *extra: str):
+        args = [
+            "--nam", str(req.nam), "--out", str(req.out),
+            "--di", str(req.di), "--probe", str(req.probe),
+            "--table", str(req.table), "--nam-core", str(req.nam_core),
+            "--work", str(req.work), "--cab", req.cab,
+        ]
+        if req.report_json is not None:
+            args += ["--json", str(req.report_json)]
+        if req.strict_rail:
+            args.append("--strict-rail")
+        if req.verbose:
+            args.append("--verbose")
+        return args + list(extra)
+
+    def _cap_target(self):
+        base = list(v2.predict_base_v2(_calibration(), "C80", 6000).values)
+        target = [0.0] * 256
+        for k in range(1, 256):
+            target[k] = float(base[k]) + (30.0 if k >= 128 else 0.0)
+        return target
+
+    def test_diagnostics_only_cli_normal_verbose_no_banner_and_api_parity(self):
+        target = self._cap_target()
+        svc = self.h.services("C80", target=target)
+        req_default = self.h.request(out_name="cap_default.krig")
+        rc, out, err = self._run_cli(self._argv(req_default), svc)
+        self.assertEqual(rc, 0)
+        self.assertEqual(err, "")
+        self.assertIn("warnings=0 diagnostics=1", out)
+        self.assertNotIn("WARNING", out)
+        self.assertNotIn("warning:", out.lower())
+        report = json.loads(Path(str(req_default.out) + ".json").read_text())
+        # Legacy event/status/schema/trace remain intact.
+        self.assertEqual(report["schema"], pipe.REPORT_SCHEMA)
+        self.assertEqual(report["status"], "warning")
+        self.assertEqual(report["warning_count"], 1)
+        self.assertEqual([w["code"] for w in report["warnings"]],
+                         ["shipping_upper_cap_applied"])
+        self.assertEqual(report["warnings"][0]["observed_value"], 29.994588)
+        self.assertEqual(report["warnings"][0]["observed_bin_values"][:2],
+                         [26.0, 26.0])
+
+        req_verbose = self.h.request(out_name="cap_verbose.krig", verbose=True)
+        rc2, out2, err2 = self._run_cli(self._argv(req_verbose), svc)
+        self.assertEqual(rc2, 0)
+        self.assertEqual(err2, "")
+        self.assertNotIn("WARNING [", out2)
+        self.assertEqual(out2.count("DIAGNOSTIC [approved_automatic_upper_band_cap]"), 1)
+        self.assertIn("diagnostics (1):", out2)
+        self.assertIn("actionable warning causes (0):", out2)
+        self.assertIn("prediction residual_max_abs_db=", out2)
+        self.assertIn("observed=29.994588dB", out2)
+        self.assertIn("observed_bin_values=[26.0 x 128]", out2)
+        self.assertIn("warnings=0 diagnostics=1", out2)
+        self.assertEqual(req_default.out.read_bytes(), req_verbose.out.read_bytes())
+
+        api = pipe.convert(self.h.request(out_name="cap_api.krig"), services=svc)
+        self.assertEqual(api.status, "warning")
+        self.assertEqual(api.presentation_warning_count, 0)
+        self.assertEqual(api.presentation_diagnostic_count, 1)
+        classification = api.warning_classification
+        self.assertEqual(classification.warning_count, 0)
+        self.assertEqual(classification.diagnostic_count, 1)
+        self.assertEqual(
+            classification.to_dict(),
+            classify_warnings(api.warnings,
+                              context=warning_context_from_trace(api.trace)).to_dict(),
+        )
+        report_api = json.loads(Path(api.report_path).read_text())
+        offline = classify_warnings(
+            report_api["warnings"], context=warning_context_from_trace(report_api))
+        self.assertEqual(classification.to_dict(), offline.to_dict())
+        # Classification never alters the stored structured warning event.
+        self.assertEqual(report_api["warnings"], [dict(w) for w in api.warnings])
+
+    def test_actionable_direct_boundary_example_default_and_verbose(self):
+        (self.tmp / "boundary").mkdir()
+        h = SyntheticHarness(self.tmp / "boundary", metadata={"gear_type": "amp"})
+        E = 8275
+        obs, _ = h.observations("Direct", E=E)
+        base = v2.predict_base_v2(_calibration(), "Direct", E).values
+        target = [0.0] + [float(v) for v in base[1:]]
+        svc = h.services("Direct", hf=2.0, E=E, measure=obs, target=target)
+        req_a = h.request(out_name="boundary_a.krig")
+        rc_a, out_a, err_a = self._run_cli(self._argv(req_a), svc)
+        req_b = h.request(out_name="boundary_b.krig", verbose=True)
+        rc_b, out_b, err_b = self._run_cli(self._argv(req_b), svc)
+        self.assertEqual((rc_a, rc_b), (0, 0))
+        warning_lines_a = [line for line in err_a.splitlines()
+                           if line.startswith("WARNING [")]
+        warning_lines_b = [line for line in err_b.splitlines()
+                           if line.startswith("WARNING [")]
+        self.assertEqual(len(warning_lines_a), 1)
+        self.assertEqual(warning_lines_a, warning_lines_b)
+        self.assertIn("WARNING [unsupported_domain_boundary_estimate]:", err_a)
+        self.assertIn("E=8275", err_a)
+        self.assertIn("E=6000", err_a)
+        self.assertIn("controls preserved", err_a)
+        self.assertNotIn("WARNING [", out_b)
+        self.assertIn("cause [predicted_response/prediction_out_of_domain_boundary_estimate]:",
+                      out_b)
+        self.assertEqual(out_b.count(
+            "cause [predicted_response/prediction_out_of_domain_boundary_estimate]:"), 1)
+        report = json.loads(Path(str(req_a.out) + ".json").read_text())
+        self.assertEqual(report["schema"], pipe.REPORT_SCHEMA)
+        self.assertEqual(report["status"], "warning")
+        self.assertIn("prediction_out_of_domain_boundary_estimate",
+                      [w["code"] for w in report["warnings"]])
+        self.assertEqual(req_a.out.read_bytes(), req_b.out.read_bytes())
+
+    def test_incomplete_onset_default_verbose_causes_once_and_refusal_remains(self):
+        missing = {40: ("unavailable", "multiple_knee_slope_crossings"),
+                   41: ("unavailable", "multiple_knee_slope_crossings")}
+        svc = self.h.services("C80", missing=missing)
+        req_v = self.h.request(out_name="onset_v.krig", verbose=True)
+        rc_v, out_v, err_v = self._run_cli(self._argv(req_v), svc)
+        self.assertEqual(rc_v, 0)
+        self.assertEqual(len([line for line in err_v.splitlines()
+                              if line.startswith("WARNING [")]), 1)
+        self.assertIn("incomplete_inferred_drive", err_v)
+        self.assertIn("k=40..41", err_v)
+        cause_lines = [line for line in out_v.splitlines()
+                       if line.strip().startswith("cause [")]
+        self.assertEqual(len(cause_lines), 4)
+        for code in ("partial_knee_evidence_selected", "unresolved_onset_evidence",
+                     "drive_correction_edge_held_treble",
+                     "unresolved_onset_used_for_interpolation"):
+            self.assertEqual(
+                sum("cause [" in line and f"/{code}]:" in line
+                    for line in cause_lines), 1)
+        self.assertNotIn("WARNING [", out_v)
+
+        # Refusal path: grouped warning plus refusal, no success or rig.
+        all_missing = {k: ("unavailable", "multiple_knee_slope_crossings")
+                       for k in KNEE_BINS}
+        svc_ref = self.h.services("C80", missing=all_missing)
+        sentinel = b"KEEP-REFUSED"
+        req_r = self.h.request(out_name="onset_ref.krig", verbose=True)
+        req_r.out.write_bytes(sentinel)
+        rc_r, out_r, err_r = self._run_cli(self._argv(req_r), svc_ref)
+        self.assertEqual(rc_r, 2)
+        self.assertIn("WARNING [incomplete_inferred_drive]:", err_r)
+        self.assertIn("REFUSED [operating_point/no_valid_source_knees", err_r)
+        self.assertIn("REFUSED [operating_point/no_valid_source_knees", out_r)
+        self.assertNotIn("built ", out_r)
+        self.assertNotIn("warnings=0", out_r)
+        self.assertIn("actionable warning causes (1):", out_r)
+        self.assertEqual(
+            out_r.count("cause [operating_point/partial_knee_evidence_refused]:"), 1)
+        self.assertEqual(req_r.out.read_bytes(), sentinel)
+        report_r = json.loads(Path(str(req_r.out) + ".json").read_text())
+        self.assertEqual(report_r["status"], "refused")
+        self.assertEqual(report_r["refusal"]["code"],
+                         "no_valid_source_knees_and_no_positive_clean_evidence")
+        self.assertEqual(report_r["warning_count"], 5)
+
+    def test_railed_source_warning_is_visible_and_strict_refusal_not_success(self):
+        svc = self.h.services("C80", railed=True)
+        req = self.h.request(out_name="railed.krig")
+        rc, out, err = self._run_cli(self._argv(req), svc)
+        self.assertEqual(rc, 0)
+        self.assertIn("WARNING [unreliable_input_rail_observation]:", err)
+        self.assertIn("railed", err)
+        self.assertIn("warnings=1 diagnostics=0", out)
+        report = json.loads(Path(str(req.out) + ".json").read_text())
+        self.assertEqual([w["code"] for w in report["warnings"]], ["source_railed"])
+        req_r = self.h.request(out_name="strict.krig", strict_rail=True)
+        rc_r, out_r, err_r = self._run_cli(self._argv(req_r), svc)
+        self.assertEqual(rc_r, 2)
+        self.assertIn("REFUSED [outcome/strict_rail_failure]:", err_r)
+        self.assertIn("REFUSED [outcome/strict_rail_failure]:", out_r)
+        self.assertNotIn("built ", out_r)
+        self.assertFalse(req_r.out.exists())
+        self.assertNotIn("WARNING [", err_r)
 
 
 if __name__ == "__main__":

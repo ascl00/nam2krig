@@ -97,6 +97,11 @@ from .measure.source import (
     observations_from_records,
 )
 from .request import Request, ResolvedPaths, resolve_paths
+from .warning_policy import (
+    WarningClassification,
+    classify_warnings,
+    warning_context_from_trace,
+)
 
 REPORT_SCHEMA = "nam2krig.single-cell.build/1"
 REPORT_SCHEMA_VERSION = 1
@@ -147,6 +152,24 @@ class BuildResult:
     @property
     def decision_trace(self) -> Mapping[str, Any]:
         return self.trace
+
+    @property
+    def warning_classification(self) -> WarningClassification:
+        """Derived user-facing classification of the preserved warning events."""
+        return classify_warnings(
+            self.warnings,
+            context=warning_context_from_trace(self.trace),
+        )
+
+    @property
+    def presentation_warning_count(self) -> int:
+        """User-facing actionable warning count (separate from legacy count)."""
+        return int(self.warning_classification.warning_count)
+
+    @property
+    def presentation_diagnostic_count(self) -> int:
+        """Routine diagnostic event count (separate from legacy warning count)."""
+        return int(self.warning_classification.diagnostic_count)
 
 
 # --------------------------------------------------------------------------- helpers
