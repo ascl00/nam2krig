@@ -34,9 +34,9 @@ nk = _load()
 BIN_HZ = 86.1328125
 NAM = ROOT / "fixtures/Mesa 1.nam"
 DI = ROOT / "fixtures/di441.wav"
-PROBE = ROOT / "fixtures/probe.wav"
+PROBE = ROOT / "src/nam2krig/calibration/assets/probe.wav"
 CONTAINER = ROOT / "fixtures/reference.rig"
-TABLE = ROOT / "char/table.json"
+TABLE = ROOT / "src/nam2krig/calibration/assets/table.json"
 
 
 def md5(path: Path) -> str:
@@ -125,7 +125,7 @@ RAILED = {"railed": True, "delta_db": -0.85, "slope_db_per_db": 0.142,
           "drop_db": 6.0, "level_db": -20.0, "threshold_db": 1.0}
 
 
-CAB_PRESET = ROOT / "fixtures/cabs/synthetic-generic-4x12-v1.kpreset"
+CAB_PRESET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-generic-4x12-v1.kpreset"
 
 
-FLAT_PRESET = ROOT / "fixtures/cabs/synthetic-flat-control.kpreset"
+FLAT_PRESET = ROOT / "fixtures" / "cabs" / "synthetic-flat-control.kpreset"

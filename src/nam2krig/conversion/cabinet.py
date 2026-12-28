@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ..dense_types import C80_SHA256
@@ -483,3 +484,52 @@ __all__ = [
     "RouteDecision",
     "resolve_route",
 ]
+
+def resolve_route_for_request(*, cab: str, cab_preset: Any, instrument: str | None,
+                              metadata: Any, hf_ratio: Any, hf_reason: Any,
+                              c80_path: Any, flat_path: Any,
+                              sha256_file: Any):
+    """Build route evidence/assets and resolve the physical route.
+
+    Returns ``(decision, evidence, cabinet_assets)``.  The caller only shapes
+    trace/output and adapts the decision to the frozen contract.
+    """
+    c80_available = bool(c80_path.is_file())
+    c80_sha = sha256_file(c80_path) if c80_available else None
+    preset_name = None
+    preset_sha = None
+    preset_available = False
+    if cab_preset is not None:
+        preset_path = Path(cab_preset)
+        preset_available = preset_path.is_file()
+        if preset_available:
+            preset_sha = sha256_file(preset_path)
+            preset_name = preset_path.name
+    cabinet_assets = CabinetAssets(
+        c80_available=c80_available,
+        c80_asset_name=(preset_name if cab_preset is not None and preset_available
+                        else (DEFAULT_C80_ASSET if c80_available else None)),
+        c80_sha256=(preset_sha if cab_preset is not None and preset_available
+                    else c80_sha),
+        expected_c80_sha256=C80_SHA256,
+        flat_available=bool(flat_path.is_file()),
+        flat_asset_name=DEFAULT_FLAT_ASSET,
+        preset_available=preset_available,
+        preset_asset_name=preset_name,
+        preset_sha256=preset_sha,
+    )
+    evidence = SourceRouteEvidence(
+        metadata_gain=(metadata or {}).get("gain"),
+        gear_type=(metadata or {}).get("gear_type"),
+        hf_ratio_db=hf_ratio,
+        hf_reason=hf_reason,
+        measurement_valid=(hf_ratio is not None and math.isfinite(float(hf_ratio))),
+    )
+    route_request = RouteRequest(
+        cab=cab,
+        cab_preset=(str(cab_preset) if cab_preset is not None else None),
+        instrument=instrument,
+        record_supplied=False,
+    )
+    decision = resolve_route(route_request, evidence, cabinet_assets)
+    return decision, evidence, cabinet_assets

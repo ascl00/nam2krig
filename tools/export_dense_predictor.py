@@ -24,7 +24,7 @@ if str(ROOT / "src") not in sys.path:
 
 from nam2krig.conversion import loader as pl  # noqa: E402
 
-DEFAULT_OUT = ROOT / "src" / "nam2krig" / "calibration_assets" / pl.ASSET_FILENAME
+DEFAULT_OUT = ROOT / "src" / "nam2krig" / "calibration" / "assets" / pl.ASSET_FILENAME
 
 
 class ExportError(RuntimeError):

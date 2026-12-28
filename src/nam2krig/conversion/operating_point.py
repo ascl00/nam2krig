@@ -1,40 +1,19 @@
 #!/usr/bin/env python3
 """Effective Gain, written Gain, DS and Definition selection (Task 93B).
 
-Complete evidence (all forty k=2..41 observations valid) runs the unchanged
-Task 77/79C/84C/85C single-cell selector and fixed Gain/DS law.  Partial
-evidence runs the *same* deterministic selection objective restricted to the
-reliable indices, normalised by the number of available coordinates (equal
-weights over reliable bins), using the same legal complete neutral knots and
-adjacent-complete-knot 25-Gain interpolants as ``dense_selector``; this is the
-Task 92J ``selector92j.select_masked`` objective adopted as the reference for
-this step only.
-
-Important properties:
-
-* A missing band is never assumed clean.  The evidence mask, per-frequency
-  band support, conditioning summary and missing reasons are returned in the
-  typed decision; a partial selection always carries a warning.
-* There is no 220 Hz compression-swell substitute, no automatic zero drive
-  and no per-model exception.  Absent evidence refuses with the exact missing
-  coordinates/bands; a clean source needs positive clean evidence and still
-  cannot constrain a frequency-dependent drive shape without measured knees.
-* Definition is the fixed DS-8192 selection Definition (8192).
+Owns the complete and partial-evidence single-cell selector, the fixed
+Gain/DS redistribution law, tie-breaking, rounding, legal saturation and
+linked controls.  No file access, rendering, CLI or report formatting lives
+here.
 """
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
-from .. import dense_selector as dsel
-from ..dense_selector import (
-    LawResult,
-    NeutralGrid,
-    SelectionResult,
-    SourceKnee,
-)
 from ..measure.source import (
     KNEE_BINS,
     KNEE_COUNT,
@@ -43,16 +22,744 @@ from ..measure.source import (
     UNRESOLVED_ONSET_REASONS,
 )
 from ..stage_contracts import StageWarning, jsonable
+from .contracts import ControlAdjustment
+from .errors import CompositionRefusal
+
+FIELD_MIN = 0
+
+
+FIELD_MAX = 16383
+
+
+LAW_DOMAIN_START = 2000
+
+
+LAW_DOMAIN_END = 15000
+
+
+DS_BASE = 8192
+
+
+DS_MAX = 16383
+
+
+DS_NUMERATOR = 3072
+
+
+DS_DENOMINATOR = 925
+
+
+SHIFT_GAIN_REFERENCE = 12000
+
+
+SHIFT_GAIN_REFERENCE_GAIN = 12000
+
+
+DS_SATURATION_START_E = 14467
+
+
+DELIVERY_MAX_E = 13850
+
+
+DELIVERY_POLICY = "delivery_stops_at_asset_max_and_before_ds_saturation_at_14467"
+
+
+LAW_VERSION = "task85c-single-cell-law/v1"
+
+
+ROUNDING = "nearest_half_up_exact_rational_no_double_rounding"
+
+
+FIXED_DEFINITION = 8192
+
+
+FIXED_AMP_VOLUME = 7160
+
+
+FIXED_RIG_VOLUME = 8192
+
+
+SHIPPED_GATE_PLAYBACK = 10100
+
+
+UNIT_1408_0_EXPECTED = 1
+
+
+DIRECT_AMP_CUT_DB = 8.0
+
+
+DIRECT_RIG_MAKEUP_DB = 8.0
+
+
+AMP_UNITS_PER_DB = 700.0
+
+
+RIG_UNITS_PER_DB = 8192.0 / 12.0
+
+
+def _half_up(value: Fraction) -> int:
+    if value < 0:
+        return -int((-value + Fraction(1, 2)) // 1)
+    return int((value + Fraction(1, 2)) // 1)
+
+
+@dataclass(frozen=True, kw_only=True)
+class LawResult:
+    E: int
+    ds: int
+    written_gain: int
+    shift_target: int
+    actual_shift_fraction: Fraction
+    actual_shift_estimate: float
+    residual_exact: float
+    residual_written_minus_12000: int
+    ds_raw: int
+    ds_activated: bool
+    ds_saturated: bool
+    within_validated_domain: bool
+    ds_legal_saturation: bool
+    adjustments: tuple[ControlAdjustment, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "E": self.E,
+            "ds": self.ds,
+            "written_gain": self.written_gain,
+            "shift_target": self.shift_target,
+            "actual_shift_fraction": str(self.actual_shift_fraction),
+            "actual_shift_estimate": self.actual_shift_estimate,
+            "residual_exact": self.residual_exact,
+            "residual_written_minus_12000": self.residual_written_minus_12000,
+            "ds_raw": self.ds_raw,
+            "ds_activated": self.ds_activated,
+            "ds_saturated": self.ds_saturated,
+            "within_validated_domain": self.within_validated_domain,
+            "ds_legal_saturation": self.ds_legal_saturation,
+            "adjustments": [a.to_dict() for a in self.adjustments],
+        }
+
+
+
+@dataclass(frozen=True, kw_only=True)
+class SelectorLawResult:
+    """The selector's frozen law projection (original dense_selector shape)."""
+
+    E: int
+    ds: int
+    written_gain: int
+    shift_target: int
+    actual_shift_estimate: float
+    actual_shift_fraction: Fraction
+    residual_exact: float
+    residual_written_minus_12000: int
+    ds_activated: bool
+    ds_saturated: bool
+    within_validated_domain: bool
+
+def apply_linked_law(effective_gain: int) -> LawResult:
+    """Evaluate the frozen Gain/DS law exactly, with documented legal saturation.
+
+    ``E`` must be a non-negative integer.  The law itself stops at DS 16383 and
+    continues to recompute written Gain from the *applied* DS value; that
+    documented legal saturation is reported separately from the delivery
+    policy check in :func:`delivery_refusal_reason`.
+    """
+    if isinstance(effective_gain, bool) or not isinstance(effective_gain, int):
+        raise CompositionRefusal("invalid_effective_gain", stage="operating_point",
+                                 detail="effective Gain E must be an integer")
+    E = int(effective_gain)
+    if E < 0:
+        raise CompositionRefusal("invalid_effective_gain", stage="operating_point",
+                                 detail="effective Gain E must be non-negative")
+    shift_target = max(0, E - SHIFT_GAIN_REFERENCE)
+    raw_ds = Fraction(shift_target * DS_NUMERATOR, DS_DENOMINATOR)
+    ds_raw = DS_BASE + _half_up(raw_ds)
+    ds = min(DS_MAX, ds_raw)
+    actual = Fraction((ds - DS_BASE) * DS_DENOMINATOR, DS_NUMERATOR)
+    written = _half_up(Fraction(E) - actual)
+    residual_exact = Fraction(E) - actual - Fraction(SHIFT_GAIN_REFERENCE)
+    legal_saturation = ds_raw > DS_MAX
+    adjustments: tuple[ControlAdjustment, ...] = ()
+    if legal_saturation:
+        adjustments = (ControlAdjustment(
+            code="control_legal_saturation",
+            control="ds",
+            requested=ds_raw,
+            applied=ds,
+            legal_basis=("frozen Task 85C law DS = min(16383, 8192 + "
+                         "round_half_up(max(0, E-12000)*3072/925))"),
+            recomputed={"written_gain": written, "ds": ds},
+            detail=(f"requested DS {ds_raw} exceeds the 14-bit field maximum; "
+                    f"applied DS {ds} and recomputed written Gain {written}"),
+        ),)
+    return LawResult(
+        E=E,
+        ds=int(ds),
+        written_gain=int(written),
+        shift_target=int(shift_target),
+        actual_shift_fraction=actual,
+        actual_shift_estimate=float(actual),
+        residual_exact=float(residual_exact),
+        residual_written_minus_12000=int(written - SHIFT_GAIN_REFERENCE),
+        ds_raw=int(ds_raw),
+        ds_activated=bool(ds != DS_BASE),
+        ds_saturated=bool(ds == DS_MAX),
+        within_validated_domain=bool(LAW_DOMAIN_START <= E <= LAW_DOMAIN_END),
+        ds_legal_saturation=bool(legal_saturation),
+        adjustments=adjustments,
+    )
+
+
+def delivery_refusal_reason(law: LawResult, *,
+                            delivery_max_e: int = DELIVERY_MAX_E,
+                            ds_saturation_start_e: int = DS_SATURATION_START_E,
+                            domain_start: int = LAW_DOMAIN_START,
+                            domain_end: int = LAW_DOMAIN_END) -> tuple[str, str] | None:
+    """Return ``(code, detail)`` when the validated delivery policy refuses E."""
+    E = law.E
+    if not (domain_start <= E <= domain_end):
+        return ("law_domain_unvalidated",
+                f"effective Gain {E} is outside the validated law domain "
+                f"{domain_start}..{domain_end}")
+    if law.ds_saturated or ds_saturation_start_e <= E:
+        return ("ds_saturation_not_supported",
+                f"effective Gain {E} reaches DS saturation at {law.ds}; delivery "
+                f"stops before E={ds_saturation_start_e}")
+    if delivery_max_e < E:
+        return ("effective_gain_above_asset_maximum",
+                f"effective Gain {E} exceeds the validated asset delivery maximum "
+                f"{delivery_max_e}")
+    return None
+
+
+
+
+BINARY_RATE_HZ = 44100
+
+
+BIN_HZ = BINARY_RATE_HZ / 512.0
+
+
+GAIN_STEP = 25
+
+
+SELECTION_DS = 8192
+
+
+SELECTION_DEFINITION = 8192
+
+
+DS_BASE = 8192
+
+
+DS_MAX = 16383
+
+
+SHIFT_GAIN_REFERENCE = 12000
+
+
+DS_NUMERATOR = 3072
+
+
+DS_DENOMINATOR = 925
+
+
+LAW_VALIDATED_DOMAIN = (2000, 15000)
+
+
+LAW_DOMAIN_TEXT = "2000..15000 inclusive (Task 87 law_table.csv domain)"
+
+
+TIE_DECIMALS = 12
+
+
+ROUTE_GRID_SPECS: dict[str, dict[str, Any]] = {
+    "C80": {
+        "route": "C80",
+        "grid_version": "task87-base-ds8192-c80/v1",
+        "ds": SELECTION_DS,
+        "definition": SELECTION_DEFINITION,
+        "known_grid_gains": (4000, 5000, 6000, 8000, 10000, 12000, 13500),
+        "complete_measured_knots": (6000, 8000, 10000, 12000, 13500),
+        "lower_incomplete_knots": (4000, 5000),
+    },
+    "Direct": {
+        "route": "Direct",
+        "grid_version": "task87-base-ds8192-direct/v1",
+        "ds": SELECTION_DS,
+        "definition": SELECTION_DEFINITION,
+        "known_grid_gains": (4000, 5000, 6000, 8000, 10000, 12000, 13500, 15000),
+        "complete_measured_knots": (6000, 8000, 10000, 12000, 13500, 15000),
+        "lower_incomplete_knots": (4000, 5000),
+    },
+}
+
+
+MEASURED_ALTERNATIVE_DS_NODES: tuple[tuple[int, Fraction], ...] = (
+    (8192, Fraction(0)),
+    (11264, Fraction(922)),
+    (14336, Fraction(1842)),
+    (16383, Fraction(4911, 2)),
+)
+
+
+class DenseSelectorError(ValueError):
+    """Malformed internal shape passed to a pure selector helper."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class SourceKnee:
+    """One frozen/measured NAM source knee at exact KRIG bin frequency."""
+
+    k: int
+    hz: float
+    status: str
+    knee_dbfs: float | None
+    valid: bool
+    reason: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return (
+            self.valid
+            and self.status in ("ok", "valid")
+            and self.knee_dbfs is not None
+            and isinstance(self.knee_dbfs, (int, float))
+            and not isinstance(self.knee_dbfs, bool)
+            and math.isfinite(float(self.knee_dbfs))
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class NeutralKnot:
+    """One neutral-grid knot at DS 8192.
+
+    ``values`` has exactly 40 entries in bin order k=2..41.  A ``None`` entry
+    explicitly marks an unavailable/invalid knee (never zero).  ``status`` and
+    ``reason`` may carry the archived measurement status; any ``None`` or a
+    non-ok status makes the knot incomplete and it can never be interpolated
+    across or used as an interpolation endpoint.
+    """
+
+    gain: int
+    values: tuple[float | None, ...]
+    status: str = "ok"
+    reason: str | None = None
+
+    @property
+    def complete(self) -> bool:
+        return (
+            self.status in ("ok", "valid")
+            and len(self.values) == KNEE_COUNT
+            and all(
+                v is not None
+                and isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                and math.isfinite(float(v))
+                for v in self.values
+            )
+        )
+
+    def missing_bins(self) -> tuple[int, ...]:
+        bad: list[int] = []
+        for index, k in enumerate(KNEE_BINS):
+            value = self.values[index] if index < len(self.values) else None
+            if (value is None or isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))):
+                bad.append(k)
+        return tuple(bad)
+
+
+@dataclass(frozen=True, kw_only=True)
+class NeutralGrid:
+    """Route-specific neutral grid measured at Definition Sense 8192."""
+
+    route: str
+    ds: int
+    definition: int
+    grid_version: str
+    knots: tuple[NeutralKnot, ...]
+
+    def knot(self, gain: int) -> NeutralKnot | None:
+        return next((k for k in self.knots if k.gain == int(gain)), None)
+
+
+@dataclass(frozen=True, kw_only=True)
+class GainCandidate:
+    gain: int
+    rms_db: float
+    max_abs_db: float
+    rms_rounded: float
+    max_abs_rounded: float
+    bracket_low: int
+    bracket_high: int
+    bracket_weight: float
+    exact_complete_knot: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class SelectionResult:
+    status: str
+    reason: str | None
+    reasons: tuple[str, ...]
+    route: str | None
+    grid_version: str | None
+    selection_ds: int
+    selection_definition: int
+    E: int | None
+    law: LawResult | None
+    complete_knots: tuple[int, ...]
+    incomplete_knots: tuple[int, ...]
+    incomplete_missing_bins: tuple[tuple[int, tuple[int, ...]], ...]
+    source_missing_bins: tuple[int, ...]
+    source_invalid_bins: tuple[int, ...]
+    n_candidates: int
+    rms_db: float | None
+    max_abs_db: float | None
+    rms_rounded: float | None
+    max_abs_rounded: float | None
+    edge_status: str | None
+    bracket_low: int | None
+    bracket_high: int | None
+    bracket_weight: float | None
+    winner_kind: str | None
+    candidates: tuple[GainCandidate, ...]
+    production_fallback: bool
+    tie_break: str = (
+        "round(RMS,12) asc, round(max_abs,12) asc, lower Gain asc"
+    )
+
+    @property
+    def selected(self) -> bool:
+        return self.status == "selected"
+
+
+def _reject_reason(status: str, reason: str, *extra: str, **kwargs: Any) -> SelectionResult:
+    reasons = tuple(dict.fromkeys((reason,) + extra))
+    base = dict(
+        status=status, reason=reason, reasons=reasons, route=None,
+        grid_version=None, selection_ds=SELECTION_DS,
+        selection_definition=SELECTION_DEFINITION, E=None, law=None,
+        complete_knots=(), incomplete_knots=(),
+        incomplete_missing_bins=(), source_missing_bins=(),
+        source_invalid_bins=(), n_candidates=0, rms_db=None, max_abs_db=None,
+        rms_rounded=None, max_abs_rounded=None, edge_status=None,
+        bracket_low=None, bracket_high=None, bracket_weight=None,
+        winner_kind=None, candidates=(), production_fallback=True,
+    )
+    base.update(kwargs)
+    return SelectionResult(**base)
+
+
+def _validate_int(value: Any, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise DenseSelectorError(f"{label} must be an integer")
+    return int(value)
+
+
+def _validate_grid(grid: Any) -> tuple[str | None, str | None]:
+    if not isinstance(grid, NeutralGrid):
+        return None, "malformed_grid"
+    if grid.route not in ROUTE_GRID_SPECS:
+        return None, "unsupported_route"
+    spec = ROUTE_GRID_SPECS[grid.route]
+    if grid.grid_version != spec["grid_version"]:
+        return None, "grid_version_mismatch"
+    if grid.ds != SELECTION_DS:
+        return None, "unsupported_selection_ds"
+    if grid.definition != SELECTION_DEFINITION:
+        return None, "unsupported_selection_definition"
+    seen: set[int] = set()
+    for knot in grid.knots:
+        if not isinstance(knot, NeutralKnot):
+            return None, "malformed_grid"
+        if isinstance(knot.gain, bool) or not isinstance(knot.gain, int):
+            return None, "malformed_grid"
+        if knot.gain in seen:
+            return None, "duplicate_grid_gain"
+        seen.add(knot.gain)
+        if len(knot.values) != KNEE_COUNT:
+            return None, "malformed_grid_knot_width"
+    if not grid.knots:
+        return None, "empty_neutral_grid"
+    return grid.route, None
+
+
+def _validate_source_points(points: Any) -> tuple[dict[int, SourceKnee] | None, str | None]:
+    if isinstance(points, Mapping):
+        raw = list(points.values())
+    elif isinstance(points, (str, bytes, bytearray)):
+        return None, "malformed_source_knees"
+    else:
+        try:
+            raw = list(points)
+        except TypeError:
+            return None, "malformed_source_knees"
+    by_k: dict[int, SourceKnee] = {}
+    for item in raw:
+        if not isinstance(item, SourceKnee):
+            return None, "malformed_source_knees"
+        if isinstance(item.k, bool) or not isinstance(item.k, int):
+            return None, "malformed_source_knees"
+        if item.k not in KNEE_BINS:
+            return None, "unexpected_source_knee_bin"
+        if item.k in by_k:
+            return None, "duplicate_source_knee_bin"
+        if isinstance(item.hz, bool) or not isinstance(item.hz, (int, float)):
+            return None, "malformed_source_knee_hz"
+        if float(item.hz) != float(item.k * BIN_HZ):
+            return None, "wrong_source_knee_frequency"
+        if not isinstance(item.status, str):
+            return None, "malformed_source_knees"
+        if item.knee_dbfs is not None:
+            if isinstance(item.knee_dbfs, bool) or not isinstance(item.knee_dbfs, (int, float)):
+                return None, "malformed_source_knee_value"
+            if not math.isfinite(float(item.knee_dbfs)):
+                return None, "nonfinite_source_knee_value"
+        by_k[item.k] = item
+    return by_k, None
+
+
+def _knee_refusal_details(by_k: Mapping[int, SourceKnee]
+                          ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[str, ...]]:
+    missing: list[int] = []
+    invalid: list[int] = []
+    reasons: list[str] = []
+    for k in KNEE_BINS:
+        item = by_k.get(k)
+        if item is None:
+            missing.append(k)
+            continue
+        if not item.ok:
+            invalid.append(k)
+            reasons.append(item.reason or item.status or "invalid_source_knee")
+    if missing:
+        reasons.append("missing_source_knee")
+    if invalid:
+        reasons.append("invalid_source_knee")
+    return tuple(missing), tuple(invalid), tuple(dict.fromkeys(reasons))
+
+
+def _round_half_up(x: Fraction) -> int:
+    if not isinstance(x, Fraction):
+        raise DenseSelectorError("half-up rounding requires an exact Fraction")
+    if x < 0:
+        # Symmetric nearest-half-up (ties away from zero) for completeness; the frozen law inputs
+        # are non-negative in its validated domain.
+        return -int((-x + Fraction(1, 2)) // 1)
+    return int((x + Fraction(1, 2)) // 1)
+
+
+def round_half_up_fraction(value: Fraction) -> int:
+    """Exact rational nearest integer, ties away from zero (half-up for >=0)."""
+    return _round_half_up(value)
+
+
+def measured_alternative_shift_db(ds: int) -> Fraction:
+    """Task 85A measured piecewise DS shift, sensitivity check ONLY.
+
+    Not a production law and never used by :func:`effective_law` or selection.
+    Linear interpolation over the frozen 85A piecewise nodes, with explicit
+    refusal outside 8192..16383.
+    """
+    ds_i = _validate_int(ds, "ds")
+    if not (DS_BASE <= ds_i <= DS_MAX):
+        raise DenseSelectorError("DS outside validated 85A piecewise node range 8192..16383")
+    nodes = MEASURED_ALTERNATIVE_DS_NODES
+    for (x0, y0), (x1, y1) in zip(nodes, nodes[1:]):
+        if x0 <= ds_i <= x1:
+            if ds_i == x0:
+                return y0
+            if ds_i == x1:
+                return y1
+            return y0 + Fraction(ds_i - x0, x1 - x0) * (y1 - y0)
+    raise DenseSelectorError("unreachable DS node bracket")
+
+
+def select_effective_gain(grid: NeutralGrid, source_knees: Sequence[SourceKnee] | Mapping[int, SourceKnee]
+                          ) -> SelectionResult:
+    """Deterministically select effective Gain E from frozen observations.
+
+    The selector consumes only the supplied DS 8192 neutral grid and exactly 40
+    valid source knees at k=2..41 (exact k*44100/512 Hz).  It never reads an
+    archived selected Gain.  Missing/invalid NAM support or an incomplete grid
+    yields an explicit refusal with ``production_fallback=True``.
+    """
+    route, grid_reason = _validate_grid(grid)
+    if grid_reason is not None:
+        return _reject_reason("refused", grid_reason,
+                              route=getattr(grid, "route", None),
+                              grid_version=getattr(grid, "grid_version", None))
+    assert route is not None
+    by_k, knee_reason = _validate_source_points(source_knees)
+    if knee_reason is not None or by_k is None:
+        return _reject_reason("refused", knee_reason or "malformed_source_knees",
+                              route=route, grid_version=grid.grid_version)
+    missing_bins, invalid_bins, detail_reasons = _knee_refusal_details(by_k)
+    if missing_bins or invalid_bins:
+        return _reject_reason(
+            "refused", "incomplete_or_invalid_source_knees", *detail_reasons,
+            route=route, grid_version=grid.grid_version,
+            source_missing_bins=missing_bins, source_invalid_bins=invalid_bins,
+        )
+
+    complete: list[int] = []
+    incomplete: list[int] = []
+    incomplete_missing: list[tuple[int, tuple[int, ...]]] = []
+    for knot in sorted(grid.knots, key=lambda k: k.gain):
+        if knot.complete:
+            complete.append(int(knot.gain))
+        else:
+            incomplete.append(int(knot.gain))
+            incomplete_missing.append((int(knot.gain), knot.missing_bins() or KNEE_BINS))
+    per_source_incomplete: tuple[tuple[int, tuple[int, ...]], ...] = tuple(incomplete_missing)
+    if not complete:
+        return _reject_reason(
+            "refused", "no_complete_neutral_knot",
+            route=route, grid_version=grid.grid_version,
+            complete_knots=(), incomplete_knots=tuple(incomplete),
+            incomplete_missing_bins=per_source_incomplete,
+            source_missing_bins=(), source_invalid_bins=(),
+        )
+
+    incomplete_set = set(incomplete)
+    grid_by_gain = {int(k.gain): k for k in grid.knots}
+    nam_values = [float(by_k[k].knee_dbfs) for k in KNEE_BINS]  # validated finite
+
+    candidates: list[tuple[GainCandidate, tuple[float, ...]]] = []
+
+    def add_candidate(gain: int, a: int, b: int, weight: float,
+                      exact: bool) -> None:
+        va = grid_by_gain[a].values
+        vb = grid_by_gain[b].values
+        d: list[float] = []
+        for index in range(KNEE_COUNT):
+            na = va[index]
+            nb = vb[index]
+            if na is None or nb is None:
+                return
+            nv = float(na) if exact else float(na) + weight * (float(nb) - float(na))
+            d.append(nv - nam_values[index])
+        rms = math.sqrt(sum(v * v for v in d) / KNEE_COUNT)
+        mx = max(abs(v) for v in d)
+        candidates.append((GainCandidate(
+            gain=int(gain), rms_db=float(rms), max_abs_db=float(mx),
+            rms_rounded=round(float(rms), TIE_DECIMALS),
+            max_abs_rounded=round(float(mx), TIE_DECIMALS),
+            bracket_low=int(a), bracket_high=int(b),
+            bracket_weight=float(weight), exact_complete_knot=bool(exact),
+        ), tuple(d)))
+
+    for g in complete:
+        add_candidate(g, g, g, 0.0, True)
+
+    # Interpolate only inside adjacent complete pairs that contain no
+    # incomplete grid knot strictly between them.  Exact complete knots are
+    # already retained above and never duplicated by an interpolation.
+    for a, b in zip(complete, complete[1:]):
+        if any(a < x < b for x in incomplete_set):
+            continue
+        for g in range(a + GAIN_STEP, b, GAIN_STEP):
+            weight = (g - a) / float(b - a)
+            add_candidate(g, a, b, weight, False)
+
+    if not candidates:
+        return _reject_reason(
+            "refused", "no_candidate_gain", route=route,
+            grid_version=grid.grid_version, complete_knots=tuple(complete),
+            incomplete_knots=tuple(incomplete),
+            incomplete_missing_bins=per_source_incomplete,
+        )
+
+    candidates.sort(key=lambda item: (
+        item[0].rms_rounded, item[0].max_abs_rounded, item[0].gain))
+    win, _win_d = candidates[0]
+    E = int(win.gain)
+    law = effective_law(E)
+    if not law.within_validated_domain:
+        return _reject_reason(
+            "refused", "law_domain_unvalidated", route=route,
+            grid_version=grid.grid_version, complete_knots=tuple(complete),
+            incomplete_knots=tuple(incomplete),
+            incomplete_missing_bins=per_source_incomplete,
+            n_candidates=len(candidates),
+            candidates=tuple(c for c, _ in candidates),
+        )
+    gmin, gmax = min(complete), max(complete)
+    if gmin == E:
+        edge = "lower_edge"
+    elif gmax == E:
+        edge = "upper_edge"
+    else:
+        edge = "inside"
+    return SelectionResult(
+        status="selected", reason=None, reasons=(), route=route,
+        grid_version=grid.grid_version, selection_ds=SELECTION_DS,
+        selection_definition=SELECTION_DEFINITION, E=E, law=law,
+        complete_knots=tuple(complete), incomplete_knots=tuple(incomplete),
+        incomplete_missing_bins=per_source_incomplete,
+        source_missing_bins=(), source_invalid_bins=(),
+        n_candidates=len(candidates), rms_db=win.rms_db,
+        max_abs_db=win.max_abs_db, rms_rounded=win.rms_rounded,
+        max_abs_rounded=win.max_abs_rounded, edge_status=edge,
+        bracket_low=win.bracket_low, bracket_high=win.bracket_high,
+        bracket_weight=win.bracket_weight,
+        winner_kind="exact_complete_knot" if win.exact_complete_knot
+        else "interpolated_between_complete_knots",
+        candidates=tuple(c for c, _ in candidates),
+        production_fallback=False,
+    )
+
+
+def select_and_link(grid: NeutralGrid, source_knees: Sequence[SourceKnee] | Mapping[int, SourceKnee]
+                    ) -> SelectionResult:
+    """Selector that always attaches the frozen law result to a winner.
+
+    Kept as a separate named entry point so callers cannot accidentally treat
+    selection as permission to extrapolate the law: a selected E outside the
+    validated 2000..15000 domain yields an explicit refusal.
+    """
+    return select_effective_gain(grid, source_knees)
+
+
+
+
+def effective_law(effective_gain: int) -> SelectorLawResult:
+    """Selector law projection computed from the canonical linked law."""
+    try:
+        law = apply_linked_law(effective_gain)
+    except CompositionRefusal as exc:
+        raise DenseSelectorError(str(exc)) from exc
+    return SelectorLawResult(
+        E=law.E, ds=law.ds, written_gain=law.written_gain,
+        shift_target=law.shift_target,
+        actual_shift_estimate=law.actual_shift_estimate,
+        actual_shift_fraction=law.actual_shift_fraction,
+        residual_exact=law.residual_exact,
+        residual_written_minus_12000=law.residual_written_minus_12000,
+        ds_activated=law.ds_activated, ds_saturated=law.ds_saturated,
+        within_validated_domain=law.within_validated_domain,
+    )
+
 
 BANDS: tuple[tuple[str, int, int], ...] = (
     ("low_k2_10", 2, 10),
     ("mid_k11_23", 11, 23),
     ("high_k24_41", 24, 41),
 )
+
+
 BAND_DEFS = BANDS
+
+
 MIN_VALID = 20
-TIE_DECIMALS = dsel.TIE_DECIMALS
-SELECTION_DEFINITION = int(dsel.SELECTION_DEFINITION)
+
+
+TIE_DECIMALS = TIE_DECIMALS
+
+
+SELECTION_DEFINITION = int(SELECTION_DEFINITION)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -404,7 +1111,7 @@ def neutral_grid_from_v2(calibration: Any, route: str) -> NeutralGrid:
     if route not in calibration.routes:
         raise ValueError(f"route {route!r} not present in v2 calibration")
     grid = calibration.routes[route].selection_grid
-    knots: list[dsel.NeutralKnot] = []
+    knots: list[NeutralKnot] = []
     for knot in grid.knots:
         values = tuple(knot.values_dbfs)
         complete = bool(knot.complete and len(values) == KNEE_COUNT
@@ -413,7 +1120,7 @@ def neutral_grid_from_v2(calibration: Any, route: str) -> NeutralGrid:
         if not complete and knot.missing_bins:
             reason = ("missing_neutral_knee_bin_"
                       + "_".join(str(k) for k in knot.missing_bins))
-        knots.append(dsel.NeutralKnot(
+        knots.append(NeutralKnot(
             gain=int(knot.gain), values=values,
             status="ok" if complete else "incomplete", reason=reason))
     return NeutralGrid(route=route, ds=int(grid.ds), definition=int(grid.definition),
@@ -508,8 +1215,8 @@ def select_effective_gain_masked(
         policy = SelectionPolicy()
     if not isinstance(policy, SelectionPolicy):
         raise TypeError("policy must be a SelectionPolicy")
-    route, grid_reason = dsel._validate_grid(grid)
-    by_k, knee_reason = dsel._validate_source_points(source_knees)
+    route, grid_reason = _validate_grid(grid)
+    by_k, knee_reason = _validate_source_points(source_knees)
     if grid_reason is not None:
         base = _masked_result_base(
             getattr(grid, "route", None), getattr(grid, "grid_version", None),
@@ -592,7 +1299,7 @@ def select_effective_gain_masked(
     for a, b in zip(complete, complete[1:]):
         if any(a < x < b for x in incomplete_set):
             continue
-        for gain in range(a + dsel.GAIN_STEP, b, dsel.GAIN_STEP):
+        for gain in range(a + GAIN_STEP, b, GAIN_STEP):
             add_candidate(gain, a, b, (gain - a) / float(b - a), False)
     if not candidates:
         base.update(status="refused", reason="no_candidate_gain",
@@ -605,7 +1312,7 @@ def select_effective_gain_masked(
     win = candidates[0]
     runner = candidates[1] if len(candidates) > 1 else None
     E = int(win.gain)
-    law = dsel.effective_law(E)
+    law = effective_law(E)
     gmin, gmax = min(complete), max(complete)
     edge = "lower_edge" if gmin == E else ("upper_edge" if gmax == E else "inside")
     best_error = MaskedError(
@@ -800,7 +1507,7 @@ def _apply_screen_to_decision(base: dict[str, Any], *, selection: Any,
                               tier: str, limits: OperatingLimits,
                               policy: SelectionPolicy, warnings: tuple[StageWarning, ...]) -> OperatingPointDecision:
     E = int(selection.E)
-    law = selection.law or dsel.effective_law(E)
+    law = selection.law or effective_law(E)
     ok, reason = _screen_law(E, law, limits, policy)
     common = {
         **base,
@@ -876,7 +1583,7 @@ def resolve_operating_point(
         by_k = {int(k.k): k for k in knees}
         # Contradictory explicit validity is already rejected by the source stage.
     else:
-        by_raw, knee_reason = dsel._validate_source_points(observations)
+        by_raw, knee_reason = _validate_source_points(observations)
         if knee_reason is not None or by_raw is None:
             return _refused_operating_point(
                 route=route, grid=grid, reason=knee_reason or "malformed_source_knees",
@@ -896,7 +1603,7 @@ def resolve_operating_point(
 
     complete_evidence = len(valid_bins) == KNEE_COUNT and len(by_k) == KNEE_COUNT
     if complete_evidence:
-        selection = dsel.select_and_link(grid, knees)
+        selection = select_and_link(grid, knees)
         if not selection.selected or selection.E is None:
             impossible = (
                 f"complete evidence was rejected by the selector: {selection.reason}; "
@@ -1070,12 +1777,93 @@ def _refused_operating_point(*, route: str, grid: NeutralGrid, reason: str,
         runner_up_error=None, warnings=(), impossibility=reason,
         clean_evidence=clean_evidence, limits=limits)
 
-
 __all__ = [
-    "BANDS", "BAND_DEFS", "MIN_VALID", "TIE_DECIMALS", "SELECTION_DEFINITION",
-    "OperatingLimits", "SelectionPolicy", "CleanEvidence", "MaskedError",
-    "FrequencyBandSupport", "ConditioningSummary", "MaskedCandidate",
-    "MaskedSelectionResult", "OperatingPointDecision",
-    "neutral_grid_from_v2", "operating_limits_from_v2",
-    "select_effective_gain_masked", "resolve_operating_point",
+    "AMP_UNITS_PER_DB",
+    "BANDS",
+    "BAND_DEFS",
+    "BINARY_RATE_HZ",
+    "BIN_HZ",
+    "CleanEvidence",
+    "ConditioningSummary",
+    "ControlAdjustment",
+    "DELIVERY_MAX_E",
+    "DELIVERY_POLICY",
+    "DS_BASE",
+    "DS_MAX",
+    "DS_SATURATION_START_E",
+    "DenseSelectorError",
+    "FIELD_MAX",
+    "FIELD_MIN",
+    "FIXED_AMP_VOLUME",
+    "FIXED_DEFINITION",
+    "FIXED_RIG_VOLUME",
+    "FrequencyBandSupport",
+    "GAIN_STEP",
+    "GainCandidate",
+    "KNEE_BINS",
+    "KNEE_COUNT",
+    "LAW_DOMAIN_END",
+    "LAW_DOMAIN_START",
+    "LAW_VALIDATED_DOMAIN",
+    "LAW_VERSION",
+    "LawResult",
+    "MEASURED_ALTERNATIVE_DS_NODES",
+    "MIN_VALID",
+    "MaskedCandidate",
+    "MaskedError",
+    "MaskedSelectionResult",
+    "NeutralGrid",
+    "NeutralKnot",
+    "OperatingLimits",
+    "OperatingPointDecision",
+    "ROUNDING",
+    "ROUTE_GRID_SPECS",
+    "SELECTION_DEFINITION",
+    "SELECTION_DS",
+    "SHIFT_GAIN_REFERENCE",
+    "SHIPPED_GATE_PLAYBACK",
+    "SelectionPolicy",
+    "SelectionResult",
+    "SelectorLawResult",
+    "SourceKnee",
+    "TIE_DECIMALS",
+    "UNIT_1408_0_EXPECTED",
+    "apply_linked_law",
+    "delivery_refusal_reason",
+    "effective_law",
+    "measured_alternative_shift_db",
+    "neutral_grid_from_v2",
+    "operating_limits_from_v2",
+    "resolve_operating_point",
+    "round_half_up_fraction",
+    "select_and_link",
+    "select_effective_gain",
+    "select_effective_gain_masked",
 ]
+
+
+# --------------------------------------------------------------------------- delivery policy trace helper
+def delivery_check(route_obj: Any, E: int) -> dict[str, Any] | None:
+    try:
+        law = apply_linked_law(int(E))
+    except CompositionRefusal as exc:
+        return {"status": "refused", "code": exc.code, "detail": exc.detail}
+    law_obj = route_obj.operating_law
+    refusal = delivery_refusal_reason(
+        law,
+        delivery_max_e=int(law_obj.delivery_max_E),
+        ds_saturation_start_e=int(law_obj.ds_saturation_start_E),
+        domain_start=int(law_obj.domain_start),
+        domain_end=int(law_obj.domain_end),
+    )
+    return {
+        "status": "refused" if refusal else "within_delivery_policy",
+        "code": refusal[0] if refusal else None,
+        "detail": refusal[1] if refusal else None,
+        "linked_law": law.to_dict(),
+        "ds_legal_saturation": bool(law.ds_legal_saturation),
+        "ds_saturated": bool(law.ds_saturated),
+        "adjustments": [adj.to_dict() for adj in law.adjustments],
+        "delivery_max_E": int(law_obj.delivery_max_E),
+        "ds_saturation_start_E": int(law_obj.ds_saturation_start_E),
+    }

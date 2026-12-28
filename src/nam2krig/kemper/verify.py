@@ -25,9 +25,7 @@ from ..conversion.errors import CompositionRefusal
 from ..conversion.protection import decode_bank_db, protection_info
 from .metadata import read_instrument, read_metadata
 
-RUNTIME_VERIFICATION_SCOPE = (
-    "structural_parameter_bank_readback_only_not_internal_dsp_clipping"
-)
+from ..contracts import RUNTIME_VERIFICATION_SCOPE
 
 
 def _mismatch(detail: str, **details: Any) -> CompositionRefusal:

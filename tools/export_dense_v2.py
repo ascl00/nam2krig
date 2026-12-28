@@ -88,7 +88,7 @@ def write_asset(spec_path: str | Path, out_path: str | Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--parts", default=None, help="frozen fit/export parts JSON")
-    ap.add_argument("--out", default=str(ROOT / "char" / v2.ASSET_FILENAME))
+    ap.add_argument("--out", default=str(ROOT / "src/nam2krig/calibration/assets" / v2.ASSET_FILENAME))
     ap.add_argument("--check-only", action="store_true",
                     help="verify existing output equals deterministic export without writing")
     args = ap.parse_args(argv)

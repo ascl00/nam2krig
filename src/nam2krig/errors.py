@@ -36,3 +36,47 @@ class RefusedSilently(Refusal):
     The guard/class envelope path used to `return 2` from inside the pipeline after
     writing its own refusal file; the attempt loop re-raises instead of returning, so
     the CLI wrapper must not print another REFUSED line for it."""
+
+
+class PipelineIOError(RuntimeError):
+    """An I/O failure during acquisition, composition or publication."""
+
+    def __init__(self, message: str, *, cause: str | None = None):
+        super().__init__(message)
+        self.detail = message
+        self.cause = cause
+
+
+class CompositionRefusal(RuntimeError):
+    """A terminal, user-visible refusal with a stable code and stage."""
+
+    def __init__(self, code: str, *,
+                 stage: str = "composition",
+                 detail: str | None = None,
+                 cause: str | None = None,
+                 details=None,
+                 warnings: tuple = ()) -> None:
+        self.code = str(code)
+        self.stage = str(stage)
+        self.cause = None if cause is None else str(cause)
+        self.details = dict(details or {})
+        self.warnings = tuple(warnings)
+        text = detail or self.code
+        if cause and cause not in text:
+            text = f"{text}: {cause}"
+        self.detail = text
+        super().__init__(f"{self.code}: {text}")
+
+    def as_dict(self) -> dict:
+        from .conversion.warnings import warning_to_dict
+
+        return {
+            "status": "refused",
+            "code": self.code,
+            "stage": self.stage,
+            "detail": self.detail,
+            "cause": self.cause,
+            "details": dict(self.details),
+            "warnings": [warning_to_dict(w) if not isinstance(w, dict) else w
+                         for w in self.warnings],
+        }

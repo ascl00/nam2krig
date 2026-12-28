@@ -31,9 +31,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, is_dataclass
 from fractions import Fraction
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 CONTRACT_VERSION = "93a-stage-contracts/1"
 STAGES = (
@@ -81,6 +82,9 @@ DENSE_MEASUREMENT_PROTOCOL_SHA256 = (
 DENSE_V2_PROTOCOL_SHA256 = DENSE_MEASUREMENT_PROTOCOL_SHA256
 
 RECORD_CEILING_DB = 42.0
+RUNTIME_VERIFICATION_SCOPE = (
+    "structural_parameter_bank_readback_only_not_internal_dsp_clipping"
+)
 PROTECTION_PEAK_LIMIT_DB = 26.0
 SHIPPING_UPPER_CAP_FREQUENCY_HZ = 11000.0
 SHIPPING_UPPER_CAP_LIMIT_DB = 26.0
@@ -184,7 +188,7 @@ def _bin_tuple(values: Any, label: str, *, allowable: Iterable[int] = range(BIN_
     return tuple(out)
 
 
-def _check_warning(warning: "Warning", *, stage: str | None = None) -> None:
+def _check_warning(warning: Warning, *, stage: str | None = None) -> None:
     if not isinstance(warning, Warning):
         raise ContractError("warnings must be Warning records")
     warning.validate()
@@ -194,7 +198,7 @@ def _check_warning(warning: "Warning", *, stage: str | None = None) -> None:
         )
 
 
-def _check_warnings(warnings: Any, *, stage: str | None = None) -> tuple["Warning", ...]:
+def _check_warnings(warnings: Any, *, stage: str | None = None) -> tuple[Warning, ...]:
     if isinstance(warnings, (str, bytes)) or not isinstance(warnings, (list, tuple)):
         raise ContractError("warnings must be an ordered sequence")
     out = tuple(warnings)
@@ -787,12 +791,11 @@ class PredictedResponseContract:
                 raise ContractError("missing calibration must not carry an asset digest")
         if self.missing_calibration and self.asset_sha256 is not None:
             raise ContractError("missing calibration must not carry an asset digest")
-        if self.status == "supported":
-            if self.out_of_domain or self.missing_calibration:
-                raise ContractError("supported status cannot be out_of_domain/missing_calibration")
-        if self.status == "out_of_domain_boundary_evaluation":
-            if not self.out_of_domain or self.missing_calibration:
-                raise ContractError("boundary evaluation status requires out_of_domain=True")
+        if self.status == "supported" and (self.out_of_domain or self.missing_calibration):
+            raise ContractError("supported status cannot be out_of_domain/missing_calibration")
+        if self.status == "out_of_domain_boundary_evaluation" and (
+                not self.out_of_domain or self.missing_calibration):
+            raise ContractError("boundary evaluation status requires out_of_domain=True")
         if self.requested_route != self.evaluated_route:
             raise ContractError("evaluation must stay on the requested physical route")
         _require_hex64(self.protocol_sha256, "protocol_sha256")
@@ -804,9 +807,9 @@ class PredictedResponseContract:
             and self.predicted_delta_256_db is not None
             and self.predicted_response_256_db is not None
         )
-        if self.status in ("supported", "out_of_domain_boundary_evaluation"):
-            if not vectors_present:
-                raise ContractError("supported prediction requires all three 256-bin arrays")
+        if (self.status in ("supported", "out_of_domain_boundary_evaluation")
+                and not vectors_present):
+            raise ContractError("supported prediction requires all three 256-bin arrays")
         if vectors_present:
             base = _vector(self.neutral_base_256_db, BIN_COUNT, "neutral_base_256_db")
             delta = _vector(self.predicted_delta_256_db, BIN_COUNT, "predicted_delta_256_db")
@@ -849,7 +852,6 @@ class PredictedResponseContract:
             if not isinstance(weight, MixWeight):
                 raise ContractError("mixture_weights must contain MixWeight records")
             weight.validate()
-        total = sum(w.weight for w in weights) if weights else 0.0
         declared = self.mixture_weight_sum
         if weights:
             if declared is None:
@@ -1225,6 +1227,7 @@ __all__ = [
     "SHIFT_GAIN_REFERENCE", "DS_BASE", "DS_MAX", "DS_SATURATION_START_E",
     "FIXED_DEFINITION", "FIXED_AMP_VOLUME", "FIXED_RIG_VOLUME",
     "SHIPPED_GATE_PLAYBACK", "UNIT_1408_0_EXPECTED", "ROUTE_CONTROLS",
+    "RUNTIME_VERIFICATION_SCOPE",
     "C80_SHA256", "DI_SHA256", "PROBE_SHA256", "TABLE_SHA256",
     "DENSE_V2_SHA256", "DENSE_MEASUREMENT_PROTOCOL_SHA256",
     "DENSE_V2_PROTOCOL_SHA256", "RECORD_CEILING_DB", "PROTECTION_PEAK_LIMIT_DB",

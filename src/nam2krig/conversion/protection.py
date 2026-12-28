@@ -23,7 +23,8 @@ from typing import Any
 
 from .. import build_rig as br
 from .errors import CompositionRefusal
-from .record import BIN_COUNT, BIN_HZ, CLEAN_OFFSETS, compose_record_curve
+from .contracts import CompositionInputs
+from .record import BIN_COUNT, BIN_HZ, CLEAN_OFFSETS, compose_record_curve, validate_spectrum
 
 PROTECTION_PEAK_LIMIT_DB = 26.0
 REPRESENTATION_CEILING_DB = 42.0
@@ -428,3 +429,48 @@ __all__ = [
     "protection_info",
     "record_peak_db",
 ]
+
+
+# --------------------------------------------------------------------------- drive input validation
+def validate_drive_input(inputs: CompositionInputs) -> tuple[list[float], dict[str, Any]]:
+    drive = inputs.drive
+    if drive is None or drive.status != "supported":
+        raise CompositionRefusal(
+            "no_computable_estimate", stage="drive",
+            detail="the pre-amp drive estimate is unavailable or unsupported",
+            details={"reason": getattr(drive, "reason", None)})
+    if drive.requested_drive_db is None:
+        raise CompositionRefusal("no_computable_estimate", stage="drive",
+                                 detail="the requested drive vector is missing")
+    try:
+        requested = list(validate_spectrum(drive.requested_drive_db, "requested_drive_db"))
+    except CompositionRefusal as exc:
+        raise CompositionRefusal("invalid_drive", stage="drive",
+                                 detail=exc.detail, cause=exc.cause) from exc
+    encoded = encode_drive_bank(requested)
+    if encoded is None:
+        raise CompositionRefusal(
+            "drive_encoding_error", stage="drive",
+            detail="requested drive does not encode/quantise in the 0x11 bank")
+    if getattr(drive, "block_sha256", None) is not None:
+        computed_block_sha = hashlib.sha256(encoded["block"]).hexdigest()
+        if str(drive.block_sha256).lower() != computed_block_sha:
+            raise CompositionRefusal(
+                "decoded_drive_mismatch", stage="drive",
+                detail="supplied drive block digest differs from the shipping codec encoding",
+                details={"supplied": drive.block_sha256, "computed": computed_block_sha})
+    if drive.decoded_drive_db is not None:
+        try:
+            supplied_decoded = list(validate_spectrum(drive.decoded_drive_db,
+                                                      "decoded_drive_db"))
+        except CompositionRefusal as exc:
+            raise CompositionRefusal("inconsistent_drive_contract", stage="drive",
+                                     detail=exc.detail) from exc
+        worst = max(abs(encoded["decoded_db"][k] - supplied_decoded[k])
+                    for k in range(BIN_COUNT))
+        if worst > 1.0e-9:
+            raise CompositionRefusal(
+                "inconsistent_drive_contract", stage="drive",
+                detail="supplied decoded drive differs from the codec decode of the requested drive",
+                details={"max_abs_diff": worst})
+    return requested, encoded

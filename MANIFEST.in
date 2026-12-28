@@ -1,0 +1,8 @@
+include README.md LICENSE
+recursive-include docs *.md
+recursive-include src/nam2krig/calibration/assets *.json *.kpreset *.wav
+include nam_to_krig.py fetch_reference_di.py fixtures/README.md
+include fixtures/cabs/synthetic-flat-control.kpreset
+recursive-include tools *.py *.json
+recursive-include tests *.py *.json
+include tests/data/controlled_di.wav

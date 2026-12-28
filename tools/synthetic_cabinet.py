@@ -475,7 +475,8 @@ def generate_preset(manifest_path, out_dir, defaults_path=None) -> dict:
     out_dir = pathlib.Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if defaults_path is None:
-        defaults_path = pathlib.Path(__file__).resolve().parents[1] / "char" / "rig_defaults.json"
+        defaults_path = (pathlib.Path(__file__).resolve().parents[1] / "src" /
+                         "nam2krig" / "calibration" / "assets" / "rig_defaults.json")
     defaults_path = pathlib.Path(defaults_path)
     defaults = read_json(defaults_path)
 

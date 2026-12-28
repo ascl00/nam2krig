@@ -2,8 +2,8 @@
 """Shared frozen records and constants for the automatic dense-drive path (task 72).
 
 This module is the single ownership point for the task-72 numeric contracts.  It
-contains no I/O and performs no work on import.  The pure predictor/loader lives
-in :mod:`nam2krig.dense_prediction`; the private research tree and native
+contains no I/O and performs no work on import.  The calibration loader lives in
+:mod:`nam2krig.calibration.loader`; the private research tree and native
 renderer are never imported here.
 
 Conventions
@@ -94,29 +94,6 @@ FEATURE_ORDER = dense_feature_order()
 
 
 # --------------------------------------------------------------------------- records
-@dataclass(frozen=True, kw_only=True)
-class DenseSettings:
-    """Invariant effective settings for one cell and linked integer Gain.
-
-    ``neutral_settings_fingerprint`` is a digest of the DSP-relevant invariant
-    parameters and the two cab banks (``0x31``/``0x41``); it excludes mutable
-    metadata, the record bank, the drive bank, Gain and the amp/rig volumes.
-    Gain and nominal volumes are carried explicitly and checked separately.
-    """
-
-    cell: str
-    gain: int
-    ds: int
-    definition: int
-    c80_sha256: str
-    neutral_settings_fingerprint: str
-    amp_volume: int
-    rig_volume: int
-
-    @property
-    def c80_digest(self) -> str:
-        """Alias matching the design table's "C80 digest" wording."""
-        return self.c80_sha256
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -154,252 +131,6 @@ class DenseMeasurement:
     source_digest: str
     core_digest: str
     cache_provenance: Mapping[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True, kw_only=True)
-class DenseSupportLimits:
-    """Inclusive per-knot training-support bounds (C2).
-
-    * ``min_db``/``max_db``: per decoded input coordinate for bins 2..41.
-    * ``max_abs_first_difference_db``: maximum absolute consecutive difference
-      of the decoded 256-bin drive vector, including the stock boundaries and
-      the tapered bins 42..47.
-    * ``max_l2_norm_db``: maximum L2 norm of the 40 decoded input values.
-    """
-
-    min_db: tuple[float, ...]
-    max_db: tuple[float, ...]
-    max_abs_first_difference_db: float
-    max_l2_norm_db: float
-    tolerance_db: float = SUPPORT_TOLERANCE_DB
-
-
-@dataclass(frozen=True, kw_only=True)
-class DenseKnot:
-    """One calibrated Gain knot for one cell.
-
-    ``knees_dbfs`` holds the 40 stock/neutral knee estimates for bins 2..41;
-    ``valid_mask`` marks which coordinates are scientifically valid.  A
-    ``False`` mask entry has ``knees_dbfs[j] is None`` or a recorded-but-invalid
-    number, and any required invalid coordinate makes the whole rig fall back.
-    ``weights`` has shape 119x256 (feature-major: ``weights[j][bin]``).
-    """
-
-    gain: int
-    knees_dbfs: tuple[float | None, ...]
-    valid_mask: tuple[bool, ...]
-    weights: tuple[tuple[float, ...], ...]
-    support: DenseSupportLimits
-
-
-@dataclass(frozen=True, kw_only=True)
-class DenseCell:
-    """One calibrated cell: invariant settings plus ascending Gain knots."""
-
-    name: str
-    settings_fingerprint: str
-    ds: int
-    definition: int
-    amp_volume: int
-    rig_volume: int
-    knots: tuple[DenseKnot, ...]
-
-    def knot(self, gain: int) -> DenseKnot | None:
-        return next((k for k in self.knots if k.gain == gain), None)
-
-
-@dataclass(frozen=True, kw_only=True)
-class DenseCalibration:
-    """Validated immutable dense calibration asset.
-
-    ``asset_sha256`` is the SHA-256 of the exact canonical asset bytes and is
-    deliberately not stored inside the asset itself.
-    """
-
-    schema: str
-    asset_version: str
-    binary_rate_hz: int
-    nam_rate_hz: int
-    bins: int
-    knee_bins: tuple[int, ...]
-    taper_bins: tuple[int, ...]
-    feature_scale_db: float
-    feature_order: tuple[str, ...]
-    support_tolerance_db: float
-    protocol_sha256: str
-    table_sha256: str
-    c80_sha256: str
-    di_sha256: str
-    cells: Mapping[str, DenseCell]
-    asset_sha256: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class GainBracket:
-    """Gain bracket and interpolation weight actually used.
-
-    At an exact knot ``low_gain == high_gain == gain``, ``weight == 0.0`` and
-    ``exact_gain is True``.  Otherwise ``weight = (gain - low) / (high - low)``.
-    """
-
-    low_gain: int
-    high_gain: int
-    weight: float
-    exact_gain: bool
-
-    @property
-    def t(self) -> float:
-        return self.weight
-
-
-@dataclass(frozen=True, kw_only=True)
-class SupportCheck:
-    """Result of checking one used knot's support limits against decoded drive."""
-
-    knot_gain: int
-    passed: bool
-    reason: str | None
-    first_failing_coordinate: int | None
-    actual_value: float | None
-    limit_value: float | None
-    actual_max_abs_first_difference_db: float
-    actual_l2_norm_db: float
-
-
-@dataclass(frozen=True, kw_only=True)
-class NeutralPrediction:
-    """Result of :func:`nam2krig.dense_prediction.predict_neutral`.
-
-    ``status`` is ``"supported"`` or ``"unsupported"``.  ``neutral_knees_dbfs``
-    is always a 40-tuple (bins 2..41) with ``None`` for unavailable values;
-    only a supported result has all 40 finite values.  No filling or zero
-    substitution is ever performed.
-    """
-
-    status: str
-    reason: str | None
-    reasons: tuple[str, ...]
-    usable: bool
-    cell: str | None
-    gain: int | None
-    bracket: GainBracket | None
-    neutral_knees_dbfs: tuple[float | None, ...]
-    first_failing_coordinate: int | None
-    used_knot_gains: tuple[int, ...]
-    settings_fingerprint: str | None
-    asset_sha256: str
-    asset_version: str
-    schema: str
-
-    @property
-    def supported(self) -> bool:
-        return self.usable
-
-    @property
-    def neutral_knees(self) -> tuple[float | None, ...]:
-        return self.neutral_knees_dbfs
-
-
-@dataclass(frozen=True, kw_only=True)
-class DriveBuild:
-    """Result of :func:`nam2krig.dense_prediction.build_drive`.
-
-    ``requested_drive_db`` is the 256-bin requested vector before the shipping
-    0x11 codec: stock zero on bins 0, 1 and 48..255, the 40 measured drive
-    values on bins 2..41, and the deterministic half-cosine continuation on
-    bins 42..47.  The evaluator's flat prediction consumes the *decoded* drive,
-    never this requested vector.
-    """
-
-    status: str
-    reason: str | None
-    reasons: tuple[str, ...]
-    usable: bool
-    requested_drive_db: tuple[float, ...] | None
-    drive_bins_db: tuple[float, ...] | None
-    taper_db: tuple[float, ...] | None
-    neutral_knees_dbfs: tuple[float | None, ...]
-    nam_knees_dbfs: tuple[float | None, ...]
-    first_failing_k: int | None
-    taper_provenance: Mapping[str, Any]
-
-    @property
-    def supported(self) -> bool:
-        return self.usable
-
-    @property
-    def requested_drive(self) -> tuple[float, ...] | None:
-        return self.requested_drive_db
-
-
-@dataclass(frozen=True, kw_only=True)
-class DensePrediction:
-    """Result of :func:`nam2krig.dense_prediction.predict_flat`.
-
-    ``status`` is ``"supported"`` or ``"unsupported"``.  Unavailable fields are
-    explicit ``None`` (never NaN): ``predict_flat`` does not receive the
-    requested drive or neutral knees, so those context fields remain ``None``.
-    ``flat_change_db`` is the predicted 256-bin change to add to the stock flat
-    baseline, with exact zero identity at zero decoded drive.
-    """
-
-    status: str
-    reason: str | None
-    reasons: tuple[str, ...]
-    usable: bool
-    settings: DenseSettings | None
-    cell: str | None
-    gain: int | None
-    bracket: GainBracket | None
-    neutral_knees_dbfs: tuple[float | None, ...] | None
-    requested_drive_db: tuple[float, ...] | None
-    decoded_drive_db: tuple[float, ...] | None
-    support_checks: tuple[SupportCheck, ...]
-    first_failing_coordinate: int | None
-    flat_change_db: tuple[float, ...] | None
-    feature_vector: tuple[float, ...] | None
-    asset_sha256: str
-    asset_version: str
-    schema: str
-
-    @property
-    def supported(self) -> bool:
-        return self.usable
-
-    @property
-    def flat_changes(self) -> tuple[float, ...] | None:
-        return self.flat_change_db
-
-    @property
-    def flat_changes_db(self) -> tuple[float, ...] | None:
-        return self.flat_change_db
-
-    @property
-    def predicted_flat_change_db(self) -> tuple[float, ...] | None:
-        return self.flat_change_db
-
-    @property
-    def decoded_drive(self) -> tuple[float, ...] | None:
-        return self.decoded_drive_db
-
-
-@dataclass(frozen=True, kw_only=True)
-class DenseDecision:
-    """Original or replacement Selected plus serialisable trace/readback.
-
-    No DSP work or report formatting is performed here.  ``original`` and
-    ``replacement`` are the unmodified/replaced ``Selected`` objects (or test
-    doubles); ``replacement is original`` marks an unchanged outcome.
-    """
-
-    original: Any
-    replacement: Any
-    trace: Mapping[str, Any]
-    expected_readback: Mapping[str, Any]
-
-    @property
-    def applied(self) -> bool:
-        return self.replacement is not self.original
 
 
 # --------------------------------------------------------------------------- settings fingerprint
@@ -487,8 +218,6 @@ def neutral_settings_fingerprint(
 
 
 __all__ = [
-    "SCHEMA",
-    "ASSET_VERSION",
     "BINARY_RATE_HZ",
     "NAM_RATE_HZ",
     "BIN_COUNT",
@@ -499,28 +228,15 @@ __all__ = [
     "TAPER_SPAN",
     "FEATURE_SCALE_DB",
     "FEATURE_COUNT",
-    "FEATURE_ORDER",
     "SUPPORT_TOLERANCE_DB",
     "TABLE_SHA256",
     "C80_SHA256",
     "DI_SHA256",
     "VALID_KNEE_STATUSES",
-    "ALLOWED_CELLS",
     "DenseIntegrityError",
     "DenseCalibrationError",
-    "DenseSettings",
     "KneePoint",
     "DenseMeasurement",
-    "DenseSupportLimits",
-    "DenseKnot",
-    "DenseCell",
-    "DenseCalibration",
-    "GainBracket",
-    "SupportCheck",
-    "NeutralPrediction",
-    "DriveBuild",
-    "DensePrediction",
-    "DenseDecision",
     "dense_feature_order",
     "neutral_settings_fingerprint",
 ]

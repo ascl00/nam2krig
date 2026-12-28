@@ -15,15 +15,15 @@ dependencies = ["numpy"]
 Repository = "https://github.com/ascl00/nam2krig"
 
 [project.scripts]
-nam2krig = "nam2krig.single_cell_cli:main"
+nam2krig = "nam2krig.cli:main"
 
 [tool.setuptools]
-packages = ["nam2krig", "nam2krig.measure", "nam2krig.conversion", "nam2krig.kemper", "nam2krig.calibration_assets", "tonekemper", "nam2krig.drive_data"]
-package-dir = {"" = "src", "nam2krig.drive_data" = "char"}
+packages = ["nam2krig", "nam2krig.measure", "nam2krig.conversion", "nam2krig.kemper", "nam2krig.calibration", "nam2krig.calibration.assets", "tonekemper"]
+package-dir = {"" = "src"}
 
 [tool.setuptools.package-data]
-"nam2krig.drive_data" = ["drive_correction_v1.json", "dense_drive_v1.json", "dense_drive_v2.json", "table.json", "rig_defaults.json", "direct_rig_assets_v1.json"]
-"nam2krig.calibration_assets" = ["dense_predictor_v1.json", "synthetic-generic-4x12-v1.kpreset"]
+"nam2krig.calibration" = ["assets/*.json", "assets/*.kpreset", "assets/probe.wav"]
+"nam2krig.calibration.assets" = ["*.json", "*.kpreset", "probe.wav"]
 
 [tool.pytest.ini_options]
 # Bare `python -m pytest` must not wander into the ignored out/research/ tree.

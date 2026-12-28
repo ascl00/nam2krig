@@ -1,0 +1,154 @@
+{
+  "c80_cli_normal": {
+    "exit_code": 0,
+    "files": [
+      "cli.krig",
+      "cli.krig.json"
+    ],
+    "kind": "cli",
+    "output": "built <ROOT>/C80/<OUT> sha256=ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3 warnings=0 diagnostics=0\n",
+    "report_sha256": "d6f49bf77604ca8bad602db9878cd2cc2ef92e341fcd0f463f9709a4ce53eab6",
+    "rig_sha256": "ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3",
+    "route": "C80"
+  },
+  "c80_cli_refusal": {
+    "exit_code": 2,
+    "files": [
+      "cli_refuse.krig.json"
+    ],
+    "kind": "cli",
+    "output": "REFUSED [operating_point/no_valid_source_knees_and_no_positive_clean_evidence]: all 40 coordinates k=2..41 are unmeasured (no valid source knees); cannot constrain effective Gain or a frequency-dependent drive shape; a clean source needs positive clean evidence and a missing knee alone never establishes a clean response\nWARNING [incomplete_inferred_drive]: Incomplete source evidence at k=2..41 (172.27..3531.45 Hz): source knee evidence incomplete (reliable points 0/40); operating point refused rather than assuming missing bands; ambiguous breakup onset remains unresolved at k=2..41 (172.27..3531.45 Hz); required bands unmeasured: high_k24_41, low_k2_10, mid_k11_23. Likely consequence: Missing or ambiguous bands are not assumed clean; no drive shape was invented for the refused operating point.\nREFUSED [operating_point/no_valid_source_knees_and_no_positive_clean_evidence]: all 40 coordinates k=2..41 are unmeasured (no valid source knees); cannot constrain effective Gain or a frequency-dependent drive shape; a clean source needs positive clean evidence and a missing knee alone never establishes a clean response\n",
+    "report_sha256": "8cdeb3a9444ac56df3b6a27a2e5e3d3503883ca2bb8ff9a8d0ef44b8565f6bf7",
+    "rig_sha256": null,
+    "route": "C80"
+  },
+  "c80_io_error": {
+    "error_code": "io_error",
+    "exit_code": 1,
+    "files": [
+      "io.krig.json"
+    ],
+    "kind": "error",
+    "report_sha256": "95eaa24d1a4f0ea6467faa3f67c42e00927ef4ef7fbf3859ad254bc9c6580449",
+    "route": "C80",
+    "status": "error"
+  },
+  "c80_normal": {
+    "controls": {
+      "amp_volume": 7160,
+      "definition": 8192,
+      "ds": 8192,
+      "effective_gain": 6000,
+      "gate": 10100,
+      "rig_volume": 8192,
+      "route_controls": [
+        1,
+        1,
+        1
+      ],
+      "unit_1408_0": 1,
+      "written_gain": 6000
+    },
+    "exit_code": 0,
+    "files": [
+      "rig.krig",
+      "rig.krig.json"
+    ],
+    "kind": "success",
+    "operations": [],
+    "report_sha256": "d6f49bf77604ca8bad602db9878cd2cc2ef92e341fcd0f463f9709a4ce53eab6",
+    "rig_bytes": 5696,
+    "rig_sha256": "ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3",
+    "route": "C80",
+    "status": "normal",
+    "warnings": []
+  },
+  "c80_refusal_all_missing": {
+    "exit_code": 2,
+    "files": [
+      "refuse.krig",
+      "refuse.krig.json"
+    ],
+    "kind": "refusal",
+    "preserved_rig_sha256": "5d6fd173174410593e6fdecdd20ebb317b8777dbac4d121ce93842bf60e6263a",
+    "refusal_code": "no_valid_source_knees_and_no_positive_clean_evidence",
+    "report_sha256": "8cdeb3a9444ac56df3b6a27a2e5e3d3503883ca2bb8ff9a8d0ef44b8565f6bf7",
+    "route": "C80",
+    "status": "refused",
+    "warnings": [
+      "partial_knee_evidence_refused",
+      "missing_frequency_band_low_k2_10",
+      "missing_frequency_band_mid_k11_23",
+      "missing_frequency_band_high_k24_41",
+      "unresolved_onset_evidence"
+    ]
+  },
+  "c80_warning_partial": {
+    "controls": {
+      "amp_volume": 7160,
+      "definition": 8192,
+      "ds": 8192,
+      "effective_gain": 6000,
+      "gate": 10100,
+      "rig_volume": 8192,
+      "route_controls": [
+        1,
+        1,
+        1
+      ],
+      "unit_1408_0": 1,
+      "written_gain": 6000
+    },
+    "exit_code": 0,
+    "files": [
+      "warn.krig",
+      "warn.krig.json"
+    ],
+    "kind": "warning",
+    "report_sha256": "7fdd0db4c5da0faac3f8640c527888e272c1a6e0ac5e685e012054f747059677",
+    "rig_bytes": 5696,
+    "rig_sha256": "ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3",
+    "route": "C80",
+    "status": "warning",
+    "warnings": [
+      "partial_knee_evidence_selected",
+      "unresolved_onset_evidence",
+      "drive_correction_edge_held_treble",
+      "unresolved_onset_used_for_interpolation"
+    ]
+  },
+  "direct_normal": {
+    "controls": {
+      "amp_volume": 1560,
+      "definition": 8192,
+      "ds": 8192,
+      "effective_gain": 6000,
+      "gate": 10100,
+      "rig_volume": 13653,
+      "route_controls": [
+        1,
+        1,
+        0
+      ],
+      "unit_1408_0": 1,
+      "written_gain": 6000
+    },
+    "exit_code": 0,
+    "files": [
+      "rig.krig",
+      "rig.krig.json"
+    ],
+    "kind": "success",
+    "operations": [
+      "K1",
+      "volume_redistribution",
+      "O1"
+    ],
+    "report_sha256": "391acf7504e7a1b54de5bc4e0ccb1f66fc0d358567563be57eb8a1b86dc4eb75",
+    "rig_bytes": 5614,
+    "rig_sha256": "b6eb78487acf04d85b0e8b11f867d8d80ef3c13bc38963868b15f55d373f0005",
+    "route": "Direct",
+    "status": "normal",
+    "warnings": []
+  }
+}

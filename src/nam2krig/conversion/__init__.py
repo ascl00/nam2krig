@@ -1,157 +1,76 @@
-"""Conversion stages for the single-cell converter (Tasks 93B, 93C, 93D).
+"""Conversion stages for the single-cell converter.
 
-The package combines the frozen 93A-facing stage implementations:
-
-* 93B route, partial-evidence operating point and drive inference;
-* 93C validated predictor asset loader and 92I response predictor;
-* 93D composition, protection and independent rig read-back.
-
-The frozen public stage contracts live in :mod:`nam2krig.contracts`; the
-private composition stage types live in :mod:`nam2krig.conversion.contracts`.
+Submodules are imported lazily by package-level name so importing a leaf stage
+does not pull in the composition/CLI layers (and avoids circular imports).
 """
-
 from __future__ import annotations
 
-from .cabinet import (
-    CabinetAssets,
-    RouteDecision,
-    RouteRequest,
-    SourceRouteEvidence,
-    resolve_route,
-)
-from .operating_point import (
-    BAND_DEFS,
-    CleanEvidence,
-    ConditioningSummary,
-    FrequencyBandSupport,
-    MaskedError,
-    MaskedSelectionResult,
-    OperatingLimits,
-    OperatingPointDecision,
-    SelectionPolicy,
-    neutral_grid_from_v2,
-    operating_limits_from_v2,
-    resolve_operating_point,
-    select_effective_gain_masked,
-)
-from .drive import (
-    DRIVE_PROPOSAL_STATUS,
-    DriveInferenceResult,
-    build_drive_with_inferred_corrections,
-)
-from .contract_adapter import (
-    drive_to_contract,
-    observations_to_contract,
-    operating_point_refusal,
-    operating_point_to_contract,
-    route_to_contract,
-    warning_to_contract,
-    warnings_to_contracts,
-)
-from .loader import (
-    DensePredictorAsset,
-    DensePredictorKnot,
-    DensePredictorRoute,
-    PredictorCalibrationError,
-    PredictorCalibrationMissingError,
-    load_packaged_predictor_asset,
-    load_predictor_asset,
-    load_predictor_asset_bytes,
-    validate_predictor_asset,
-)
-from .predictor import (
-    PredictionResult,
-    PredictionRequest,
-    RequestedCoordinates,
-    EvaluatedCoordinates,
-    make_prediction_request,
-    predict_delta,
-)
-from .a_adapter import compose_a_contracts
-from .composition import (
-    CompositionOutcome,
-    compose,
-    refusal_to_outcome_contract,
-)
-from .errors import CompositionRefusal
-from .contracts import (
-    CabinetSpec,
-    CompositionInputs,
-    DriveContract,
-    ExplicitRequest,
-    ModelContract,
-    OperatingPointContract,
-    PredictionContract,
-    RailObservation,
-    RigAssets,
-    RigMetadata,
-    RouteContract,
-)
-from .warnings import coerce_warning, warning_to_dict
+import importlib
 
-__all__ = [
-    # 93B
-    "CabinetAssets",
-    "RouteDecision",
-    "RouteRequest",
-    "SourceRouteEvidence",
-    "resolve_route",
-    "BAND_DEFS",
-    "CleanEvidence",
-    "ConditioningSummary",
-    "FrequencyBandSupport",
-    "MaskedError",
-    "MaskedSelectionResult",
-    "OperatingLimits",
-    "OperatingPointDecision",
-    "SelectionPolicy",
-    "neutral_grid_from_v2",
-    "operating_limits_from_v2",
-    "resolve_operating_point",
-    "select_effective_gain_masked",
-    "DRIVE_PROPOSAL_STATUS",
-    "DriveInferenceResult",
-    "build_drive_with_inferred_corrections",
-    "warning_to_contract",
-    "warnings_to_contracts",
-    "route_to_contract",
-    "observations_to_contract",
-    "operating_point_to_contract",
-    "operating_point_refusal",
-    "drive_to_contract",
-    # 93C
-    "DensePredictorAsset",
-    "DensePredictorKnot",
-    "DensePredictorRoute",
-    "PredictorCalibrationError",
-    "PredictorCalibrationMissingError",
-    "load_packaged_predictor_asset",
-    "load_predictor_asset",
-    "load_predictor_asset_bytes",
-    "validate_predictor_asset",
-    "PredictionResult",
-    "PredictionRequest",
-    "RequestedCoordinates",
-    "EvaluatedCoordinates",
-    "make_prediction_request",
-    "predict_delta",
-    # 93D
-    "CabinetSpec",
-    "CompositionRefusal",
-    "CompositionInputs",
-    "CompositionOutcome",
-    "DriveContract",
-    "ExplicitRequest",
-    "ModelContract",
-    "OperatingPointContract",
-    "PredictionContract",
-    "RailObservation",
-    "RigAssets",
-    "RigMetadata",
-    "RouteContract",
-    "coerce_warning",
-    "compose",
-    "compose_a_contracts",
-    "refusal_to_outcome_contract",
-    "warning_to_dict",
-]
+_EXPORTS = {
+    # cabinet / route
+    "CabinetAssets": "cabinet", "RouteDecision": "cabinet",
+    "RouteRequest": "cabinet", "SourceRouteEvidence": "cabinet",
+    "resolve_route": "cabinet",
+    # operating point
+    "BAND_DEFS": "operating_point", "CleanEvidence": "operating_point",
+    "ConditioningSummary": "operating_point",
+    "FrequencyBandSupport": "operating_point", "MaskedError": "operating_point",
+    "MaskedSelectionResult": "operating_point", "OperatingLimits": "operating_point",
+    "OperatingPointDecision": "operating_point", "SelectionPolicy": "operating_point",
+    "neutral_grid_from_v2": "operating_point",
+    "operating_limits_from_v2": "operating_point",
+    "resolve_operating_point": "operating_point",
+    "select_effective_gain_masked": "operating_point",
+    # drive
+    "DRIVE_PROPOSAL_STATUS": "drive", "DriveInferenceResult": "drive",
+    "build_drive_with_inferred_corrections": "drive",
+    # contracts / warnings
+    "CabinetSpec": "contracts", "CompositionInputs": "contracts",
+    "DriveContract": "contracts", "ExplicitRequest": "contracts",
+    "ModelContract": "contracts", "OperatingPointContract": "contracts",
+    "PredictionContract": "contracts", "RailObservation": "contracts",
+    "RigAssets": "contracts", "RigMetadata": "contracts",
+    "RouteContract": "contracts", "CompositionRefusal": "errors",
+    "coerce_warning": "warnings", "warning_to_dict": "warnings",
+    # adapters
+    "warning_to_contract": "contract_adapter",
+    "warnings_to_contracts": "contract_adapter",
+    "route_to_contract": "contract_adapter",
+    "observations_to_contract": "contract_adapter",
+    "operating_point_to_contract": "contract_adapter",
+    "operating_point_refusal": "contract_adapter",
+    "drive_to_contract": "contract_adapter",
+    # predictor / calibration loader (compatibility re-exports)
+    "DensePredictorAsset": "calibration.loader",
+    "DensePredictorKnot": "calibration.loader",
+    "DensePredictorRoute": "calibration.loader",
+    "PredictorCalibrationError": "calibration.loader",
+    "PredictorCalibrationMissingError": "calibration.loader",
+    "load_packaged_predictor_asset": "calibration.loader",
+    "load_predictor_asset": "calibration.loader",
+    "load_predictor_asset_bytes": "calibration.loader",
+    "validate_predictor_asset": "calibration.loader",
+    "PredictionResult": "predictor", "PredictionRequest": "predictor",
+    "RequestedCoordinates": "predictor", "EvaluatedCoordinates": "predictor",
+    "make_prediction_request": "predictor", "predict_delta": "predictor",
+    "CompositionOutcome": "composition", "compose": "composition",
+    "refusal_to_outcome_contract": "composition",
+    "compose_a_contracts": "a_adapter",
+}
+
+__all__ = sorted(_EXPORTS)
+
+
+def __getattr__(name: str):
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(name)
+    if module.startswith("calibration."):
+        import importlib as _il
+        target = _il.import_module("nam2krig." + module)
+    else:
+        target = importlib.import_module(f".{module}", __name__)
+    value = getattr(target, name)
+    globals()[name] = value
+    return value

@@ -47,34 +47,20 @@ elsewhere, move or symlink it to that location.
 python3 fetch_reference_di.py
 ```
 
-This downloads TONE3000’s *Power Thrash - Guitar* and verifies its SHA-256
-against the recording used for calibration. The default validated pipeline
-requires this exact reference recording; a different `--di` file is refused
-with `di_digest_mismatch` rather than silently using incompatible calibration.
+This downloads TONE3000’s *Power Thrash - Guitar*, verifies the 48 kHz
+source and converts it to 44.1 kHz. The converter also checks the exact
+bytes of the converted WAV. Some FFmpeg builds produce a different file
+even when the source hash matches, causing `di_digest_mismatch`.
 
 ## Usage
 
-The default conversion runs the validated single-cell pipeline for both Direct
-and C80 rigs. It needs only the installed command (or the repository-root
-script), a 48 kHz NAM model, the reference DI/probe and the NAM core renderer:
-no strategy flag, service injection, emulator or research data is required.
-Automatic cabinet selection is the default for a cabinet-in source and uses the
-shipped generated C80 cabinet asset.
-
-A complete example with a public cabinet-in model (the
-[Mesa Dual](https://www.tone3000.com/tones/mesa-dual--74661) tone by gotzonxxl,
-model **Mesa 1**) — download the `.nam` from that page, then:
+For example, download **Mesa 1** from the
+[Mesa Dual](https://www.tone3000.com/tones/mesa-dual--74661) capture by
+gotzonxxl and run the following command.
 
 ```sh
-python3 fetch_reference_di.py
-python3 -m pip install -e .     # installs the `nam2krig` console command
 nam2krig --nam "Mesa 1.nam" --out out/mesa1.krig
-# or, from a checkout without installing the script:
-python3 nam_to_krig.py --nam "Mesa 1.nam" --out out/mesa1.krig
 ```
-
-That is the whole distance from a fresh checkout to a playable rig with a
-swappable cabinet, with no private or third-party preset assets.
 
 For a Direct Amp rig instead, pass `--cab off`:
 
@@ -108,16 +94,8 @@ change the classification. `--single-cell` is accepted as a compatible redundant
 spelling of the default. `--strict-rail` refuses a railed source instead of
 warning.
 
-Legacy strategy options (`--dense-drive`, `--no-dense-drive`,
-`--drive-correction`, `--gain`, `--cell`, `--ds`, `--fixed-gain`,
-`--clean-ds`, `--hot-clean`, `--hot-clean-cut`, `--h3-offset-db`,
-`--drive`, `--volume-db`, `--gate`, `--record-json`, `--record-eq-json`,
-`--record-fit`, `--fit-record`, `--strict-envelope`, `--force`,
-`--container`, `--asset-root`, `--cab flat`, custom `--cab-preset`) still
-parse so old command lines fail clearly, but are refused with a structured
-report and exit status 2. There is no silent fallback or runtime rollback to
-the old converter. `--strict-record` is accepted as compatible because the
-single-cell path always refuses a record above the 42 dB bank ceiling.
+The converter refuses incompatible manual controls and legacy strategy
+options. Run `nam2krig --help` for details.
 
 Default stderr shows grouped, actionable warnings (one concise line per issue);
 routine diagnostics remain in the JSON report and are shown with exact values
@@ -137,7 +115,7 @@ warnings, controls, bank digests and runtime verification scope. Use
 the report. A `--work` directory caches source renders and measurements.
 
 See the [converter reference](docs/CONVERTER.md) for the default-path details,
-compatibility decisions, warnings, known limitations and listening results.
+measurements, control selection and verification.
 
 ## Limits
 
@@ -164,11 +142,13 @@ python3 -m pip install -e . pytest
 python3 -m pytest tests/ -q
 ```
 
-Tests that need unavailable fixtures are skipped.
+Tests that need unavailable fixtures are skipped. Pure unit checks live under
+`tests/unit`, deterministic replay under `tests/golden` and controlled
+integration checks under `tests/integration`.
 
 ## Provenance
 
-The rig container is assembled from `char/rig_defaults.json`, which records how
+The rig container is assembled from `src/nam2krig/calibration/assets/rig_defaults.json`, which records how
 each default was obtained (`provenance` in that file): values come from publicly
 distributed rig files parsed with this repository's own reader, or from the
 project's own hardware exports. No Kemper firmware, factory rig, third-party
@@ -176,7 +156,7 @@ cabinet preset or third-party model is bundled; the default synthetic cabinet
 and flat-control assets are generated first-party by this project from a
 sanitized manifest (`tools/synthetic_cabinet.py`), which regenerates the preset
 bytes but does not measure calibration. The characterisation table
-(`char/table.json`) holds measurements made by this project; its cabinet rows
+(`src/nam2krig/calibration/assets/table.json`) holds measurements made by this project; its cabinet rows
 cover the two shipped generated assets by hash. Legacy third-party presets and
 their rows are not shipped.
 

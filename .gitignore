@@ -50,3 +50,4 @@ __pycache__/
 .idea/
 *.egg-info/
 build/
+dist/

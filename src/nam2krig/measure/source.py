@@ -22,14 +22,28 @@ supplies the retry arguments), and never invents a knee or substitutes 220 Hz.
 """
 from __future__ import annotations
 
+from ..request import DEFAULT_DI, NAM_CORE, ROOT
+
+import argparse
+import datetime as dt
+import shutil
+import hashlib
+import json
 import math
+import struct
+import subprocess
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
+
+import numpy as np
 from collections.abc import Callable
 
+from .. import contracts as a
 from ..dense_types import (
-    BINARY_RATE_HZ,
+    BINARY_RATE_HZ, BIN_COUNT,
     BIN_HZ,
     KNEE_BINS as _DT_KNEE_BINS,
     KNEE_COUNT,
@@ -39,7 +53,13 @@ from ..dense_types import (
     DenseMeasurement,
     KneePoint,
 )
+from ..errors import CompositionRefusal, PipelineIOError
 from ..stage_contracts import StageWarning, jsonable
+from . import compression as mc
+from . import renderer as _renderer_mod
+from . import spectrum as _spectrum
+from tonekemper.formats import InspectionError, inspect_file
+from . import renderer as _renderer
 
 NATIVE_RATE_HZ = int(NAM_RATE_HZ)          # 48000
 KEMPER_RATE_HZ = int(BINARY_RATE_HZ)       # 44100
@@ -788,3 +808,499 @@ __all__ = [
     "observations_from_records",
     "ensure_all_attempted",
 ]
+
+
+# --------------------------------------------------------------------------- rail check (source evidence)
+
+
+CACHE_DIR = ROOT / "out" / "nam_check"
+
+
+DEFAULT_RATE = 48000
+
+
+REFERENCE_LEVEL_DB = -20.0
+
+
+ANALYSIS_START_S = 2.0
+
+
+ANALYSIS_STOP_S = 15.0
+
+
+SCHEMA = "nam-source-check/1"
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def wav32(path: Path, x: np.ndarray, rate: int) -> None:
+    """Mono 32-bit float WAV (the NAM core's input format)."""
+    payload = np.asarray(x, dtype="<f4").tobytes()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(payload),
+                                 b"WAVE", b"fmt ", 16, 3, 1, rate, rate * 4, 4, 32,
+                                 b"data", len(payload)) + payload)
+
+
+def _run(cmd) -> None:
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"failed {' '.join(map(str, cmd))}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+
+
+def _read_wav(path: Path, rate: int) -> np.ndarray:
+    return np.frombuffer(subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-ar", str(rate), "-ac", "1",
+         "-f", "f64le", "-"]), "<f8")
+
+
+def _nam_rate(nam: Path) -> int:
+    try:
+        info = inspect_file(nam)
+    except (InspectionError, OSError):    # unreadable/uninspectable model: assume the default rate
+        return DEFAULT_RATE
+    return int((info.get("nam") or {}).get("sample_rate") or DEFAULT_RATE)
+
+
+def _window(x: np.ndarray, rate: int) -> np.ndarray:
+    a = np.asarray(x, float)
+    lo = int(round(ANALYSIS_START_S * rate))
+    hi = min(len(a), int(round(ANALYSIS_STOP_S * rate)))
+    seg = a[lo:hi] if hi > lo else a
+    if len(seg) == 0:
+        return seg
+    return seg - float(seg.mean())          # the NAM carries a constant DC offset
+
+
+def _stats(x: np.ndarray, rate: int) -> tuple[float, float, float]:
+    seg = _window(x, rate)
+    if len(seg) == 0:
+        return -240.0, 0.0, 0.0
+    rms = float(np.sqrt(np.mean(seg ** 2)))
+    peak = float(np.max(np.abs(seg)))
+    rms_db = 20.0 * math.log10(max(rms, 1e-12))
+    peak_db = 20.0 * math.log10(max(peak, 1e-12))
+    crest = peak / rms if rms > 0 else 0.0
+    return rms_db, peak_db, crest
+
+
+def measure_pair(nam: Path, di: Path, drop_db: float, level_db: float,
+                 work: Path | None = None, nam_core: Path | None = None) -> dict:
+    """Render twice and return the raw measurements (no decision, no cache).
+
+    `nam_core` is the renderer to use; None keeps this module's default. The
+    converter passes its own resolved path so an override reaches every render.
+    """
+    core = NAM_CORE if nam_core is None else Path(nam_core)
+    if not Path(core).is_file():
+        raise SystemExit(f"NAM core not found: {core}")
+    rate = _nam_rate(nam)
+    work = Path(work) if work is not None else (CACHE_DIR / "_tmp")
+    work.mkdir(parents=True, exist_ok=True)
+    di_x = _read_wav(di, rate)
+    out: dict = {"rate": rate}
+    for tag, extra in (("0", 0.0), ("drop", -abs(float(drop_db)))):
+        gain = 10.0 ** ((float(level_db) + extra) / 20.0)
+        src = work / f"in_{tag}.wav"
+        dst = work / f"out_{tag}.wav"
+        wav32(src, di_x * gain, rate)
+        _run([core, nam, src, dst])
+        y = _read_wav(dst, rate)
+        rms_db, peak_db, crest = _stats(y, rate)
+        out[f"rms_{tag}_db"] = round(rms_db, 6)
+        out[f"peak_{tag}_db"] = round(peak_db, 6)
+        out[f"crest_{tag}"] = round(crest, 6)
+    return out
+
+
+def decide(delta_db: float, drop_db: float, threshold_db: float) -> dict:
+    """The pre-registered rule.  `railed` = the output fell by < threshold for the cut."""
+    drop = abs(float(drop_db))
+    slope = (float(delta_db) / -drop) if drop else None
+    return {"railed": bool(float(delta_db) > -abs(float(threshold_db))),
+            "slope_db_per_db": None if slope is None else round(slope, 6)}
+
+
+def _cache_key(nam_sha: str, di_sha: str, drop_db: float, level_db: float,
+               renderer: str) -> str:
+    # the verdict threshold is deliberately absent: changing only the cut reuses
+    # the measured delta and recomputes the verdict (the pre-registered rule).
+    # The renderer content digest joins the key so a warm cache can never serve
+    # rail measurements produced by a different executable.
+    return hashlib.sha256(
+        f"{nam_sha}|{di_sha}|{abs(float(drop_db)):.6f}|{float(level_db):.6f}"
+        f"|{renderer}".encode()
+    ).hexdigest()
+
+
+def cache_path(nam: Path, di: Path | None = None, drop_db: float = 6.0,
+               level_db: float = REFERENCE_LEVEL_DB, cache_dir: Path | None = None,
+               renderer: str | None = None) -> Path:
+    di = DEFAULT_DI if di is None else Path(di)
+    key = _cache_key(sha256_file(nam), sha256_file(di), drop_db, level_db,
+                     renderer or _renderer.renderer_identity())
+    return Path(cache_dir or CACHE_DIR) / f"{key}.json"
+
+
+def _result(nam: Path, di: Path, drop_db: float, threshold_db: float, level_db: float,
+            raw: dict) -> dict:
+    delta = float(raw["rms_drop_db"]) - float(raw["rms_0_db"])
+    d = decide(delta, drop_db, threshold_db)
+    return {
+        "schema": SCHEMA,
+        "nam": str(nam),
+        "di": str(di),
+        "nam_sha256": sha256_file(nam),
+        "di_sha256": sha256_file(di),
+        "drop_db": abs(float(drop_db)),
+        "level_db": float(level_db),
+        "threshold_db": float(threshold_db),
+        "delta_db": round(delta, 6),
+        "slope_db_per_db": d["slope_db_per_db"],
+        "railed": d["railed"],
+        "rms_0_db": raw["rms_0_db"],
+        "rms_drop_db": raw["rms_drop_db"],
+        "peak_0": raw["peak_0_db"],
+        "peak_drop": raw["peak_drop_db"],
+        "crest_0": raw["crest_0"],
+        "crest_drop": raw["crest_drop"],
+        "rate": raw.get("rate"),
+        "analysis_window_s": [ANALYSIS_START_S, ANALYSIS_STOP_S],
+    }
+
+
+def cached(nam: Path, di: Path | None = None, drop_db: float = 6.0,
+           threshold_db: float = 1.0, level_db: float = REFERENCE_LEVEL_DB,
+           cache_dir: Path | None = None, nam_core: Path | None = None) -> dict | None:
+    """Read a cache entry only; `None` when it has not been computed.  Never renders.
+
+    ``nam_core`` selects the renderer whose entry is read, exactly as in ``check``:
+    the rail key carries the renderer's content digest."""
+    p = cache_path(nam, di, drop_db, level_db, cache_dir,
+                   renderer=None if nam_core is None else _renderer.renderer_identity(nam_core))
+    if not p.is_file():
+        return None
+    data = json.loads(p.read_text())
+    if data.get("schema") != SCHEMA:
+        return None
+    out = dict(data)
+    out.update(decide(data["delta_db"], data["drop_db"], threshold_db))
+    out["threshold_db"] = float(threshold_db)
+    return out
+
+
+def check(nam: Path, di: Path | None = None, drop_db: float = 6.0,
+          threshold_db: float = 1.0, level_db: float = REFERENCE_LEVEL_DB,
+          force: bool = False, cache_dir: Path | None = None,
+          nam_core: Path | None = None) -> dict:
+    """Render at `level_db` and `level_db - drop_db`; decide whether the source is railed."""
+    nam = Path(nam)
+    di = DEFAULT_DI if di is None else Path(di)
+    if float(drop_db) <= 0:
+        raise ValueError("drop_db must be positive")
+    if not nam.is_file():
+        raise FileNotFoundError(f"NAM not found: {nam}")
+    if not di.is_file():
+        raise FileNotFoundError(f"DI not found: {di}")
+    renderer = _renderer.renderer_identity(nam_core)
+    p = cache_path(nam, di, drop_db, level_db, cache_dir, renderer=renderer)
+    if p.is_file() and not force and json.loads(p.read_text()).get("schema") == SCHEMA:
+        data = json.loads(p.read_text())
+        out = _result(nam, di, drop_db, threshold_db, level_db, {
+            "rms_0_db": data["rms_0_db"], "rms_drop_db": data["rms_drop_db"],
+            "peak_0_db": data["peak_0"], "peak_drop_db": data["peak_drop"],
+            "crest_0": data["crest_0"], "crest_drop": data["crest_drop"],
+            "rate": data.get("rate")})
+        out["created_utc"] = data.get("created_utc")
+        out["renderer_sha256"] = renderer
+        out["cached"] = True
+        return out
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="rail_", dir=p.parent) as tmp:
+        raw = measure_pair(nam, di, drop_db, level_db, Path(tmp), nam_core=nam_core)
+    out = _result(nam, di, drop_db, threshold_db, level_db, raw)
+    out["created_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out["renderer_sha256"] = renderer
+    out["cached"] = False
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(out, indent=1) + "\n")
+    return out
+
+
+def describe(res: dict) -> str:
+    state = "RAILED" if res["railed"] else "ok"
+    note = (" -- output does not respond to input; a linear record cannot represent it"
+            if res["railed"] else "")
+    slope = res.get("slope_db_per_db")
+    slope_text = "n/a" if slope is None else f"{slope:+.4f}"
+    return (f"{state:6s} delta {res['delta_db']:+7.2f} dB  slope "
+            f"{slope_text}  (drop {res['drop_db']:.0f} dB at "
+            f"{res['level_db']:+.0f} dB reference){note}")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--nam", type=Path, required=True)
+    ap.add_argument("--di", type=Path, default=DEFAULT_DI)
+    ap.add_argument("--drop", type=float, default=6.0, help="input cut in dB (default 6)")
+    ap.add_argument("--threshold-db", type=float, default=1.0,
+                    help="railed when the output falls by less than this (default 1)")
+    ap.add_argument("--level-db", type=float, default=REFERENCE_LEVEL_DB,
+                    help=f"reference level for the 0 dB render (default {REFERENCE_LEVEL_DB:+.0f})")
+    ap.add_argument("--force", action="store_true", help="recompute (ignore the cache)")
+    ap.add_argument("--json", action="store_true", help="print the full result as JSON")
+    args = ap.parse_args(argv)
+    res = check(args.nam, args.di, args.drop, args.threshold_db, args.level_db, args.force)
+    if args.json:
+        print(json.dumps(res, indent=1))
+    else:
+        print(describe(res))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+# --------------------------------------------------------------------------- source acquisition orchestration
+def _default_render(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
+                    work: Path, nam_core: Path) -> Mapping[str, Any]:
+    return _renderer_mod.render_work(nam, di, probe, nam_rate, rate, work,
+                                    nam_core=nam_core)
+
+
+def _default_measure(nam: Path, nam_rate: int, work: Path, nam_core: Path) -> Any:
+    return mc.measure_dense_knees(nam, nam_rate=nam_rate, work=work, nam_core=nam_core)
+
+
+def _default_check_rail(nam: Path, di: Path, cache_dir: Path, nam_core: Path) -> Mapping[str, Any]:
+    return check(nam, di, cache_dir=cache_dir, nam_core=nam_core)
+
+
+def acquire_source(
+    request: Any,
+    paths: Any,
+    nam_core: Path,
+    identities: Mapping[str, Any],
+    services: Any,
+    trace: dict[str, Any],
+) -> dict[str, Any]:
+    """Acquire target spectrum, HF evidence, rail verdict and source knees."""
+    work = Path(paths.work)
+    work.mkdir(parents=True, exist_ok=True)
+    render_fn = services.render_work or _default_render
+    if services.render_work is None and shutil.which("ffmpeg") is None:
+        raise CompositionRefusal(
+            "missing_ffmpeg", stage="observations",
+            detail="ffmpeg is not on PATH (the converter reads and resamples audio with it)")
+    try:
+        render_paths = render_fn(Path(request.nam), Path(request.di), Path(request.probe),
+                                 NATIVE_RATE_HZ, KEMPER_RATE_HZ, work, nam_core)
+        if not isinstance(render_paths, Mapping):
+            raise CompositionRefusal(
+                "render_failed", stage="observations",
+                detail="the render stage did not return a path mapping")
+        target_fn = services.target_spectrum
+
+        def _default_target(paths: Mapping[str, Any]) -> Sequence[float]:
+            return _spectrum.band_power(Path(paths["nam_out"]))
+
+        if target_fn is None:
+            target_fn = _default_target
+        target_raw = target_fn(render_paths)
+        if isinstance(target_raw, (str, bytes, bytearray)):
+            raise CompositionRefusal("invalid_target_spectrum", stage="observations",
+                                     detail="target spectrum must be a 256-bin numeric sequence")
+        target = [float(v) for v in target_raw]
+        if len(target) != BIN_COUNT or any(not math.isfinite(v) for v in target):
+            raise CompositionRefusal(
+                "invalid_target_spectrum", stage="observations",
+                detail="target source spectrum must contain exactly 256 finite bins")
+        hf_fn = services.hf_ratio
+
+        def _default_hf(paths: Mapping[str, Any]) -> tuple[float | None, str | None]:
+            return _spectrum.hf_ratio(Path(paths["nam_out"]), KEMPER_RATE_HZ)
+
+        if hf_fn is None:
+            hf_fn = _default_hf
+        hf_result = hf_fn(render_paths)
+        if (not isinstance(hf_result, (tuple, list)) or len(hf_result) != 2):
+            raise CompositionRefusal("invalid_hf_measurement", stage="route",
+                                     detail="HF ratio measurement returned malformed output")
+        hf_ratio, hf_reason = hf_result
+        if hf_ratio is not None:
+            hf_ratio = float(hf_ratio)
+            if not math.isfinite(hf_ratio):
+                raise CompositionRefusal("invalid_hf_measurement", stage="route",
+                                         detail="HF ratio measurement is non-finite")
+        rail_fn = services.check_rail or _default_check_rail
+        rail_raw = rail_fn(Path(request.nam), Path(request.di), work / "rail_check", nam_core)
+        if not isinstance(rail_raw, Mapping):
+            raise CompositionRefusal("invalid_rail_measurement", stage="observations",
+                                     detail="rail check returned malformed output")
+        for required in ("railed", "delta_db", "drop_db", "threshold_db"):
+            if required not in rail_raw:
+                raise CompositionRefusal(
+                    "invalid_rail_measurement", stage="observations",
+                    detail=f"rail check result lacks {required!r}")
+        rail = dict(rail_raw)
+        rail["peak_0"] = rail.get("peak_0", rail.get("peak_0_db"))
+    except CompositionRefusal:
+        raise
+    except SystemExit as exc:
+        raise PipelineIOError("renderer or rail process failed", cause=str(exc)) from exc
+    except (OSError, _spectrum.MeasurementError, subprocess.CalledProcessError) as exc:
+        raise PipelineIOError("source render or measurement I/O failed", cause=str(exc)) from exc
+
+    # ---- dense knee measurement (strict stock protocol before retries) ----
+    measure_fn = services.measure_dense or _default_measure
+    try:
+        measurement = measure_fn(Path(request.nam), NATIVE_RATE_HZ, work, nam_core)
+    except CompositionRefusal:
+        raise
+    except SystemExit as exc:
+        raise PipelineIOError("dense measurement process failed", cause=str(exc)) from exc
+    except (OSError, _spectrum.MeasurementError, subprocess.CalledProcessError,
+            mc.RetryRenderError) as exc:
+        raise PipelineIOError("dense knee measurement I/O failed", cause=str(exc)) from exc
+    except DenseIntegrityError as exc:
+        raise CompositionRefusal("measurement_failed", stage="observations",
+                                 detail=str(exc)) from exc
+
+    retry_report: dict[str, Any] = {}
+    retry_attempted = False
+    retry_applied = False
+    if isinstance(measurement, DenseMeasurement):
+        if measurement.protocol_digest != mc.PROTOCOL_SHA256:
+            raise CompositionRefusal(
+                "measurement_protocol_mismatch", stage="observations",
+                detail="dense measurement protocol digest does not match the frozen protocol",
+                details={"actual": measurement.protocol_digest,
+                         "expected": mc.PROTOCOL_SHA256})
+        if len(measurement.points) != KNEE_COUNT:
+            raise CompositionRefusal(
+                "invalid_source_observations", stage="observations",
+                detail=f"dense measurement has {len(measurement.points)} points, expected 40")
+        if measurement.source_digest and measurement.source_digest.lower() != identities["nam_sha256"]:
+            raise CompositionRefusal(
+                "measurement_source_mismatch", stage="observations",
+                detail="dense measurement source digest differs from the NAM bytes")
+        if measurement.core_digest and measurement.core_digest.lower() != identities["renderer_sha256"]:
+            raise CompositionRefusal(
+                "measurement_renderer_mismatch", stage="observations",
+                detail="dense measurement renderer digest differs from the configured NAM core")
+        for point in measurement.points:
+            if point.status in ("error", "unsupported") or point.reason in mc.FATAL_MEASUREMENT_REASONS:
+                raise CompositionRefusal(
+                    "source_measurement_failed", stage="observations",
+                    detail=(f"NAM measurement failed at bin k={point.k} "
+                            f"({point.reason or point.status})"),
+                    details={"k": int(point.k), "status": point.status,
+                             "reason": point.reason})
+        retry_kwargs = {
+            "model": Path(request.nam),
+            "model_sha256": identities["nam_sha256"],
+            "core": nam_core,
+            "core_sha256": identities["renderer_sha256"],
+            "nam_rate": NATIVE_RATE_HZ,
+            "work": work / "isolated",
+        }
+        try:
+            obs_set = observe_source(
+                measurement,
+                native_rate_hz=NATIVE_RATE_HZ,
+                output_rate_hz=KEMPER_RATE_HZ,
+                source_digest=identities["nam_sha256"],
+                core_digest=identities["renderer_sha256"],
+                protocol_digest=measurement.protocol_digest,
+                retry_fn=services.apply_retries,
+                retry_kwargs=retry_kwargs,
+                allow_retries=True,
+                cache_provenance=getattr(measurement, "cache_provenance", {}) or {},
+            )
+        except mc.RetryRenderError as exc:
+            raise PipelineIOError("measurement retry renderer failed", cause=str(exc)) from exc
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise PipelineIOError("measurement retry I/O failed", cause=str(exc)) from exc
+        except (SourceObservationError, DenseIntegrityError, mc.RetryError) as exc:
+            raise CompositionRefusal("source_observation_error", stage="observations",
+                                     detail=str(exc)) from exc
+        retry_report = obs_set.retries.to_dict()
+        retry_attempted = obs_set.retries.attempted
+        retry_applied = obs_set.retries.applied
+        original_points = [p.to_dict() for p in obs_set.original_points]
+    elif isinstance(measurement, SourceObservationSet):
+        if (measurement.source_digest
+                and measurement.source_digest.lower() != identities["nam_sha256"]):
+            raise CompositionRefusal(
+                "measurement_source_mismatch", stage="observations",
+                detail="source observation digest differs from the NAM bytes")
+        if (measurement.core_digest
+                and measurement.core_digest.lower() != identities["renderer_sha256"]):
+            raise CompositionRefusal(
+                "measurement_renderer_mismatch", stage="observations",
+                detail="source observation renderer digest differs from the configured NAM core")
+        obs_set = measurement
+        original_points = [p.to_dict() for p in obs_set.original_points]
+    else:
+        try:
+            obs_set = observations_from_records(
+                measurement,
+                source_digest=identities["nam_sha256"],
+                core_digest=identities["renderer_sha256"],
+                protocol_digest=identities.get("measurement_protocol_digest",
+                                               mc.PROTOCOL_SHA256))
+        except (SourceObservationError, TypeError, ValueError) as exc:
+            raise CompositionRefusal("invalid_source_observations", stage="observations",
+                                     detail=str(exc)) from exc
+        original_points = [p.to_dict() for p in obs_set.original_points]
+
+    try:
+        ensure_all_attempted(obs_set.points)
+    except SourceObservationError as exc:
+        raise CompositionRefusal("invalid_source_observations", stage="observations",
+                                 detail=str(exc))
+
+    trace["measurement"] = {
+        "protocol_digest": obs_set.protocol_digest,
+        "original_protocol_digest": obs_set.original_protocol_digest,
+        "source_digest": obs_set.source_digest,
+        "core_digest": obs_set.core_digest,
+        "native_rate_hz": int(obs_set.native_rate_hz),
+        "kemper_rate_hz": int(obs_set.kemper_rate_hz),
+        "bin_hz": float(obs_set.bin_hz),
+        "knee_bins": [int(k) for k in obs_set.knee_bins],
+        "points": [p.to_dict() for p in obs_set.points],
+        "original_points": original_points,
+        "valid_bins": [int(k) for k in obs_set.valid_bins],
+        "invalid_bins": [int(k) for k in obs_set.invalid_bins],
+        "unmeasured_bins": [int(k) for k in obs_set.invalid_bins],
+        "invalid_reasons": [[int(k), r] for k, r in obs_set.invalid_reasons],
+        "valid_mask": [bool(v) for v in obs_set.effective_mask],
+        # Legacy report field: usable/valid measurements, not attempt evidence.
+        "measured_mask": [bool(v) for v in obs_set.effective_mask],
+        "attempted_mask": [bool(v) for v in obs_set.attempted_mask],
+        "unresolved_onset_bins": [int(k) for k in obs_set.unresolved_onset_bins],
+        "retry": retry_report,
+        "retry_attempted": bool(retry_attempted),
+        "retry_applied": bool(retry_applied),
+        "retry_policy": obs_set.to_dict().get("retry_policy"),
+        "cache_provenance": jsonable(dict(obs_set.cache_provenance)),
+        "target_spectrum_256_db": [float(v) for v in target],
+        "target_spectrum_sha256": a.sha256_compact_json(target),
+        "hf_ratio_db": hf_ratio,
+        "hf_reason": hf_reason,
+        "rail": jsonable(rail),
+        "rail_strict": bool(request.strict_rail),
+        "render_paths": {str(k): str(v) for k, v in render_paths.items()},
+    }
+    return {
+        "obs_set": obs_set,
+        "target": target,
+        "hf_ratio": hf_ratio,
+        "hf_reason": hf_reason,
+        "rail": rail,
+    }

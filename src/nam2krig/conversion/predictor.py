@@ -45,22 +45,19 @@ from typing import Any
 import numpy as np
 
 from .. import contracts as stage_contracts
-from ..dense_asset_v2 import (
-    DS_BASE,
-    FIXED_DEFINITION,
-    LAW_DOMAIN_END,
-    LAW_DOMAIN_START,
-    law_at,
+from ..calibration.loader import (
+    DS_BASE, DS_SATURATION_START_E, FIXED_DEFINITION, LAW_DOMAIN_END,
+    LAW_DOMAIN_START, SHIFT_GAIN_REFERENCE, ASSET_VERSION, UNVALIDATED_FOR_F,
+    DensePredictorAsset, DensePredictorKnot, validate_predictor_asset,
+    DenseAssetV2Error, DenseCalibrationV2, DeltaPredictionV2,
+    ComponentPredictionV2, SupportCheckV2, V2CoefficientKnot, V2DeepCutTerm,
+    V2Route, V2Support, FEATURE_SCALE_DB,
+    validate_dense_v2, _v2_assert_float as _assert_float, law_at,
 )
-from ..dense_prediction import DenseIntegrityError
-from ..dense_types import BIN_COUNT, KNEE_BINS
-from .loader import (
-    ASSET_VERSION,
-    UNVALIDATED_FOR_F,
-    DensePredictorAsset,
-    DensePredictorKnot,
-    validate_predictor_asset,
-)
+from ..dense_types import BIN_COUNT, KNEE_BINS, DenseIntegrityError
+from .contracts import CompositionInputs
+from ..errors import CompositionRefusal
+from ..io_utils import jsonable
 
 INPUT_COUNT = len(KNEE_BINS)  # 40
 OUTPUT_COUNT = BIN_COUNT  # 256
@@ -1089,6 +1086,397 @@ def predict_delta(asset: Any, request: PredictionRequest) -> PredictionResult:
     )
 
 
+
+
+# --------------------------------------------------------------------------- v2 pure evaluator
+def _drive_tuple(decoded: Sequence[float]) -> tuple[float, ...]:
+    if isinstance(decoded, (str, bytes, bytearray)):
+        raise DenseAssetV2Error("decoded drive must be a 256-element numeric sequence")
+    try:
+        values = list(decoded)
+    except TypeError as exc:
+        raise DenseAssetV2Error("decoded drive must be a 256-element numeric sequence") from exc
+    if len(values) != BIN_COUNT:
+        raise DenseAssetV2Error("decoded drive must have exactly 256 bins")
+    out = []
+    for i, v in enumerate(values):
+        out.append(_assert_float(v, f"decoded_drive_db[{i}]"))
+    return tuple(out)
+
+
+def drive_features_v2(decoded: Sequence[float]) -> tuple[float, ...]:
+    values = _drive_tuple(decoded)
+    u = [values[k] / FEATURE_SCALE_DB for k in KNEE_BINS]
+    return tuple(u + [x * x for x in u] + [u[i] * u[i + 1] for i in range(len(u) - 1)])
+
+
+def drive_support_metrics_v2(decoded: Sequence[float]) -> tuple[float, float]:
+    values = _drive_tuple(decoded)
+    max_diff = 0.0
+    for i in range(1, BIN_COUNT):
+        d = abs(values[i] - values[i - 1])
+        if d > max_diff:
+            max_diff = d
+    l2 = math.sqrt(sum(values[k] * values[k] for k in KNEE_BINS))
+    return float(max_diff), float(l2)
+
+
+def drive_support_mass_metrics_v2(decoded: Sequence[float]) -> tuple[float, float]:
+    """Signed core-coordinate mass budgets: (sum(max(v,0)), sum(max(-v,0)))."""
+    values = _drive_tuple(decoded)
+    pos = sum(max(values[k], 0.0) for k in KNEE_BINS)
+    neg = sum(max(-values[k], 0.0) for k in KNEE_BINS)
+    return float(pos), float(neg)
+
+
+def _smoothstep05(x: float, lo: float, hi: float) -> float:
+    if not hi > lo:
+        raise DenseAssetV2Error("smoothstep requires hi > lo")
+    t = (float(x) - lo) / (hi - lo)
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _activation_for_term(term: V2DeepCutTerm, decoded: Sequence[float],
+                         E: int) -> float:
+    core = decoded[term.m_low_first_bin:term.m_low_last_bin + 1]
+    m_low = sum(core) / float(term.m_low_last_bin - term.m_low_first_bin + 1)
+    tail = decoded[term.m_tail_first_bin:term.m_tail_last_bin + 1]
+    m_tail = sum(tail) / float(term.m_tail_last_bin - term.m_tail_first_bin + 1)
+    c = term.alpha_constants
+    if term.name == "deep_scoop_gain_extended":
+        alpha_drive = (
+            _smoothstep05(m_tail, c["alpha_tail_lo"], c["alpha_tail_hi"])
+            * _smoothstep05(-m_low, c["alpha_lowmass_lo"], c["alpha_lowmass_hi"])
+        )
+        alpha_e = 1.0 - _smoothstep05(float(E), c["alpha_E_lo"], c["alpha_E_hi"])
+        return float(alpha_drive * alpha_e)
+    if term.name == "mixed_and_persistent_tail":
+        core_full = decoded[2:42]
+        min_core = min(core_full)
+        max_core = max(core_full)
+        a_mixed = (
+            _smoothstep05(-min_core, c["alpha_mixed_min_lo"], c["alpha_mixed_min_hi"])
+            * _smoothstep05(max_core, c["alpha_mixed_max_lo"], c["alpha_mixed_max_hi"])
+            * _smoothstep05(m_tail, c["alpha_mixed_tailmean_lo"],
+                            c["alpha_mixed_tailmean_hi"])
+        )
+        a_tail = (
+            _smoothstep05(m_tail, c["alpha_tail_lo"], c["alpha_tail_hi"])
+            * (1.0 - _smoothstep05(m_tail, c["alpha_tail_upper_lo"],
+                                   c["alpha_tail_upper_hi"]))
+            * _smoothstep05(-m_low, c["alpha_lowmass_lo"], c["alpha_lowmass_hi"])
+        )
+        alpha_drive = a_mixed + a_tail - a_mixed * a_tail
+        alpha_e = 1.0 - _smoothstep05(float(E), c["alpha_E_lo"], c["alpha_E_hi"])
+        return float(alpha_drive * alpha_e)
+    raise DenseAssetV2Error(f"unknown deep-cut term {term.name!r}")
+
+
+def deep_cut_activations_v2(calibration: DenseCalibrationV2 | Mapping[str, Any],
+                            route: str, effective_gain: int,
+                            decoded_drive_db: Sequence[float]) -> tuple[float, ...]:
+    """Pure render-free per-term activation tuple in [0, 1] (C80 only)."""
+    cal = validate_dense_v2(calibration)
+    if route != "C80":
+        return tuple(0.0 for _ in cal.deep_cut_corrections)
+    if isinstance(effective_gain, bool) or not isinstance(effective_gain, int):
+        raise DenseAssetV2Error("effective_gain must be an integer")
+    decoded = _drive_tuple(decoded_drive_db)
+    return tuple(_activation_for_term(term, decoded, int(effective_gain))
+                 for term in cal.deep_cut_corrections)
+
+
+def deep_cut_activation_v2(calibration: DenseCalibrationV2 | Mapping[str, Any],
+                           route: str, effective_gain: int,
+                           decoded_drive_db: Sequence[float]) -> float:
+    """Legacy scalar diagnostic: sum of per-term activations."""
+    return float(sum(deep_cut_activations_v2(calibration, route, effective_gain,
+                                             decoded_drive_db)))
+
+
+def _interpolate_term_correction(term: V2DeepCutTerm, E: int) -> tuple[float, ...]:
+    knots = term.gain_knots
+    if E <= knots[0].E:
+        return knots[0].correction_db
+    if E >= knots[-1].E:
+        return knots[-1].correction_db
+    for i in range(len(knots) - 1):
+        a, b = knots[i], knots[i + 1]
+        if a.E <= E <= b.E:
+            w = _smoothstep05(float(E), float(a.E), float(b.E))
+            return tuple(
+                a.correction_db[k] + w * (b.correction_db[k] - a.correction_db[k])
+                for k in range(BIN_COUNT))
+    raise DenseAssetV2Error("gain knots do not cover effective gain")
+
+
+def check_support_v2(support: V2Support, decoded: Sequence[float], *,
+                     knot_gain: int) -> SupportCheckV2:
+    values = _drive_tuple(decoded)
+    fd, l2 = drive_support_metrics_v2(values)
+    tol = support.tolerance_db
+    for i, k in enumerate(KNEE_BINS):
+        v = values[k]
+        if v < support.min_db[i] - tol:
+            return SupportCheckV2(
+                knot_gain=knot_gain, passed=False, reason="support_coordinate_below_min",
+                first_failing_coordinate=k, actual_value=v, limit_value=support.min_db[i],
+                actual_max_abs_first_difference_db=fd, actual_l2_norm_db=l2)
+        if v > support.max_db[i] + tol:
+            return SupportCheckV2(
+                knot_gain=knot_gain, passed=False, reason="support_coordinate_above_max",
+                first_failing_coordinate=k, actual_value=v, limit_value=support.max_db[i],
+                actual_max_abs_first_difference_db=fd, actual_l2_norm_db=l2)
+    if fd > support.max_abs_first_difference_db + tol:
+        where = max(range(1, BIN_COUNT), key=lambda i: abs(values[i] - values[i - 1]))
+        return SupportCheckV2(
+            knot_gain=knot_gain, passed=False, reason="support_first_difference_exceeded",
+            first_failing_coordinate=where, actual_value=fd,
+            limit_value=support.max_abs_first_difference_db,
+            actual_max_abs_first_difference_db=fd, actual_l2_norm_db=l2)
+    if l2 > support.max_l2_norm_db + tol:
+        return SupportCheckV2(
+            knot_gain=knot_gain, passed=False, reason="support_l2_exceeded",
+            first_failing_coordinate=None, actual_value=l2,
+            limit_value=support.max_l2_norm_db,
+            actual_max_abs_first_difference_db=fd, actual_l2_norm_db=l2)
+    pos_mass, neg_mass = drive_support_mass_metrics_v2(values)
+    if pos_mass > support.max_positive_mass_db + tol:
+        return SupportCheckV2(
+            knot_gain=knot_gain, passed=False, reason="support_positive_mass_exceeded",
+            first_failing_coordinate=None, actual_value=pos_mass,
+            limit_value=support.max_positive_mass_db,
+            actual_max_abs_first_difference_db=fd, actual_l2_norm_db=l2)
+    if neg_mass > support.max_negative_mass_db + tol:
+        return SupportCheckV2(
+            knot_gain=knot_gain, passed=False, reason="support_negative_mass_exceeded",
+            first_failing_coordinate=None, actual_value=neg_mass,
+            limit_value=support.max_negative_mass_db,
+            actual_max_abs_first_difference_db=fd, actual_l2_norm_db=l2)
+    return SupportCheckV2(
+        knot_gain=knot_gain, passed=True, reason=None, first_failing_coordinate=None,
+        actual_value=None, limit_value=None,
+        actual_max_abs_first_difference_db=fd, actual_l2_norm_db=l2)
+
+
+def _evaluate_weights_v2(weights: Sequence[Sequence[float]],
+                         features: Sequence[float]) -> list[float]:
+    out = [0.0] * BIN_COUNT
+    for fi, feature in enumerate(features):
+        if feature == 0.0:
+            continue
+        row = weights[fi]
+        for bi in range(BIN_COUNT):
+            out[bi] += float(feature) * row[bi]
+    return out
+
+
+def _delta_bracket(route_obj: V2Route, E: int) -> tuple[V2CoefficientKnot | None,
+                                                       V2CoefficientKnot | None,
+                                                       V2CoefficientKnot | None,
+                                                       float, str | None]:
+    knots = route_obj.coefficient_policy.knots
+    if knots[0].gain > E:
+        return None, None, None, 0.0, "gain_below_calibrated_range"
+    if knots[-1].gain < E:
+        return None, None, None, 0.0, "gain_above_calibrated_range"
+    exact = next((k for k in knots if k.gain == E), None)
+    if exact is not None:
+        return exact, None, exact, 0.0, None
+    low = max((k for k in knots if k.gain < E), key=lambda k: k.gain)
+    high = min((k for k in knots if k.gain > E), key=lambda k: k.gain)
+    return None, low, high, (E - low.gain) / float(high.gain - low.gain), None
+
+
+def _regime_refusal(low_E: int, low_ds: int, high_E: int, high_ds: int,
+                    E: int | None) -> str | None:
+    low_shifted = low_ds != DS_BASE
+    high_shifted = high_ds != DS_BASE
+    if low_shifted != high_shifted:
+        allowed = (low_E == SHIFT_GAIN_REFERENCE and low_ds == DS_BASE and high_shifted)
+        if not allowed:
+            return "ds_regime_boundary_not_interpolated"
+    low_law = law_at(low_E)
+    high_law = law_at(high_E)
+    if low_law.ds_saturated != high_law.ds_saturated:
+        return "ds_saturation_bend_not_interpolated"
+    if low_law.ds_saturated or high_law.ds_saturated or (E is not None and E >= DS_SATURATION_START_E):
+        return "ds_saturation_not_supported"
+    return None
+
+
+def predict_delta_v2(calibration: DenseCalibrationV2 | Mapping[str, Any], route: str,
+                     effective_gain: int, decoded_drive_db: Sequence[float]) -> DeltaPredictionV2:
+    """Predict the 256-bin driven-minus-neutral delta from a decoded drive."""
+    cal = validate_dense_v2(calibration)
+    if route not in cal.routes:
+        raise DenseAssetV2Error(f"unsupported route {route!r}")
+    if isinstance(effective_gain, bool) or not isinstance(effective_gain, int):
+        raise DenseAssetV2Error("effective_gain must be an integer")
+    E = int(effective_gain)
+    decoded = _drive_tuple(decoded_drive_db)
+    route_obj = cal.routes[route]
+    activations = deep_cut_activations_v2(cal, route, E, decoded)
+    base = dict(
+        route=route, effective_gain=E, asset_sha256=cal.asset_sha256,
+        bracket=None, exact_gain=False, used_knots=(), support_checks=(),
+        feature_vector=None, delta_db=None, first_failing_coordinate=None,
+        deep_cut_activations=activations,
+        deep_cut_activation=float(sum(activations)),
+    )
+
+    def refuse(reason: str, *extra: str, **updates: Any) -> DeltaPredictionV2:
+        vals = dict(base)
+        vals.update(updates)
+        return DeltaPredictionV2(status="unsupported", reason=reason,
+                                 reasons=tuple(dict.fromkeys((reason,) + extra)), **vals)
+
+    law = law_at(E)
+    if not law.within_domain:
+        return refuse("law_domain_unvalidated")
+    if E >= DS_SATURATION_START_E or law.ds_saturated:
+        return refuse("ds_saturation_not_supported")
+    if route_obj.operating_law.delivery_max_E < E:
+        return refuse("effective_gain_above_asset_maximum")
+    pol = route_obj.coefficient_policy
+    if pol.status != "supported":
+        return refuse("route_delta_fallback")
+    exact, low, high, weight, reason = _delta_bracket(route_obj, E)
+    shifted_used = False
+    if reason == "gain_above_calibrated_range" and pol.shifted_segment.mode == "use_12000_coefficients":
+        sp = pol.shifted_segment
+        if (sp.anchor_gain is not None and sp.min_effective_gain is not None
+                and sp.max_effective_gain is not None
+                and sp.min_effective_gain <= E <= sp.max_effective_gain):
+            anchor_knot = next((k for k in pol.knots if k.gain == sp.anchor_gain), None)
+            if anchor_knot is None:
+                return refuse("shifted_segment_anchor_missing")
+            reg = _regime_refusal(sp.anchor_gain, DS_BASE, sp.max_effective_gain,
+                                  law_at(sp.max_effective_gain).ds, E)
+            if reg is not None:
+                return refuse(reg)
+            used = (anchor_knot,)
+            bracket = (sp.anchor_gain, sp.max_effective_gain, 0.0)
+            exact_flag = False
+            shifted_used = True
+            reason = None
+    if reason is not None:
+        return refuse(reason)
+    if exact is not None:
+        used = (exact,)
+        bracket = (E, E, 0.0)
+        exact_flag = True
+    elif not shifted_used:
+        assert low is not None and high is not None
+        reg = _regime_refusal(low.gain, law_at(low.gain).ds, high.gain,
+                              law_at(high.gain).ds, E)
+        if reg is not None:
+            return refuse(reg, bracket=(low.gain, high.gain, weight))
+        used = (low, high)
+        bracket = (low.gain, high.gain, weight)
+        exact_flag = False
+    checks = tuple(check_support_v2(k.support, decoded, knot_gain=k.gain) for k in used)
+    failed = [c for c in checks if not c.passed]
+    if failed:
+        first = failed[0]
+        return refuse(first.reason or "support_failed", *[c.reason for c in failed if c.reason],
+                      bracket=bracket, exact_gain=exact_flag, used_knots=tuple(k.gain for k in used),
+                      support_checks=checks, first_failing_coordinate=first.first_failing_coordinate)
+    features = drive_features_v2(decoded)
+    if len(used) == 1:
+        delta = _evaluate_weights_v2(used[0].weights, features)
+    else:
+        dlo = _evaluate_weights_v2(used[0].weights, features)
+        dhi = _evaluate_weights_v2(used[1].weights, features)
+        delta = [dlo[i] + weight * (dhi[i] - dlo[i]) for i in range(BIN_COUNT)]
+    # enforce exact zero-drive identity independent of accumulation order
+    if all(d == 0.0 for d in decoded):
+        delta = [0.0] * BIN_COUNT
+        activations = tuple(0.0 for _ in activations)
+    else:
+        for term, activation in zip(cal.deep_cut_corrections, activations, strict=True):
+            if activation == 0.0:
+                continue
+            correction = _interpolate_term_correction(term, E)
+            delta = [float(delta[k]) - activation * correction[k] for k in range(BIN_COUNT)]
+    return DeltaPredictionV2(
+        status="supported", reason=None, reasons=(), route=route, effective_gain=E,
+        asset_sha256=cal.asset_sha256, bracket=bracket, exact_gain=exact_flag,
+        used_knots=tuple(k.gain for k in used), support_checks=checks,
+        feature_vector=features, delta_db=tuple(float(v) for v in delta),
+        first_failing_coordinate=None, deep_cut_activations=activations,
+        deep_cut_activation=float(sum(activations)))
+
+
+def _interpolate_component(cal: DenseCalibrationV2, route: str, E: int, component: str
+                           ) -> ComponentPredictionV2:
+    if route not in cal.routes:
+        raise DenseAssetV2Error(f"unsupported route {route!r}")
+    if component not in ("knees", "base"):
+        raise DenseAssetV2Error("component must be 'knees' or 'base'")
+    if isinstance(E, bool) or not isinstance(E, int):
+        raise DenseAssetV2Error("effective_gain must be an integer")
+    route_obj = cal.routes[route]
+    knots = route_obj.knee_knots if component == "knees" else route_obj.base_knots
+    vals_attr = "values_dbfs" if component == "knees" else "values_db"
+    base = dict(route=route, effective_gain=E, component=component,
+                asset_sha256=cal.asset_sha256, bracket=None, exact_gain=False,
+                used_knots=(), values=None)
+
+    def refuse(reason: str, *extra: str, **updates: Any) -> ComponentPredictionV2:
+        v = dict(base)
+        v.update(updates)
+        return ComponentPredictionV2(status="unsupported", reason=reason,
+                                     reasons=tuple(dict.fromkeys((reason,) + extra)), **v)
+
+    law = law_at(E)
+    if not law.within_domain:
+        return refuse("law_domain_unvalidated")
+    if E >= DS_SATURATION_START_E or law.ds_saturated:
+        return refuse("ds_saturation_not_supported")
+    if route_obj.operating_law.delivery_max_E < E:
+        return refuse("effective_gain_above_asset_maximum")
+    if E < knots[0].E:
+        return refuse("effective_gain_below_path_support")
+    if E > knots[-1].E:
+        return refuse("effective_gain_above_path_support")
+    exact = next((k for k in knots if k.E == E), None)
+    if exact is not None:
+        vals = tuple(float(v) for v in getattr(exact, vals_attr))
+        return ComponentPredictionV2(
+            status="supported", reason=None, reasons=(), route=route, effective_gain=E,
+            component=component, asset_sha256=cal.asset_sha256,
+            bracket=(E, E, 0.0), exact_gain=True, used_knots=(E,), values=vals)
+    low = max((k for k in knots if k.E < E), key=lambda k: k.E)
+    high = min((k for k in knots if k.E > E), key=lambda k: k.E)
+    between = [k for k in knots if low.E < k.E < high.E]
+    if between:
+        return refuse("path_hole_between_knots")
+    reg = _regime_refusal(low.E, low.ds, high.E, high.ds, E)
+    if reg is not None:
+        return refuse(reg, bracket=(low.E, high.E, (E - low.E) / float(high.E - low.E)))
+    weight = (E - low.E) / float(high.E - low.E)
+    a = getattr(low, vals_attr)
+    b = getattr(high, vals_attr)
+    vals = tuple(float(x) + weight * (float(y) - float(x)) for x, y in zip(a, b, strict=True))
+    return ComponentPredictionV2(
+        status="supported", reason=None, reasons=(), route=route, effective_gain=E,
+        component=component, asset_sha256=cal.asset_sha256,
+        bracket=(low.E, high.E, float(weight)), exact_gain=False,
+        used_knots=(low.E, high.E), values=vals)
+
+
+def predict_knees_v2(calibration: Any, route: str, effective_gain: int) -> ComponentPredictionV2:
+    return _interpolate_component(validate_dense_v2(calibration), route, effective_gain, "knees")
+
+
+def predict_base_v2(calibration: Any, route: str, effective_gain: int) -> ComponentPredictionV2:
+    return _interpolate_component(validate_dense_v2(calibration), route, effective_gain, "base")
+
 __all__ = [
     "INPUT_COUNT", "OUTPUT_COUNT", "WARNING_STAGE", "WARNING_CODES",
     "WARN_BETWEEN_KNOT", "WARN_OUT_OF_DOMAIN_BOUNDARY", "WARN_DS_REGIME_CROSSED",
@@ -1101,3 +1489,89 @@ __all__ = [
     "PredictionWarning", "PredictionRequest", "KnotFitResult", "PredictionResult",
     "make_prediction_request", "fit_broad_drive", "predict_delta",
 ]
+
+
+# --------------------------------------------------------------------------- prediction availability trace helper
+def stage_availabilities(calibration: Any, route: str, E: int) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for component, fn in (("knees", predict_knees_v2), ("base", predict_base_v2)):
+        try:
+            pred = fn(calibration, route, int(E))
+            out[component] = {
+                "status": pred.status,
+                "reason": pred.reason,
+                "reasons": list(pred.reasons),
+                "component": pred.component,
+                "route": pred.route,
+                "effective_gain": pred.effective_gain,
+                "bracket": jsonable(pred.bracket),
+                "exact_gain": bool(pred.exact_gain),
+                "used_knots": list(pred.used_knots),
+                "values": (None if pred.values is None
+                           else [float(v) for v in pred.values]),
+            }
+        except (DenseAssetV2Error, ValueError, TypeError) as exc:
+            out[component] = {"status": "error", "reason": "calibration_error",
+                              "detail": str(exc)}
+    return out
+
+
+# --------------------------------------------------------------------------- prediction input validation
+def validate_prediction_input(inputs: CompositionInputs) -> tuple[list[float], list[float], list[float]]:
+    pred = inputs.prediction
+    if pred is None or pred.status not in ("supported",
+                                           "out_of_domain_boundary_evaluation"):
+        raise CompositionRefusal(
+            "no_computable_estimate", stage="prediction",
+            detail="the driven response estimate is unavailable or unsupported",
+            details={"reason": getattr(pred, "reason", None)})
+    if pred.target_spectrum_db is None or pred.neutral_base_db is None \
+            or pred.predicted_delta_db is None:
+        raise CompositionRefusal(
+            "no_computable_estimate", stage="prediction",
+            detail="target spectrum, neutral response or predicted delta is missing")
+    try:
+        target = list(_validate_spectrum_tuple(pred.target_spectrum_db, "target_spectrum_db"))
+        base = list(_validate_spectrum_tuple(pred.neutral_base_db, "neutral_base_db"))
+        delta = list(_validate_spectrum_tuple(pred.predicted_delta_db, "predicted_delta_db"))
+    except CompositionRefusal as exc:
+        raise CompositionRefusal("no_computable_estimate", stage="prediction",
+                                 detail=exc.detail, cause=exc.cause) from exc
+    if pred.predicted_response_db is not None:
+        try:
+            response = list(_validate_spectrum_tuple(pred.predicted_response_db,
+                                              "predicted_response_db"))
+        except CompositionRefusal as exc:
+            raise CompositionRefusal("inconsistent_prediction_contract", stage="prediction",
+                                     detail=exc.detail) from exc
+        worst = max(abs(response[k] - (base[k] + delta[k])) for k in range(BIN_COUNT))
+        if worst > 1.0e-7:
+            raise CompositionRefusal(
+                "inconsistent_prediction_contract", stage="prediction",
+                detail="predicted response does not equal neutral base + predicted delta",
+                details={"max_abs_diff": worst})
+    return target, base, delta
+
+
+def _validate_spectrum_tuple(values: Any, label: str) -> tuple[float, ...]:
+    if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
+        raise CompositionRefusal("invalid_spectrum", stage="record",
+                                 detail=f"{label} must be a 256-bin sequence")
+    if len(values) != BIN_COUNT:
+        raise CompositionRefusal("invalid_spectrum", stage="record",
+                                 detail=f"{label} has {len(values)} bins, expected 256")
+    out = []
+    for index, value in enumerate(values):
+        if isinstance(value, bool) or value is None:
+            raise CompositionRefusal("invalid_spectrum", stage="record",
+                                     detail=f"{label}[{index}] is not a finite number")
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise CompositionRefusal("invalid_spectrum", stage="record",
+                                     detail=f"{label}[{index}] is not numeric") from None
+        if not math.isfinite(number):
+            raise CompositionRefusal("invalid_spectrum", stage="record",
+                                     detail=f"{label}[{index}] is non-finite")
+        out.append(number)
+    return tuple(out)

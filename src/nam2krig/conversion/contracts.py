@@ -15,11 +15,12 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
-from ..dense_asset_v2 import APPROVED_ASSET_SHA256
+from ..calibration.loader import V2_APPROVED_ASSET_SHA256 as APPROVED_ASSET_SHA256
 from ..dense_types import C80_SHA256, TABLE_SHA256
-from ..request import ROOT
 
 #: Frozen first-party asset digests validated by the runtime loader.
 RIG_DEFAULTS_SHA256 = "7529c562d1a474c06b9736cb34b55a46f8250363ade1aefc9fdbb97c3de04136"
@@ -29,11 +30,8 @@ DEFAULT_C80_ASSET_NAME = "synthetic-generic-4x12-v1.kpreset"
 
 
 def _calibration_asset_path(filename: str) -> Path:
-    """Prefer the installed package resource, else the checkout fixtures path."""
-    packaged = Path(__file__).resolve().parents[1] / "calibration_assets" / filename
-    if packaged.is_file():
-        return packaged
-    return ROOT / "fixtures" / "cabs" / filename
+    """The canonical packaged calibration asset path."""
+    return Path(__file__).resolve().parents[1] / "calibration" / "assets" / filename
 
 
 DEFAULT_C80_ASSET_PATH = _calibration_asset_path(DEFAULT_C80_ASSET_NAME)
@@ -41,11 +39,8 @@ ZERO_BANK_SHA256 = "bdc5a08d28daf32b802f5fd5376e2286a5e4e3bb1c3d169857daa7a970da
 
 
 def _char_asset_path(filename: str) -> Path:
-    """Prefer the installed package resource, else the checkout ``char/`` path."""
-    packaged = Path(__file__).resolve().parents[1] / "drive_data" / filename
-    if packaged.is_file():
-        return packaged
-    return ROOT / "char" / filename
+    """The canonical packaged calibration asset path."""
+    return Path(__file__).resolve().parents[1] / "calibration" / "assets" / filename
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -284,3 +279,36 @@ __all__ = [
     "StageWarning",
     "ZERO_BANK_SHA256",
 ]
+
+
+# --------------------------------------------------------------------------- shared control adjustment type
+@dataclass(frozen=True, kw_only=True)
+class ControlAdjustment:
+    """A documented legal adjustment applied to a requested control."""
+
+    code: str
+    control: str
+    requested: Any
+    applied: Any
+    legal_basis: str
+    recomputed: Mapping[str, Any] = field(default_factory=dict)
+    detail: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        def enc(value: Any) -> Any:
+            if isinstance(value, Fraction):
+                return f"{value.numerator}/{value.denominator}"
+            if isinstance(value, Mapping):
+                return {str(k): enc(v) for k, v in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [enc(v) for v in value]
+            return value
+        return {
+            "code": self.code,
+            "control": self.control,
+            "requested": enc(self.requested),
+            "applied": enc(self.applied),
+            "legal_basis": self.legal_basis,
+            "recomputed": enc(dict(self.recomputed)),
+            "detail": self.detail,
+        }
