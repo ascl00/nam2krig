@@ -1853,10 +1853,38 @@ def write_report(loaded: LoadedInputs, selected: Selected, published: PublishedR
 
 
 def convert(req: Request, *, emit=print) -> int:
-    """Run one conversion end to end; 0 on success, `Refusal` on any terminal outcome.
+    """Default Python conversion API: route to the validated single-cell pipeline.
 
-    The bounded selection sequence inside stage 5 owns every retry;
-    this function only threads the stages and cleans the container scratch file.
+    Every ordinary conversion, for both Direct and C80, runs
+    :func:`nam2krig.single_cell_pipeline.convert` with no strategy flag,
+    research data, emulator or service injection.  The historical calling
+    convention is preserved: return 0 for normal/warning builds (the rig is
+    published and the versioned JSON report records all warnings/evidence) and
+    raise :class:`nam2krig.errors.Refusal` for a refused or error outcome, whose
+    reason is the structured terminal reason.  ``emit`` is accepted for
+    signature compatibility; the pipeline has no progress callback and user
+    facing warnings/diagnostics are presented by the CLI adapter
+    (:func:`nam2krig.single_cell_cli.main`).  Call
+    :func:`nam2krig.single_cell_pipeline.convert` directly for the full
+    :class:`BuildResult` and its warning classification.
+    """
+    from . import single_cell_pipeline
+
+    result = single_cell_pipeline.convert(req)
+    if result.status in ("normal", "warning"):
+        return 0
+    if result.status == "refused":
+        refusal = result.refusal or {}
+        raise Refusal(refusal.get("reason") or "conversion refused")
+    error = result.error or {}
+    raise Refusal(error.get("reason") or "conversion error")
+
+
+def convert_legacy(req: Request, *, emit=print) -> int:
+    """Legacy conversion pipeline retained for task 94 and its focused tests.
+
+    This is *not* the default API and is never called by the CLI or by
+    :func:`convert`; there is no runtime fallback to it.
     """
     loaded = load_inputs(req, emit=emit)
     container_tmp = loaded.container_tmp

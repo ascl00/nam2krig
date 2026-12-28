@@ -291,7 +291,7 @@ class DenseConflictsAndResolution(ControlledDenseFixtures):
                 with self.subTest(opts=opts):
                     req = make_request(dense_drive=True, out=out, report_json=report, **opts)
                     with self.assertRaisesRegex(Refusal, pattern):
-                        converter.convert(req, emit=lambda *a: None)
+                        converter.convert_legacy(req, emit=lambda *a: None)
                     self.assertEqual(out.read_bytes(), b"previous-rig")
                     self.assertEqual(report.read_text(), "previous-report")
                     self.assertFalse(out.with_suffix(out.suffix + ".provenance.txt").exists())

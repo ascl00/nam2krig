@@ -27,7 +27,7 @@ class PreflightTest(unittest.TestCase):
     def _main(self, d, *extra):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(Path(d) / "x.nam"), "--out", str(Path(d) / "x.krig"),
+            rc = nk.main_legacy(["--nam", str(Path(d) / "x.nam"), "--out", str(Path(d) / "x.krig"),
                           *extra])
         return rc, buf.getvalue()
 
@@ -150,7 +150,7 @@ class RequestStateTest(unittest.TestCase):
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf), mock.patch("shutil.which",
                                                                  return_value="/fake/ffmpeg"):
-                    rc = nk.main(["--nam", str(Path(d) / "x.nam"),
+                    rc = nk.main_legacy(["--nam", str(Path(d) / "x.nam"),
                                   "--out", str(Path(d) / "x.krig"),
                                   "--di", str(di), "--container", str(con),
                                   "--probe", str(probe), *extra])
@@ -178,7 +178,7 @@ class RequestStateTest(unittest.TestCase):
             custom.parent.mkdir()
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--out", str(out),
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out),
                               "--di", str(DI), "--record-json", str(rec),
                               "--json", str(custom)])
             self.assertEqual(rc, 0, buf.getvalue()[-500:])
@@ -206,7 +206,7 @@ class OutputPathTest(unittest.TestCase):
                 with self.subTest(report=report):
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
-                        rc = nk.main(["--nam", str(NAM), "--out", str(out),
+                        rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out),
                                       "--json", str(report)])
                     self.assertEqual(rc, 2, buf.getvalue())
                     self.assertIn("Choose separate output paths", buf.getvalue())
@@ -219,7 +219,7 @@ class OutputPathTest(unittest.TestCase):
             out.write_text("sentinel")
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(Path(d) / "x.nam"), "--out", str(out),
+                rc = nk.main_legacy(["--nam", str(Path(d) / "x.nam"), "--out", str(out),
                               "--di", str(Path(d) / "nope.wav"), "--gain", "flat",
                               "--cell", "high"])
             self.assertEqual(rc, 2, buf.getvalue())
@@ -229,7 +229,7 @@ class OutputPathTest(unittest.TestCase):
     def test_out_must_not_be_the_nam(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(NAM), "--out", str(NAM), "--cab", "off"])
+            rc = nk.main_legacy(["--nam", str(NAM), "--out", str(NAM), "--cab", "off"])
         self.assertEqual(rc, 2, buf.getvalue())
         self.assertIn("would overwrite an input", buf.getvalue())
         self.assertIn("--nam", buf.getvalue())
@@ -241,7 +241,7 @@ class OutputPathTest(unittest.TestCase):
             di.write_bytes(b"not really a wav")
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--out", str(di), "--di", str(di),
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(di), "--di", str(di),
                               "--cab", "off"])
             self.assertEqual(rc, 2, buf.getvalue())
             self.assertIn("--di", buf.getvalue())
@@ -250,7 +250,7 @@ class OutputPathTest(unittest.TestCase):
     def test_out_must_not_be_the_table(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(NAM), "--out", str(TABLE), "--cab", "off"])
+            rc = nk.main_legacy(["--nam", str(NAM), "--out", str(TABLE), "--cab", "off"])
         self.assertEqual(rc, 2, buf.getvalue())
         self.assertIn("--table", buf.getvalue())
 
@@ -273,7 +273,7 @@ class RendererOverrideTest(unittest.TestCase):
                 core = Path(d) / "render"
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-                    rc = nk.main(["--nam", str(NAM), "--gain", "flat", "--cell", "high",
+                    rc = nk.main_legacy(["--nam", str(NAM), "--gain", "flat", "--cell", "high",
                                   "--out", str(Path(d) / "x.krig"), "--nam-core", str(core)])
                 # `main` turns a Refusal into status 2 (it is the CLI wrapper)
                 self.assertEqual(rc, 2, buf.getvalue())
@@ -298,7 +298,7 @@ class RendererOverrideTest(unittest.TestCase):
             with contextlib.redirect_stdout(buf), \
                     mock.patch.object(converter, "render_nam", return_value={"nam_out": Path(d) / "n.wav"}), \
                     mock.patch.object(nsc, "check", side_effect=sentinel) as spy, self.assertRaises(RuntimeError):
-                nk.main(["--nam", str(NAM), "--cab", "off", "--gain", "flat",
+                nk.main_legacy(["--nam", str(NAM), "--cab", "off", "--gain", "flat",
                          "--cell", "high", "--out", str(Path(d) / "x.krig"),
                          "--nam-core", str(core)])
         self.assertTrue(spy.called)

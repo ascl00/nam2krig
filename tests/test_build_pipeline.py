@@ -68,7 +68,7 @@ class BuildPathTest(unittest.TestCase):
             with mock.patch.object(m, "rd", return_value=fake_di), \
                     mock.patch.object(subprocess, "run",
                                       side_effect=AssertionError("subprocess called")):
-                rc = nk.main(["--nam", str(NAM), "--out", str(out),
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out),
                               "--record-json", str(rec_json)])
             self.assertEqual(rc, 0)
             self.assertTrue(out.is_file())
@@ -138,9 +138,9 @@ class BuildPathTest(unittest.TestCase):
                 # `--gain flat` keeps the per-NAM law out of this test: it is about the guard, and
                 # the envelope is a warning by default, so the refusal needs `--strict-envelope`.
                 flat = ["--gain", "flat", "--cell", "high", "--strict-envelope"]
-                self.assertEqual(nk.main(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"),
+                self.assertEqual(nk.main_legacy(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"),
                                           *flat]), 2)
-                rc = nk.main(["--nam", str(NAM), "--out", str(out), "--force", "--gain", "flat",
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out), "--force", "--gain", "flat",
                               "--cell", "high"])
             finally:
                 for p in reversed(patches):
@@ -200,7 +200,7 @@ class FitRecordTest(unittest.TestCase):
             pt.start()
         try:
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--out", str(out), "--gain", "flat",
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out), "--gain", "flat",
                               "--cell", "high", *extra])
         finally:
             for pt in reversed(patches):
@@ -313,7 +313,7 @@ class RailPolicyTest(unittest.TestCase):
         buf = io.StringIO()
         try:
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--out", str(out)] + list(extra))
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out)] + list(extra))
         finally:
             for p in reversed(patches):
                 p.stop()
@@ -393,7 +393,7 @@ class SuppliedRecordValidationTest(unittest.TestCase):
         work = Path(d) / "work"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+            rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
                           "--work", str(work), "--record-json", str(rec)])
         return rc, buf.getvalue(), out, work
 
@@ -470,7 +470,7 @@ class SuppliedRecordValidationTest(unittest.TestCase):
             rec.write_text(json.dumps({"record_db": list(base)}))
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--di", str(DI),
+                rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI),
                               "--out", str(Path(d) / "rig.krig"),
                               "--work", str(Path(d) / "work"),
                               "--record-json", str(rec),
@@ -584,7 +584,7 @@ class EdgeCaseRobustnessTest(unittest.TestCase):
             pt.start()
         try:
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--out", str(out), "--table", str(table),
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out), "--table", str(table),
                               "--cab", "off", *extra])
         finally:
             for pt in reversed(patches):

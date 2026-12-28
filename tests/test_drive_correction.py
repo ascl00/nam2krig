@@ -14,7 +14,7 @@ from support import nk
 
 
 def request(*opts):
-    return nk.parse_request(["--nam", "unused.nam", "--out", "unused.krig", *opts])
+    return nk.parse_request_legacy(["--nam", "unused.nam", "--out", "unused.krig", *opts])
 
 
 class DriveOptions(TestCase):
@@ -22,7 +22,7 @@ class DriveOptions(TestCase):
         self.assertFalse(request().drive_correction)
         for args in (("--drive", "cool"), ("--record-json", "missing.json")):
             with self.assertRaisesRegex(Refusal, "conflicts"):
-                converter.convert(request("--drive-correction", *args))
+                converter.convert_legacy(request("--drive-correction", *args))
 
     def test_no_calibration_clobber(self):
         req = request("--drive-correction")

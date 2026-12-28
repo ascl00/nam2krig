@@ -85,13 +85,13 @@ class FallbackCase(unittest.TestCase):
 
     def setUp(self):
         self.runs = {"n": 0}
-        real_run = nk._run
+        real_run = nk._run_legacy
 
         def counting_run(argv=None):
             self.runs["n"] += 1
             return real_run(argv)
 
-        patcher = mock.patch.object(nk, "_run", side_effect=counting_run)
+        patcher = mock.patch.object(nk, "_run_legacy", side_effect=counting_run)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -116,7 +116,7 @@ class FallbackCase(unittest.TestCase):
                 "--di", str(DI)] + list(extra)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = nk.main(argv)
+            rc = nk.main_legacy(argv)
         return rc, buf.getvalue(), out
 
     def fresh_work(self):
@@ -505,7 +505,7 @@ class SingleExecutionTest(FallbackCase):
                                side_effect=wrap("compose", real[2])), \
              mock.patch.object(ms, "acquire_swell", side_effect=wrap("swell", real[3])), \
              contextlib.redirect_stdout(buf):
-            rc = nk.main(argv)
+            rc = nk.main_legacy(argv)
         return rc, buf.getvalue(), out, counts
 
     def test_the_default_build_measures_and_decides_each_thing_once(self):
@@ -526,7 +526,7 @@ class SingleExecutionTest(FallbackCase):
         buf = io.StringIO()
         with mock.patch.object(rec, "compose_cell_gain", side_effect=boom), \
              contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+            rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
                           "--work", str(self.work)])
         text = buf.getvalue()
         self.assertEqual(rc, 0, text)
@@ -554,7 +554,7 @@ class SingleExecutionTest(FallbackCase):
         buf = io.StringIO()
         with mock.patch.object(ms, "h3_growth", side_effect=counted_growth), \
              contextlib.redirect_stdout(buf):
-            rc = nk.main(base + ["--out", str(out)])
+            rc = nk.main_legacy(base + ["--out", str(out)])
         self.assertEqual(rc, 0, buf.getvalue())
         self.assertEqual(counts["growth"], 0,
                          "the compression path must not measure the growth slope")
@@ -567,7 +567,7 @@ class SingleExecutionTest(FallbackCase):
         with mock.patch.object(ms, "h3_growth", side_effect=counted_growth), \
              mock.patch.object(rec, "compose_cell_gain", side_effect=boom), \
              contextlib.redirect_stdout(buf2):
-            rc = nk.main(base + ["--out", str(out2)])
+            rc = nk.main_legacy(base + ["--out", str(out2)])
         text = buf2.getvalue()
         self.assertEqual(rc, 0, text)
         self.assertIn("falling back to the legacy", text)
@@ -627,7 +627,7 @@ class SingleExecutionTest(FallbackCase):
              mock.patch.object(ms, "acquire_swell", side_effect=swell), \
              mock.patch.object(dec, "plan_automatic", side_effect=planner), \
              contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+            rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
                           "--work", work])
         text = buf.getvalue()
         self.assertEqual(rc, 0, text)
@@ -656,7 +656,7 @@ class SingleExecutionTest(FallbackCase):
              mock.patch.object(ms, "h3_growth", side_effect=growth), \
              mock.patch.object(rec, "compose_cell_gain", side_effect=compose), \
              contextlib.redirect_stdout(buf2):
-            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--gain", "h3",
+            rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI), "--gain", "h3",
                           "--out", str(out2), "--work", work])
         self.assertEqual(rc, 2)
         self.assertIn("REFUSED", buf2.getvalue())
@@ -686,7 +686,7 @@ class SingleExecutionTest(FallbackCase):
              mock.patch.object(ms, "harmonics", side_effect=harm_zero), \
              mock.patch.object(rec, "compose_cell_gain", side_effect=compose), \
              contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+            rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
                           "--work", work])
         rep = json.loads(out.with_suffix(".krig.json").read_text())
         outcomes = [a["outcome"] for a in rep["selection_attempts"]]
@@ -719,7 +719,7 @@ class SingleExecutionTest(FallbackCase):
              mock.patch.object(ms, "h3_growth", side_effect=growth), \
              mock.patch.object(rec, "compose_cell_gain", side_effect=compose), \
              contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+            rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
                           "--work", work])
         self.assertEqual(rc, 2)
         text = buf.getvalue()
@@ -743,7 +743,7 @@ class SingleExecutionTest(FallbackCase):
         buf = io.StringIO()
         with mock.patch.object(ms, "harmonics", side_effect=no_fundamental), \
              contextlib.redirect_stdout(buf):
-            rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--gain", "h3",
+            rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI), "--gain", "h3",
                           "--out", str(out), "--work", str(self.work)])
         text = buf.getvalue()
         self.assertEqual(rc, 2)
@@ -768,7 +768,7 @@ class SingleExecutionTest(FallbackCase):
             with mock.patch.object(ms, "harmonics", side_effect=wrap("h3", ms.harmonics)), \
                  mock.patch.object(ms, "acquire_swell", side_effect=wrap("swell", ms.acquire_swell)), \
                  contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
+                rc = nk.main_legacy(["--nam", str(NAM), "--di", str(DI), "--out", str(out),
                               "--work", str(self.work)] + list(extra))
             self.assertEqual(rc, 0, buf.getvalue())
             self.assertEqual(counts["h3"], want_h3, extra)

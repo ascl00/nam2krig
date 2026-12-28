@@ -247,7 +247,7 @@ class SingleCellCliAndValidation(unittest.TestCase):
         for extra in conflicts:
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as td:
                 out = Path(td) / "out.krig"
-                req = nk.parse_request(
+                req = nk.parse_request_legacy(
                     ["--nam", "a.nam", "--out", str(out), "--single-cell", *extra])
                 before = set(Path(td).iterdir())
                 with self.assertRaises(Refusal) as ctx:
@@ -264,10 +264,10 @@ class SingleCellCliAndValidation(unittest.TestCase):
                           ["--strict-record"], ["--verbose"], ["--no-metadata"],
                           ["--table", "other.json"], ["--di", "d.wav"],
                           ["--asset-root", td], ["--nam-core", "core"]):
-                req = nk.parse_request(base + extra)
+                req = nk.parse_request_legacy(base + extra)
                 sc.validate_request(req)  # documented eligibility fallback, not refusal
-            ordinary = nk.parse_request(["--nam", str(MESA), "--out",
-                                         str(Path(td) / "o.krig")])
+            ordinary = nk.parse_request_legacy(["--nam", str(MESA), "--out",
+                                                str(Path(td) / "o.krig")])
             sc.validate_request(ordinary)
 
     def test_resolve_paths_protects_v2_asset_and_inputs(self):
@@ -1086,7 +1086,7 @@ class SingleCellConverterOrder(unittest.TestCase):
                 mock.patch.object(converter, "apply_single_cell", side_effect=single_cell), \
                 mock.patch.object(converter, "build_verify_publish", side_effect=build), \
                 mock.patch.object(converter, "write_report", side_effect=write):
-            rc = converter.convert(req, emit=lambda *a: None)
+            rc = converter.convert_legacy(req, emit=lambda *a: None)
         return rc, calls
 
     def test_default_and_single_cell_fallback_share_original_sequence(self):
@@ -1127,7 +1127,8 @@ class SingleCellPackagingAndHygiene(unittest.TestCase):
         text = (ROOT / "pyproject.toml").read_text()
         self.assertIn('"dense_drive_v2.json"', text)
         self.assertIn('"nam2krig.drive_data" = ["drive_correction_v1.json", '
-                      '"dense_drive_v1.json", "dense_drive_v2.json"]', text)
+                      '"dense_drive_v1.json", "dense_drive_v2.json", "table.json", '
+                      '"rig_defaults.json", "direct_rig_assets_v1.json"]', text)
         self.assertEqual(sc.calibration_path(), V2_ASSET)
         self.assertEqual(_sha(V2_ASSET), APPROVED_DIGEST)
         loaded = sc.load_calibration_asset()

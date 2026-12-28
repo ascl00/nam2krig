@@ -78,14 +78,16 @@ class Request:
     no_metadata: bool
     drive_correction: bool = False
     dense_drive: bool | None = None
-    #: Explicit opt-in to the renderer-free single-cell path (Task 89E). Off by
-    #: default; the existing dense-drive tri-state and default path are untouched.
+    #: Compatibility spelling retained from the old opt-in path.  Since 93G the
+    #: validated single-cell pipeline is the default for ordinary CLI and Python
+    #: conversions regardless of this value; legacy ``convert_legacy`` still
+    #: reads it only when that non-default entrypoint is called explicitly.
     single_cell: bool = False
 
     @property
     def use_dense_drive(self) -> bool:
-        """Explicit choices take priority. Otherwise preserve manual bank inputs
-        and the separate Direct Amp correction. Final eligibility needs the rig.
+        """Legacy automatic dense-drive predicate (used by the retained legacy
+        pipeline only; the default pipeline always measures dense knees).
         """
         if self.dense_drive is not None:
             return self.dense_drive
@@ -93,7 +95,7 @@ class Request:
 
     @property
     def use_single_cell(self) -> bool:
-        """The single-cell path is strictly opt-in; nothing else enables it."""
+        """Legacy opt-in predicate; not used for routing by the default pipeline."""
         return bool(self.single_cell)
 
 

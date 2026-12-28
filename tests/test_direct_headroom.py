@@ -256,7 +256,7 @@ def _make_state(tmp: Path, peak: float):
     probe = tmp / "dummy_probe.wav"
     probe.write_bytes(b"")
     out = tmp / "out.krig"
-    req0 = nk.parse_request(["--nam", str(nam), "--out", str(out), "--di", str(di),
+    req0 = nk.parse_request_legacy(["--nam", str(nam), "--out", str(out), "--di", str(di),
                              "--probe", str(probe)])
     req = dataclasses.replace(req0, cab="off", container=None, table=TABLE)
     cal = calibration.Calibration.load(TABLE, 44100, 14336)
