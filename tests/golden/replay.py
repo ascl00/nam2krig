@@ -193,7 +193,7 @@ class ReplayHarness:
         args = [
             "--nam", str(req.nam), "--out", str(req.out),
             "--di", str(req.di), "--probe", str(req.probe),
-            "--table", str(req.table), "--nam-core", str(req.nam_core),
+            "--nam-core", str(req.nam_core),
             "--work", str(req.work), "--cab", req.cab,
         ]
         if req.report_json is not None:

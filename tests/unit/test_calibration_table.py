@@ -9,7 +9,7 @@ from pathlib import Path
 
 from nam2krig import calibration
 
-from support import CAB_PRESET, cab_row, nk, real_cab_row, row, TABLE
+from support import CAB_PRESET, cab_row, real_cab_row, row, TABLE
 
 
 class LoadTableTest(unittest.TestCase):
@@ -66,12 +66,12 @@ class LoadTableTest(unittest.TestCase):
     def test_accepts_the_committed_table(self):
         if not TABLE.is_file():
             self.skipTest("characterisation table absent")
-        loaded = calibration.load_table(TABLE, 44100, nk.DEFAULT_DS)
+        loaded = calibration.load_table(TABLE, 44100, 8192)
         self.assertEqual(len(loaded["p_flat_db"]), 256)
         self.assertEqual(loaded["record_kind"], "band_power")
         self.assertEqual(loaded["cabinet"], {"1536:2": 0})
-        self.assertEqual(loaded["ds"], nk.DEFAULT_DS)
-        for ds in nk.DS_LADDER:
+        self.assertEqual(loaded["ds"], 8192)
+        for ds in (16383, 14336, 12288, 10240, 8192):
             cell = calibration.load_table(TABLE, 44100, ds)
             self.assertEqual(cell["ds"], ds)
             self.assertEqual(len(cell["p_flat_db"]), 256)

@@ -44,7 +44,8 @@ to choose a route. A capture that includes a cabinet can use the bundled
 C80 preset. Its contribution is accounted for once when computing the amp
 record, leaving a swappable cabinet in the rig. Direct uses empty cabinet
 banks. Forcing `--cab off` on a full capture leaves its cabinet tone in the
-amp record. See the [cabinet guide](../fixtures/README.md#cabinets).
+amp record. Use `--cab on` to force C80.
+See the [cabinet guide](../fixtures/README.md#cabinets).
 
 The operating point links effective gain to written Gain, Distortion Sense,
 Definition, gate and volume settings. The instrument tag is independent of

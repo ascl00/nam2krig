@@ -15,7 +15,6 @@ import io
 import json
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -67,16 +66,28 @@ class ParserAndRoutingCleanTests(unittest.TestCase):
         args = ["--nam", "a.nam", "--out", "a.krig"]
         req = nk.parse_request(args)
         self.assertEqual(req, cli.parse_request(args))
-        self.assertEqual(req.ds, 8192)             # validated N default rung
         self.assertEqual(req.cab, "auto")
-        self.assertIsNone(req.dense_drive)
-        self.assertFalse(req.single_cell)
-        self.assertTrue(nk.parse_request([*args, "--single-cell"]).single_cell)
-        self.assertEqual(nk.parse_request([*args, "--single-cell"]).ds, 8192)
-        # explicit legacy flags still parse (so the pipeline can refuse them)
-        self.assertIs(nk.parse_request([*args, "--no-dense-drive"]).dense_drive, False)
+        self.assertEqual(
+            set(vars(req)),
+            set(
+                [
+                    "nam",
+                    "out",
+                    "cab",
+                    "instrument",
+                    "verbose",
+                    "report_json",
+                    "di",
+                    "nam_core",
+                    "work",
+                    "strict_rail",
+                    "no_metadata",
+                    "probe",
+                ]
+            ),
+        )
         # parser description documents the default single-cell pipeline
-        text = nk.build_parser().format_help()
+        text = " ".join(nk.build_parser().format_help().split())
         self.assertIn("validated single-cell pipeline", text)
         self.assertIn("no runtime fallback", text)
         # packaging wiring exposes the installed public command
@@ -128,13 +139,9 @@ class ParserAndRoutingCleanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             req = nk.parse_request(["--nam", str(Path(td) / "x.nam"),
                                     "--out", str(Path(td) / "x.krig")])
-            for flag in (False, True):
-                request = replace(req, single_cell=flag)
-                with self.subTest(single_cell=flag), _no_legacy(), \
-                        mock.patch.object(pipe, "convert",
-                                          return_value=_fake_result()) as spy:
-                    self.assertEqual(converter.convert(request), 0)
-                    spy.assert_called_once_with(request)
+            with _no_legacy(), mock.patch.object(pipe, "convert", return_value=_fake_result()) as spy:
+                self.assertEqual(converter.convert(req), 0)
+                spy.assert_called_once_with(req)
             refusal = {"stage": "outcome", "code": "x", "reason": "refused reason",
                        "status": "refused"}
             with _no_legacy(), \
@@ -143,72 +150,60 @@ class ParserAndRoutingCleanTests(unittest.TestCase):
                                                                 refusal=refusal)), \
                     self.assertRaisesRegex(Refusal, "refused reason"):
                 converter.convert(req)
-            with _no_legacy(), \
-                    mock.patch.object(pipe, "convert",
-                                      return_value=_fake_result(
-                                          "error", error={"reason": "io failure"})), \
-                    self.assertRaisesRegex(Refusal, "io failure"):
+            with (
+                _no_legacy(),
+                mock.patch.object(pipe, "convert", return_value=_fake_result("error", error={"reason": "io failure"})),
+                self.assertRaisesRegex(Refusal, "io failure"),
+            ):
                 converter.convert(req)
 
-    def test_incompatible_legacy_options_refused_clearly_no_rig_no_legacy(self):
-        expected = {
-            ("--dense-drive",): "incompatible_explicit_request",
-            ("--no-dense-drive",): "incompatible_explicit_request",
-            ("--drive-correction",): "incompatible_explicit_request",
-            ("--gain", "flat"): "incompatible_explicit_request",
-            ("--cell", "clean"): "incompatible_explicit_request",
-            ("--ds", "14336"): "incompatible_explicit_request",
-            ("--fixed-gain", "6000"): "incompatible_explicit_request",
-            ("--force",): "force_override_not_supported",
-            ("--strict-envelope",): "strict_envelope_not_supported_in_single_cell",
-            ("--drive", "cool"): "incompatible_explicit_request",
-            ("--volume-db", "1"): "incompatible_explicit_request",
-            ("--gate", "0"): "incompatible_explicit_request",
-            ("--h3-offset-db", "1"): "incompatible_explicit_request",
-            ("--no-hot-clean",): "incompatible_explicit_request",
-            ("--clean-ds", "12288"): "incompatible_explicit_request",
-            ("--record-fit",): "incompatible_explicit_request",
-            ("--fit-record",): "incompatible_explicit_request",
-            ("--cab", "flat"): "explicit_flat_cabinet_unsupported_pending_validation",
-        }
-        with tempfile.TemporaryDirectory() as td:
-            d = Path(td)
-            rec = d / "rec.json"
-            rec.write_text("{}")
-            container = d / "c.krig"
-            container.write_bytes(b"x")
-            extra_paths = [
-                (("--record-json", str(rec)), "unsupported_supplied_record_pending_validation"),
-                (("--record-eq-json", str(rec)), "incompatible_explicit_request"),
-                (("--container", str(container)), "custom_container_unsupported"),
-                (("--asset-root", str(d)), "incompatible_explicit_request"),
-            ]
-            cases = [(opts, code) for opts, code in expected.items()] + extra_paths
-            for index, (opts, code) in enumerate(cases):
-                with self.subTest(opts=opts):
-                    out = d / f"out{index}.krig"
-                    sout, serr = io.StringIO(), io.StringIO()
-                    with _no_legacy(), contextlib.redirect_stdout(sout), \
-                            contextlib.redirect_stderr(serr):
-                        rc = nk.main(["--nam", str(d / "missing.nam"),
-                                      "--out", str(out), *opts])
-                    self.assertEqual(rc, 2, (sout.getvalue(), serr.getvalue()))
-                    self.assertIn("REFUSED [", sout.getvalue())
-                    self.assertIn(f"/{code}]", sout.getvalue())
-                    self.assertIn(f"/{code}]", serr.getvalue())
-                    self.assertFalse(out.exists())
-                    report = json.loads((d / f"out{index}.krig.json").read_text())
-                    self.assertEqual(report["status"], "refused")
-                    self.assertEqual(report["refusal"]["code"], code)
-                    self.assertIsNone(report["output"])
+    def test_retired_flags_fail_before_conversion(self):
+        flags = [
+            "dense-drive",
+            "no-dense-drive",
+            "drive-correction",
+            "single-cell",
+            "volume-db",
+            "gate",
+            "asset-root",
+            "cell",
+            "ds",
+            "fixed-gain",
+            "strict-record",
+            "strict-envelope",
+            "force",
+            "gain",
+            "hot-clean",
+            "no-hot-clean",
+            "hot-clean-cut",
+            "h3-offset-db",
+            "clean-ds",
+            "drive",
+            "record-json",
+            "record-eq-json",
+            "record-fit",
+            "fit-record",
+            "table",
+            "rate",
+            "container",
+            "cab-preset",
+            "nam-c",
+        ]
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(cli, "convert") as convert:
+            out = Path(td) / "test.krig"
+            for flag in flags:
+                err = io.StringIO()
+                with self.subTest(flag=flag), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as exc:
+                    nk.main(["--nam", "a.nam", "--out", str(out), "--" + flag])
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("unrecognized arguments", err.getvalue())
+            convert.assert_not_called()
+            self.assertEqual(list(Path(td).iterdir()), [])
 
-    def test_single_cell_and_strict_record_are_compatible_and_supported_options_pass(self):
+    def test_supported_options_reach_input_validation(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
-            # --single-cell is a redundant spelling: the same refusal path (missing NAM)
-            # is reached without any incompatible-option refusal.
-            for index, extra in enumerate(([], ["--single-cell"],
-                                            ["--strict-record"],
+            for index, extra in enumerate(([], ["--cab", "on"],
                                             ["--strict-rail"],
                                             ["--no-metadata"],
                                             ["--instrument", "guitar"],
@@ -225,23 +220,6 @@ class ParserAndRoutingCleanTests(unittest.TestCase):
                     self.assertNotIn("incompatible_explicit_request", sout.getvalue())
                     self.assertFalse(out.exists())
 
-    def test_explicit_validated_c80_preset_is_accepted_as_supported_option(self):
-        if not (Path(__file__).resolve().parents[2] / "src" / "nam2krig" / "calibration" / "assets" /
-                "synthetic-generic-4x12-v1.kpreset").is_file():
-            self.skipTest("C80 preset fixture absent")
-        with tempfile.TemporaryDirectory() as td:
-            d = Path(td)
-            c80 = (Path(__file__).resolve().parents[2] / "src" / "nam2krig" / "calibration" / "assets" /
-                   "synthetic-generic-4x12-v1.kpreset")
-            sout, serr = io.StringIO(), io.StringIO()
-            with _no_legacy(), contextlib.redirect_stdout(sout), \
-                    contextlib.redirect_stderr(serr):
-                rc = nk.main(["--nam", str(d / "missing.nam"),
-                              "--out", str(d / "x.krig"), "--cab", "on",
-                              "--cab-preset", str(c80)])
-            self.assertEqual(rc, 2)
-            self.assertIn("REFUSED [outcome/missing_nam]", sout.getvalue())
-
 
 class FixtureBackedDefaultTests(_Base):
     """End-to-end CLI/API defaults through the validated pipeline (fixture-gated)."""
@@ -250,7 +228,7 @@ class FixtureBackedDefaultTests(_Base):
         args = [
             "--nam", str(req.nam), "--out", str(req.out),
             "--di", str(req.di), "--probe", str(req.probe),
-            "--table", str(req.table), "--nam-core", str(req.nam_core),
+            "--nam-core", str(req.nam_core),
             "--work", str(req.work), "--cab", req.cab,
         ]
         if req.report_json is not None:

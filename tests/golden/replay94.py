@@ -136,7 +136,7 @@ class OfflineReplay:
         args = [
             "--nam", str(request.nam), "--out", str(request.out),
             "--di", str(request.di), "--probe", str(request.probe),
-            "--table", str(request.table), "--nam-core", str(request.nam_core),
+            "--nam-core", str(request.nam_core),
             "--work", str(request.work), "--cab", request.cab,
         ]
         if request.report_json is not None:

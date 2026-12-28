@@ -25,7 +25,7 @@ from typing import Any
 from .. import contracts as a
 from ..errors import CompositionRefusal
 from ..io_utils import sha256_file as _io_sha256
-from ..request import Request, resolved_table_path
+from ..request import Request
 from ..measure.renderer import renderer_identity as _renderer_identity
 from ..dense_types import (
     BINARY_RATE_HZ, BIN_COUNT, C80_SHA256, DI_SHA256, DenseCalibrationError, FEATURE_COUNT,
@@ -2863,11 +2863,6 @@ def validate_model(request: Request) -> tuple[str, int, dict[str, Any], dict[str
             "unsupported_rate", stage="outcome",
             detail=(f"NAM native sample rate {rate} Hz is not supported; the single-cell "
                     f"measurement protocol requires {NATIVE_RATE_HZ} Hz"))
-    if int(request.rate) != KEMPER_RATE_HZ:
-        raise CompositionRefusal(
-            "unsupported_rate", stage="outcome",
-            detail=(f"output rate {request.rate} Hz is not supported; the Kemper grid "
-                    f"requires {KEMPER_RATE_HZ} Hz"))
     meta = nam_info.get("metadata")
     if not isinstance(meta, dict):
         try:
@@ -2916,8 +2911,8 @@ def validate_stimulus_and_renderer(request: Request, nam_core: Path
     return di_sha, probe_sha, renderer_sha
 
 
-def validate_table_and_v2(request: Request, assets: Any) -> tuple[Path, str, Any]:
-    table_path = resolved_table_path(request, assets)
+def validate_table_and_v2(assets: Any) -> tuple[Path, str, Any]:
+    table_path = Path(assets.table_path)
     if not table_path.is_file():
         raise CompositionRefusal("corrupt_required_asset", stage="assets",
                                  detail=f"characterisation table not found: {table_path}")

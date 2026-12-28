@@ -71,11 +71,9 @@ nam2krig --nam "path/to/Amp.nam" --out out/amp.krig --cab off
 This keeps the model’s entire tone in the amp section. If the model already
 includes a cabinet, its sound stays baked in.
 
-For automatic cabinet selection, omit `--cab off`. If the converter detects a
-cabinet it uses the generated first-party `synthetic-generic-4x12-v1.kpreset`
-asset to create a swappable cabinet. The validated single-cell path accepts
-only that C80 asset (by content digest); `--cab flat` and custom cabinet
-presets are refused with a clear reason rather than substituted. The asset is
+By default, the converter detects whether the capture includes a cabinet.
+Use `--cab on` to force the bundled, swappable C80 cabinet
+(`synthetic-generic-4x12-v1.kpreset`). The asset is
 reproduced byte-for-byte by `tools/synthetic_cabinet.py` from the sanitized
 `tools/synthetic_cabinet_manifest.json` (see the [fixture guide](fixtures/README.md#cabinets)).
 If you want a cabinet of your own, play the Direct Amp rig through an external
@@ -90,12 +88,9 @@ Gain, DistortionSense and Definition), measures drive corrections at 40
 frequencies, predicts and compensates the frequency response, applies the
 validated record protection and publishes a verified rig. It defaults to
 guitar instrumentation; use `--instrument bass` or `--instrument acoustic` to
-change the classification. `--single-cell` is accepted as a compatible redundant
-spelling of the default. `--strict-rail` refuses a railed source instead of
-warning.
-
-The converter refuses incompatible manual controls and legacy strategy
-options. Run `nam2krig --help` for details.
+change the classification. Use `--strict-rail` to refuse a railed source.
+Run `nam2krig --help` for all supported options. Unknown options exit with
+status 2 before conversion and produce no JSON report.
 
 Default stderr shows grouped, actionable warnings (one concise line per issue);
 routine diagnostics remain in the JSON report and are shown with exact values
@@ -103,10 +98,6 @@ by `--verbose`. A warning still publishes the verified rig and exits 0; a
 refusal prints `REFUSED [stage/code]: reason`, publishes no new rig and exits 2;
 an I/O error exits 1. Existing output rig and report files are preserved on
 refusal, and output collision checks and atomic publication are retained.
-
-`--help` groups the options: everyday conversions need only the first group;
-the advanced and compatibility/legacy groups cover renderers, caches, strict
-policies and options that are refused by the default path.
 
 Alongside `out/amp.krig` the default path writes `amp.krig.json` (schema
 `nam2krig.single-cell.build/1`) with the complete decision trace, structured

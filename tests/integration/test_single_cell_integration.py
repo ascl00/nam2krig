@@ -105,15 +105,8 @@ class SyntheticHarness:
 
     def request(self, *, out_name: str = "out.krig", **overrides) -> Request:
         values = dict(
-            nam=self.nam, di=self.di, probe=self.probe, table=TABLE,
-            container=None, cab_preset=None, record_json=None, record_eq_json=None,
-            out=self.root / out_name, report_json=None, work=self.work,
-            nam_core=self.core, asset_root=None, rate=44100, ds=8192,
-            cab="auto", drive="flat", cell="auto", gain="auto", fixed_gain=None,
-            h3_offset_db=0.0, volume_db=0.0, gate=None, clean_ds=None,
-            hot_clean=True, hot_clean_cut=0.7, record_fit=False, fit_record=False,
-            force=False, strict_record=False, strict_envelope=False,
-            strict_rail=False, verbose=False, instrument=None, no_metadata=False,
+            nam=self.nam, di=self.di, probe=self.probe, out=self.root / out_name,
+            work=self.work, nam_core=self.core,
         )
         values.update(overrides)
         return Request(**values)
@@ -512,62 +505,16 @@ class ApiWarningAndRefusalTests(_Base):
                 self.assertEqual(report["neutral_base"]["reason"],
                                  "effective_gain_below_path_support")
 
-    def test_explicit_flat_and_custom_cabinet_never_substitute_c80(self):
-        req = self.h.request(cab="flat")
-        res = pipe.convert(req, services=self.h.services("C80"))
-        self.assertEqual(res.status, "refused")
-        self.assertEqual(res.refusal["code"],
-                         "explicit_flat_cabinet_unsupported_pending_validation")
-        self.assertEqual(res.refusal["category"], "route_and_request")
-        self.assertFalse(req.out.exists())
-        # custom preset (different bytes) is refused, never mapped to C80
-        custom = self.tmp / "custom.kpreset"
-        shutil.copyfile(FLAT_PRESET, custom)
-        req2 = self.h.request(out_name="on.krig", cab="on", cab_preset=custom)
-        res2 = pipe.convert(req2, services=self.h.services("C80"))
-        self.assertEqual(res2.status, "refused")
-        self.assertEqual(res2.refusal["code"],
-                         "explicit_custom_cabinet_unsupported_pending_validation")
-        self.assertIn("never substituted", res2.refusal["reason"])
-        self.assertFalse(req2.out.exists())
-        # on without preset keeps the existing public CLI requirement
-        req3 = self.h.request(out_name="on2.krig", cab="on")
-        res3 = pipe.convert(req3, services=self.h.services("C80"))
-        self.assertEqual(res3.refusal["code"], "incompatible_explicit_request")
-        # a byte-identical copy of the validated C80 preset preserves actual identity
-        c80_copy = self.tmp / "validated-c80-copy.kpreset"
-        shutil.copyfile(C80_PRESET, c80_copy)
-        req4 = self.h.request(out_name="copy.krig", cab="on", cab_preset=c80_copy)
-        res4 = pipe.convert(req4, services=self.h.services("C80"))
-        self.assertEqual(res4.status, "normal")
-        self.assertTrue(Path(res4.rig_path).is_file())
-        self.assertEqual(res4.trace["composition"]["cabinet"]["asset_path"],
-                         str(c80_copy))
-        self.assertEqual(res4.trace["composition"]["cabinet"]["asset_sha256"],
-                         a.C80_SHA256)
-        self.assertEqual(res4.trace["contracts"]["route"]["route"], "C80")
+    def test_on_uses_bundled_c80_even_for_amp_only_metadata(self):
+        h = SyntheticHarness(self.tmp, metadata={"gear_type": "amp"})
+        result = pipe.convert(h.request(cab="on"), services=h.services("C80"))
+        self.assertEqual(result.status, "normal", result.refusal)
+        self.assertEqual(result.trace["contracts"]["route"]["route"], "C80")
+        self.assertEqual(result.trace["composition"]["cabinet"]["asset_sha256"], a.C80_SHA256)
 
-    def test_strict_legacy_options_and_programmer_errors(self):
+    def test_invalid_options_and_programmer_errors(self):
         bad_options = [
-            ("record_json", self.tmp / "rec.json", "unsupported_supplied_record_pending_validation"),
-            ("record_eq_json", self.tmp / "eq.json", "incompatible_explicit_request"),
-            ("record_fit", True, "incompatible_explicit_request"),
-            ("fixed_gain", 6000, "incompatible_explicit_request"),
-            ("gain", "flat", "incompatible_explicit_request"),
-            ("cell", "clean", "incompatible_explicit_request"),
-            ("ds", 14336, "incompatible_explicit_request"),
-            ("force", True, "force_override_not_supported"),
-            ("strict_envelope", True, "strict_envelope_not_supported_in_single_cell"),
-            ("drive", "dense", "incompatible_explicit_request"),
-            ("container", self.tmp / "c.krig", "custom_container_unsupported"),
-            ("asset_root", self.tmp, "incompatible_explicit_request"),
-            ("volume_db", -1.0, "incompatible_explicit_request"),
-            ("gate", 0, "incompatible_explicit_request"),
-            ("h3_offset_db", 1.0, "incompatible_explicit_request"),
-            ("hot_clean", False, "incompatible_explicit_request"),
-            ("drive_correction", True, "incompatible_explicit_request"),
-            ("dense_drive", True, "incompatible_explicit_request"),
-            ("clean_ds", 8192, "incompatible_explicit_request"),
+            ("cab", "flat", "incompatible_explicit_request"),
             ("instrument", "triangle", "invalid_instrument"),
         ]
         for index, (field, value, code) in enumerate(bad_options):
@@ -798,13 +745,11 @@ class CliAndPublicationTests(_Base):
         args = [
             "--nam", str(req.nam), "--out", str(req.out),
             "--di", str(req.di), "--probe", str(req.probe),
-            "--table", str(req.table), "--nam-core", str(req.nam_core),
+            "--nam-core", str(req.nam_core),
             "--work", str(req.work), "--cab", req.cab,
         ]
         if req.report_json is not None:
             args += ["--json", str(req.report_json)]
-        if req.cab_preset is not None:
-            args += ["--cab-preset", str(req.cab_preset)]
         if req.instrument is not None:
             args += ["--instrument", req.instrument]
         if req.strict_rail:
@@ -1091,9 +1036,9 @@ class CliAndPublicationTests(_Base):
         c80_copy = self.tmp / "asset-copy.kpreset"
         shutil.copyfile(C80_PRESET, c80_copy)
         before_c80 = c80_copy.read_bytes()
-        req4 = self.h.request(out_name="coll_asset.krig", cab="on",
-                              cab_preset=c80_copy, out=c80_copy)
-        res4 = pipe.convert(req4, services=self.h.services("C80"))
+        req4 = self.h.request(cab="on", out=c80_copy)
+        svc = replace(self.h.services("C80"), rig_assets=RigAssets(c80_asset_path=c80_copy))
+        res4 = pipe.convert(req4, services=svc)
         self.assertEqual(res4.status, "refused")
         self.assertEqual(res4.refusal["code"], "output_collision")
         self.assertEqual(c80_copy.read_bytes(), before_c80)
@@ -1533,7 +1478,7 @@ class WarningPresentationTests(_Base):
         args = [
             "--nam", str(req.nam), "--out", str(req.out),
             "--di", str(req.di), "--probe", str(req.probe),
-            "--table", str(req.table), "--nam-core", str(req.nam_core),
+            "--nam-core", str(req.nam_core),
             "--work", str(req.work), "--cab", req.cab,
         ]
         if req.report_json is not None:

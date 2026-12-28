@@ -32,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -298,19 +298,6 @@ def _prepare_conversion(request: Request, services: PipelineServices,
                         trace: dict[str, Any]) -> BuildResult | _Prepared:
     services = services or PipelineServices()
     assets = services.rig_assets or RigAssets()
-    try:
-        if request.cab_preset is not None and request.cab in ("auto", "on"):
-            preset = Path(request.cab_preset)
-            if preset.is_file() and _sha_file(preset) == a.C80_SHA256:
-                assets = replace(assets, c80_asset_path=preset,
-                                 c80_expected_sha256=a.C80_SHA256)
-    except OSError as exc:
-        trace["request"] = _jsonable({
-            "out": request.out, "cab_preset": request.cab_preset, "error": str(exc),
-        })
-        return finish_error(trace, code="io_error", stage="outcome",
-                             reason=f"I/O failure: {exc}", route=None, report_path=None)
-
     nam_core = Path(request.nam_core) if request.nam_core is not None else _default_nam_core()
     # ---- paths / collisions (before any write) ----------------------------
     try:
@@ -359,16 +346,16 @@ def _prepare_conversion(request: Request, services: PipelineServices,
     try:
         # ---- static option validation -------------------------------------
         try:
-            _validate_request_options(request, assets)
+            _validate_request_options(request)
             nam_sha, nam_rate, metadata_raw, nam_info = _validate_model(request)
             di_sha, probe_sha, renderer_sha = _validate_stimulus_and_renderer(
                 request, nam_core)
-            table_path, table_sha, calibration = _validate_table_and_v2(request, assets)
+            table_path, table_sha, calibration = _validate_table_and_v2(assets)
         except CompositionRefusal as exc:
             return finish_composition_refusal(
                 trace, exc, route=None, warnings=(), report_path=report_path)
 
-        asset_paths = _asset_paths(request, assets)
+        asset_paths = _asset_paths(assets)
         trace["identities"] = _jsonable({
             "nam_sha256": nam_sha,
             "nam_path": str(request.nam),
@@ -467,7 +454,7 @@ def _route_stage(request: Request, prepared: _Prepared, acquired: _Acquired,
         c80_path = Path(asset_paths["c80_preset"])
         flat_path = _packaged_calibration_file("synthetic-flat-control.kpreset")
         decision, evidence, cabinet_assets = resolve_route_for_request(
-            cab=request.cab, cab_preset=request.cab_preset,
+            cab=request.cab,
             instrument=request.instrument, metadata=prepared.metadata_raw,
             hf_ratio=acquired.hf_ratio, hf_reason=acquired.hf_reason,
             c80_path=c80_path, flat_path=flat_path, sha256_file=_sha_file,
@@ -949,8 +936,6 @@ def _compose_and_publish_stage(
             )
         explicit = ExplicitRequest(
             cabinet=request.cab,
-            cabinet_preset=(Path(request.cab_preset)
-                            if request.cab_preset is not None else None),
         )
         internal_rail = InternalRailObservation(
             railed=bool(rail_raw.get("railed", False)),

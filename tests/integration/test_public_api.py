@@ -58,24 +58,24 @@ def test_single_cell_module_help_is_visible():
     assert "validated single-cell pipeline" in proc.stdout
 
 
-def test_unreadable_explicit_preset_returns_io_error(tmp_path, monkeypatch):
-    preset = tmp_path / "unreadable.kpreset"
-    preset.touch()
-    out = tmp_path / "output.krig"
-    req = nam2krig.parse_request([
-        "--nam", str(tmp_path / "missing.nam"), "--out", str(out),
-        "--cab", "on", "--cab-preset", str(preset),
-    ])
+def test_unreadable_bundled_cabinet_returns_io_error(tmp_path, monkeypatch):
+    from test_single_cell_integration import SyntheticHarness
+    h = SyntheticHarness(tmp_path)
+    req = h.request(cab="on")
+    preset = pipeline.RigAssets().c80_asset_path
+    original = pipeline._sha_file
 
     def fail_read(path):
-        raise PermissionError(13, "Permission denied", str(path))
+        if path == preset:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original(path)
 
     monkeypatch.setattr(pipeline, "_sha_file", fail_read)
-    result = pipeline.convert(req)
+    result = pipeline.convert(req, services=h.services("C80"))
     assert result.status == "error" and result.exit_code == 1
     assert result.error["code"] == "io_error"
     assert str(preset) in result.error["reason"]
-    assert not out.exists()
+    assert not req.out.exists()
 
 
 def test_rail_and_render_paths_match_request_defaults():

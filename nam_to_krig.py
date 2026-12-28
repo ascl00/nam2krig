@@ -19,7 +19,6 @@ from nam2krig.request import (                         # noqa: F401
     DEFAULT_DI, DEFAULT_PROBE,
 )
 from nam2krig.cli import (                             # noqa: F401
-    CAB_MODES, DEFAULT_CAB_ASSET, DEFAULT_DS, DEFAULT_TABLE, DRIVE_FLAT, DS_LADDER,
     build_parser, parse_request,
 )
 
