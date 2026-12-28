@@ -7,7 +7,7 @@
     ],
     "kind": "cli",
     "output": "built <ROOT>/C80/<OUT> sha256=ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3 warnings=0 diagnostics=0\n",
-    "report_sha256": "0a35a1d7acb56812e10fe0b733d0fec46b83ed1b383d377adc83b46ccf22ce43",
+    "report_sha256": "72f2c2b6041ce96a9a148e228b24285505e0ff7fbafbde07e9bde5ad79dce647",
     "rig_sha256": "ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3",
     "route": "C80"
   },
@@ -18,7 +18,7 @@
     ],
     "kind": "cli",
     "output": "REFUSED [operating_point/no_valid_source_knees_and_no_positive_clean_evidence]: all 40 coordinates k=2..41 are unmeasured (no valid source knees); cannot constrain effective Gain or a frequency-dependent drive shape; a clean source needs positive clean evidence and a missing knee alone never establishes a clean response\nWARNING [incomplete_inferred_drive]: Incomplete source evidence at k=2..41 (172.27..3531.45 Hz): source knee evidence incomplete (reliable points 0/40); operating point refused rather than assuming missing bands; ambiguous breakup onset remains unresolved at k=2..41 (172.27..3531.45 Hz); required bands unmeasured: high_k24_41, low_k2_10, mid_k11_23. Likely consequence: Missing or ambiguous bands are not assumed clean; no drive shape was invented for the refused operating point.\nREFUSED [operating_point/no_valid_source_knees_and_no_positive_clean_evidence]: all 40 coordinates k=2..41 are unmeasured (no valid source knees); cannot constrain effective Gain or a frequency-dependent drive shape; a clean source needs positive clean evidence and a missing knee alone never establishes a clean response\n",
-    "report_sha256": "55771050d84b86e682a08cef6793f5eb2fdacf30390ee36fede62587d942474b",
+    "report_sha256": "6384be4c533cfc4013c76fd90856dbbd7c2e2eff3594b7947203f6ddb1239790",
     "rig_sha256": null,
     "route": "C80"
   },
@@ -56,7 +56,7 @@
     ],
     "kind": "success",
     "operations": [],
-    "report_sha256": "0a35a1d7acb56812e10fe0b733d0fec46b83ed1b383d377adc83b46ccf22ce43",
+    "report_sha256": "72f2c2b6041ce96a9a148e228b24285505e0ff7fbafbde07e9bde5ad79dce647",
     "rig_bytes": 5696,
     "rig_sha256": "ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3",
     "route": "C80",
@@ -72,7 +72,7 @@
     "kind": "refusal",
     "preserved_rig_sha256": "5d6fd173174410593e6fdecdd20ebb317b8777dbac4d121ce93842bf60e6263a",
     "refusal_code": "no_valid_source_knees_and_no_positive_clean_evidence",
-    "report_sha256": "55771050d84b86e682a08cef6793f5eb2fdacf30390ee36fede62587d942474b",
+    "report_sha256": "6384be4c533cfc4013c76fd90856dbbd7c2e2eff3594b7947203f6ddb1239790",
     "route": "C80",
     "status": "refused",
     "warnings": [
@@ -105,7 +105,7 @@
       "warn.krig.json"
     ],
     "kind": "warning",
-    "report_sha256": "4359e1c1b977f3d5e10d48258b1f61bfaacb28641469ab23185ca89130a12f58",
+    "report_sha256": "c125cf51a3c7264a74a2f7789457b954b81b22bc792fef785dc29f869dd8dff4",
     "rig_bytes": 5696,
     "rig_sha256": "ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3",
     "route": "C80",
@@ -144,7 +144,7 @@
       "volume_redistribution",
       "O1"
     ],
-    "report_sha256": "325d962f1a49f535bfe54bc0fa7e8ec53f766760448e7023c8f4c13c30553a96",
+    "report_sha256": "a7aaa352a61049de6a7925458bf72da33d73b5e420d47f84c4a8cc44a01f4a86",
     "rig_bytes": 5614,
     "rig_sha256": "b6eb78487acf04d85b0e8b11f867d8d80ef3c13bc38963868b15f55d373f0005",
     "route": "Direct",

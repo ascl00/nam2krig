@@ -23,6 +23,7 @@ from nam2krig.conversion import protection as prot
 from nam2krig.conversion import record as record_mod
 from nam2krig.conversion.record import compose
 from nam2krig.kemper import codec as krig_events
+from replay_common import canonical_curve_sha
 from nam2krig.conversion.contracts import (
     CompositionInputs,
     DriveContract,
@@ -49,9 +50,9 @@ def _drive(core):
 
 
 def _sha_curve(values):
-    return "sha256:" + hashlib.sha256(
-        json.dumps([float(v) for v in values], separators=(",", ":")).encode()
-    ).hexdigest()
+    # LAPACK backends may differ in the last bits of the fit.  Keep the
+    # reference-vector check, but canonicalize roundoff before hashing.
+    return "sha256:" + canonical_curve_sha(values)
 
 
 def _request(route, E, core, *, requested=None):

@@ -13,7 +13,9 @@ Every downstream stage (operating point, drive, predictor, record, protection,
 codecs, composition, publication) is the real production code. The replay-only
 DI validation patch is limited to the tiny controlled fixture; strict audio
 validation is covered by dedicated tests. Asset integrity failures remain
-checked by the production code.
+checked by the production code. Golden hashes canonicalize finite floats to nine
+decimal places so LAPACK last-bit differences do not become platform-specific
+baselines; production reports and audio validation are unchanged.
 
 Run as a script to regenerate ``expected.json`` from a clean baseline::
 
@@ -49,6 +51,7 @@ from test_single_cell_integration import (  # noqa: E402
 )
 
 import nam_to_krig  # noqa: E402
+from replay_common import canonical_trace  # noqa: E402
 
 CONTROLLED_DI = ROOT / "tests" / "data" / "controlled_di.wav"
 PROBE = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "probe.wav"
@@ -142,7 +145,7 @@ def _normalize_report(trace: dict, root: Path, out_name: str) -> dict:
     # The controlled v2 copy has a derived digest; it is a harness identity.
     if "identities" in data and "v2_asset_sha256" in data["identities"]:
         data["identities"]["v2_asset_sha256"] = "<CONTROLLED_V2>"
-    return data
+    return canonical_trace(data)
 
 
 def _canonical_sha(value) -> str:

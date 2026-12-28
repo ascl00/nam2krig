@@ -372,9 +372,12 @@ class PredictorBehaviorTests(unittest.TestCase):
         self.assertAlmostEqual(res.weights[1], 1.0, places=12)
         self.assertLess(res.residual_max_abs_db, 1e-9)
         self.assertEqual(res.broad_response_db, res.fits[0].broad_response_db)
-        self.assertEqual(res.fits[0].broad_response_db, tuple(_response(-0.02, 0.3)))
+        for actual, expected in zip(
+                res.fits[0].broad_response_db, _response(-0.02, 0.3), strict=True):
+            self.assertAlmostEqual(actual, expected, places=12)
         self.assertTrue(all(abs(v) < 1e-12 for v in res.incremental_response_db))
-        self.assertEqual(res.delta_db, res.broad_response_db)
+        for actual, expected in zip(res.delta_db, res.broad_response_db, strict=True):
+            self.assertAlmostEqual(actual, expected, places=12)
         self.assertEqual(res.requested_drive_db, req.requested_drive_db)
         self.assertEqual(res.decoded_drive_db, req.decoded_drive_db)
 

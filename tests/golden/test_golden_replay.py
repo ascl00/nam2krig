@@ -1,9 +1,10 @@
 """Deterministic golden replay for the default pipeline (Task 94A).
 
 The expected values were frozen from the unmodified starting commit with
-controlled synthetic stimulus identities.  Any changed decision, warning,
+controlled synthetic stimulus identities. Any changed decision, warning,
 control, file set, report field or rig byte fails here at the first diverging
-scenario.
+scenario. Finite floats are canonicalized only for golden comparison so BLAS
+last-bit roundoff does not create platform-specific failures.
 """
 from __future__ import annotations
 

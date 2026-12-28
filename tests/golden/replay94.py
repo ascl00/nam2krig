@@ -33,6 +33,7 @@ from nam2krig.dense_types import KNEE_BINS
 
 from test_single_cell_integration import SyntheticHarness
 import nam_to_krig as root_cli
+from replay_common import canonical_trace
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTROLLED_DI = ROOT / "tests" / "data" / "controlled_di.wav"
@@ -263,8 +264,9 @@ def _normalise_value(value, root: Path):
 
 
 def normalise_trace(trace, root: Path):
-    """Remove only scratch/checkout path volatility, retaining all decisions."""
-    return _normalise_value(io_utils.jsonable(trace), Path(root))
+    """Normalize paths and roundoff without changing replay decisions."""
+    normalized = _normalise_value(io_utils.jsonable(trace), Path(root))
+    return canonical_trace(normalized)
 
 
 def digest_projection(value, prefix=""):
@@ -342,7 +344,11 @@ def expected_document():
             "starting_sha256": "697306d4940f404c1ffdfa3438687bf103e01735",
             "controlled_di_sha256": CONTROLLED_DI_SHA256,
             "identity_scope": "test-only synthetic calibration identity copies; numerical assets unchanged",
-            "volatile_fields": "absolute scratch/checkout paths only; fixed synthetic metadata retained",
+            "numeric_canonicalization": "finite floats rounded to 9 decimal places for golden hashes only",
+            "volatile_fields": (
+                "absolute scratch/checkout paths and floating-point roundoff only; "
+                "fixed synthetic metadata retained"
+            ),
         },
         "cases": {},
     }
