@@ -279,7 +279,7 @@ def _transfer24(value: int) -> int:
 
 
 def _decode_pair(x_word: int, y_word: int) -> tuple[int, bool]:
-    """One compact record pair, matching decode_amp_record.decode_record."""
+    """One compact record pair, matching kemper.codec.decode_record."""
     x_word &= MASK24
     y_word &= MASK24
     mac_immediate_value = 0x800000 >> 7

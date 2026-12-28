@@ -32,8 +32,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from nam2krig import krig_meta  # noqa: E402
-from nam2krig.krig_events import parse_events, parse_krig_events  # noqa: E402
+from nam2krig.kemper import metadata as krig_meta  # noqa: E402
+from nam2krig.kemper.codec import parse_events, parse_krig_events  # noqa: E402
 
 # Report keys whose *values* locate files rather than describe the build.
 VOLATILE_KEY_NAMES = {"path", "work", "outdir", "cwd"}

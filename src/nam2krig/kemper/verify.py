@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import build_published_krig as bpk
-from .. import build_rig as br
+from . import codec as bpk
+from . import banks as br
 from ..dense_types import DenseIntegrityError, neutral_settings_fingerprint
-from ..krig_events import KrigParseError, parse_krig_events
+from .codec import KrigParseError, parse_krig_events
 from ..conversion.errors import CompositionRefusal
 from ..conversion.protection import decode_bank_db, protection_info
 from .metadata import read_instrument, read_metadata

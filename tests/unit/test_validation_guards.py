@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from nam2krig import validation
+from nam2krig import report as validation
 
 from support import row
 

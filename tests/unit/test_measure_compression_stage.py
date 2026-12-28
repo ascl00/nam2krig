@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from nam2krig import dense_retries as dr
+from nam2krig.measure import compression as dr
 from nam2krig.dense_types import DenseMeasurement, KneePoint
 from nam2krig.measure.source import (
     BOUNDED_RETRY_POLICY,

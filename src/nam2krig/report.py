@@ -1526,23 +1526,24 @@ def guard_ownership(stopped: Mapping[str, Any] | None = None) -> dict[str, Any]:
             },
         },
         "safety_delivery_policy": {
-            "owner": "93B operating_point._screen_law; 93D composition.delivery_refusal_reason",
+            "owner": ("nam2krig.conversion.operating_point._screen_law; "
+                      "nam2krig.conversion.operating_point.delivery_refusal_reason"),
             "note": ("B _screen_law runs before neutral/components and C prediction; D repeats "
                      "the delivery policy on the same law values. Both use the same codes; "
                      "the first stop is B for a selected operating point."),
         },
         "neutral_knees": {
-            "owner": "dense_asset_v2.predict_knees_v2 at the selected physical route/E",
+            "owner": "nam2krig.conversion.predictor.predict_knees_v2 at the selected physical route/E",
             "on_unavailable": ("refuse neutral_knees_unavailable; C boundary estimates never "
                                "supply missing neutral data and no neutral curve is invented"),
         },
         "neutral_base": {
-            "owner": "dense_asset_v2.predict_base_v2 at the selected physical route/E",
+            "owner": "nam2krig.conversion.predictor.predict_base_v2 at the selected physical route/E",
             "on_unavailable": ("refuse neutral_base_unavailable; C boundary estimates never "
                                "supply missing neutral data"),
         },
         "prediction": {"owner": "nam2krig.conversion.predictor.predict_delta"},
-        "composition_protection": {"owner": "nam2krig.conversion.composition.compose"},
+        "composition_protection": {"owner": "nam2krig.conversion.record.compose"},
         "stopped": dict(stopped) if stopped else None,
     }
     return ownership

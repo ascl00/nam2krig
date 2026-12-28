@@ -55,7 +55,7 @@ TAPER_BINS = tuple(range(42, 48))
 BIN_COUNT = 256
 BIN_HZ = 44100.0 / 512.0
 
-#: Fixed single-cell law constants (mirrors dense_selector/asset v2; kept here
+#: Fixed single-cell law constants (mirrors conversion.operating_point/asset v2; kept here
 #: so contract validation does not import runtime modules).
 LAW_VALIDATED_DOMAIN = (2000, 15000)
 SHIFT_GAIN_REFERENCE = 12000

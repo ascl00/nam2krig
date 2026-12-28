@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import pytest
 
-from nam2krig import dense_selector as ds
+from nam2krig.conversion import operating_point as ds
 
 
 def _grid(route="C80", version=None, knots=None, ds_value=8192, definition=8192):

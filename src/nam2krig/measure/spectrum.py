@@ -245,7 +245,7 @@ class SwellMeasurement:
 class RailMeasurement:
     """Raw railed-source observations. The *verdict* (railed or not) is policy
     and lives with the rail module / caller; this record carries measurements
-    only. Field meaning matches `nam_source_check`'s result schema.
+    only. Field meaning matches `nam2krig.measure.source`'s result schema.
     """
 
     drop_db: float                  # input cut applied between renders [dB]
@@ -268,7 +268,7 @@ class Dynamics:
     """Crest and decay of the model's DI render, and probe-referenced gain.
 
     `crest` is peak/rms of the DI render (dimensionless); `decay_2_8k_dbs`
-    [dB/s] and `decay_n` come from `dsp_utils.decay_rate`; `ss_gain_db` is the
+    [dB/s] and `decay_n` come from `measure.spectrum.decay_rate`; `ss_gain_db` is the
     probe rms minus the table's flat-probe reference [dB] (`None` when the
     reference is absent — not zero).
     """

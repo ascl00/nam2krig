@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from nam2krig import dense_asset_v2 as v2
-from nam2krig import dense_selector as ds
+from nam2krig.calibration import loader as v2
+from nam2krig.conversion import operating_point as ds
 from nam2krig.conversion.operating_point import (
     BANDS,
     CleanEvidence,

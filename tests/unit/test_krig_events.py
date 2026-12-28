@@ -13,8 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-from nam2krig import gen_container  # noqa: E402
-from nam2krig.krig_events import (  # noqa: E402
+from nam2krig.kemper import container as gen_container  # noqa: E402
+from nam2krig.kemper.codec import (  # noqa: E402
     KrigParseError, parse_events, parse_krig_events, unit_values,
 )
 
@@ -49,7 +49,7 @@ class KrigEventsTest(unittest.TestCase):
 
     def test_write_then_readback_round_trip(self):
         """The converter's contract: patch a parameter, re-parse, see the same value."""
-        from nam2krig.write_krig_parameters import locate, scan
+        from nam2krig.kemper.codec import locate, scan
 
         with tempfile.TemporaryDirectory() as d:
             container = self._container(d)

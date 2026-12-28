@@ -22,12 +22,12 @@ def test_package_exports_share_canonical_entry_points():
         assert hasattr(nam2krig, name), name
 
 
-def test_single_cell_module_cli_runs_instead_of_exiting_silently(tmp_path):
+def test_module_cli_runs_instead_of_exiting_silently(tmp_path):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
     out = tmp_path / "missing.krig"
     proc = subprocess.run(
-        [sys.executable, "-m", "nam2krig.single_cell_cli",
+        [sys.executable, "-m", "nam2krig.cli",
          "--nam", str(tmp_path / "missing.nam"), "--out", str(out)],
         capture_output=True, text=True, env=env,
     )
@@ -46,11 +46,11 @@ def test_default_probe_and_packaged_probe_are_present():
     assert hashlib.sha256(packaged.read_bytes()).hexdigest() == expected
 
 
-def test_single_cell_module_help_is_visible():
+def test_module_cli_help_is_visible():
     env = dict(os.environ)
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
     proc = subprocess.run(
-        [sys.executable, "-m", "nam2krig.single_cell_cli", "--help"],
+        [sys.executable, "-m", "nam2krig.cli", "--help"],
         capture_output=True, text=True, env=env,
     )
     assert proc.returncode == 0

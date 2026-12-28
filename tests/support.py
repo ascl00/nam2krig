@@ -14,7 +14,7 @@ import unittest
 
 from pathlib import Path
 
-from nam2krig import build_rig as br
+from nam2krig.kemper import banks as br
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from nam2krig import contracts as a
-from nam2krig import dense_selector as ds
+from nam2krig.conversion import operating_point as ds
 from nam2krig.conversion import contract_adapter as ca
 from nam2krig.conversion.cabinet import (
     RouteRequest, SourceRouteEvidence, resolve_route,

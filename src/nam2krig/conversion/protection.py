@@ -10,7 +10,7 @@ Two distinct limits are enforced and never conflated:
 Per-bin protective edits (the standard upper-band cap) are retained and
 reported with requested/applied/decoded values; unsafe requests are refused,
 never silently clamped or bypassed.  The shipping 7-bit bank codec is reused
-from :mod:`nam2krig.build_rig` / :mod:`nam2krig.cab_encode`.
+from :mod:`nam2krig.kemper.banks` / :mod:`nam2krig.kemper.codec`.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .. import build_rig as br
+from ..kemper import banks as br
 from .errors import CompositionRefusal
 from .contracts import CompositionInputs
 from .record import BIN_COUNT, BIN_HZ, CLEAN_OFFSETS, compose_record_curve, validate_spectrum

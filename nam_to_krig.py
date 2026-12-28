@@ -11,7 +11,7 @@ import sys
 
 from nam2krig import calibration                      # noqa: F401
 from nam2krig import cli                               # noqa: F401  (shared public CLI)
-from nam2krig import krig_meta as km                   # noqa: F401
+from nam2krig.kemper import metadata as km           # noqa: F401
 from nam2krig.errors import Refusal, RefusedSilently   # noqa: F401
 from nam2krig.request import (                         # noqa: F401
     Request, ResolvedPaths, resolve_paths,

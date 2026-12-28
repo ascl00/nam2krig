@@ -121,12 +121,13 @@ def blob_bank(payload: bytes) -> int:
 
 
 def blob_checksum(data: bytes) -> int:
-    """The 7-bit checksum the DSP BLOB handler uses (recovered, see decode_amp_blob).
+    """The 7-bit checksum the DSP BLOB handler uses (recovered, see
+    :func:`decode_blob_payload`).
 
-    Takes the bytes that PRECEDE the checksum. (The verification helper in
-    src/nam2krig/decode_amp_blob.py takes the payload *including* the checksum and skips
-    its last byte; passing a payload-less body to that form silently drops the
-    final record word, which is a real bug this writer had.)
+    Takes the bytes that PRECEDE the checksum.  The verification helper
+    :func:`decode_blob_payload` takes the payload *including* the checksum and
+    skips its last byte; passing a payload-less body to that form silently
+    drops the final record word, which is a real bug this writer had.)
     """
     accumulator = 0
     for value in data:

@@ -18,10 +18,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from nam2krig import cli
 from nam2krig import converter
-from nam2krig import dense_asset_v2 as v2
-from nam2krig import single_cell_cli as cli
-from nam2krig import single_cell_pipeline as pipe
+from nam2krig import pipeline as pipe
+from nam2krig.conversion import predictor as v2
 from nam2krig.dense_types import KNEE_BINS
 from nam2krig.errors import Refusal
 

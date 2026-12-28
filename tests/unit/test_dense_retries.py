@@ -22,8 +22,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from nam2krig import dense_measurement as dm
-from nam2krig import dense_retries as dr
+from nam2krig.measure import compression as dm
+from nam2krig.measure import compression as dr
 from nam2krig import dense_types as dt
 
 
@@ -226,7 +226,7 @@ class RetryBehaviour(unittest.TestCase):
         self.assertEqual(rep.report["native_calls"], 3)
         self.assertEqual(rep.report["unchanged_valid_bins"], 39)
         self.assertTrue(rep.report["distinct_from_stock_protocol"])
-        self.assertEqual(rep.report["module_version"], dr.MODULE_VERSION)
+        self.assertEqual(rep.report["module_version"], dr.RETRY_MODULE_VERSION)
         self.assertEqual(rep.report["analysis_gate_version"], dr.ANALYSIS_GATE_VERSION)
 
     def test_mixed_eligible_bins_use_reason_specific_protocols(self):

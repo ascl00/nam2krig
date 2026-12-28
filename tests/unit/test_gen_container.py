@@ -1,4 +1,4 @@
-"""Tests for `src/nam2krig/gen_container.py` — assembling a container from first-party defaults.
+"""Tests for `src/nam2krig/kemper/container.py` — assembling a container from first-party defaults.
 
 Three gates:
   * emitter <-> parser round-trips (params, strings through the real `krig_meta`
@@ -23,9 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 from nam2krig.request import DEFAULT_PROBE as PROBE
-from nam2krig import gen_container, krig_meta
-from nam2krig.build_published_krig import blob_checksum, split_events
-from nam2krig.krig_events import parse_events, parse_krig_events
+from nam2krig.kemper import container as gen_container, metadata as krig_meta
+from nam2krig.kemper.codec import (
+    blob_checksum, parse_events, parse_krig_events, split_events,
+)
 
 SEED = ROOT / "fixtures/reference.rig"
 NAM = ROOT / "fixtures/Mesa 1.nam"
@@ -67,7 +68,7 @@ def _decode_strings(data: bytes) -> dict[int, bytes]:
 class DefaultsDataTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.data = gen_container.load_defaults()
+        cls.data = gen_container.load_defaults_skeleton()
 
     def test_schema_and_event_census(self):
         self.assertEqual(self.data["schema"], gen_container.SCHEMA)
@@ -108,9 +109,9 @@ class DefaultsDataTest(unittest.TestCase):
                 p = Path(d) / f"bad{n}.json"
                 p.write_text(json.dumps(bad))
                 with self.assertRaises(gen_container.GenError):
-                    gen_container.load_defaults(p)
+                    gen_container.load_defaults_skeleton(p)
         with self.assertRaises(gen_container.GenError):
-            gen_container.load_defaults(Path(d := tempfile.gettempdir()) / "no_such_file.json")
+            gen_container.load_defaults_skeleton(Path(d := tempfile.gettempdir()) / "no_such_file.json")
 
 
 class EmitterTest(unittest.TestCase):
@@ -120,7 +121,7 @@ class EmitterTest(unittest.TestCase):
 
     def test_deterministic_with_valid_header(self):
         self.assertEqual(gen_container.generate(), self.blob)
-        head = bytes.fromhex(gen_container.load_defaults()["constants"]["kthd_hex"])
+        head = bytes.fromhex(gen_container.load_defaults_skeleton()["constants"]["kthd_hex"])
         self.assertTrue(self.blob.startswith(head))
 
     def test_param_round_trip_matches_the_data_file(self):
@@ -128,7 +129,7 @@ class EmitterTest(unittest.TestCase):
             p = Path(d) / "g.krig"
             p.write_bytes(self.blob)
             params, blobs = parse_krig_events(str(p))
-        want = {e["unit"]: e["values"] for e in gen_container.load_defaults()["events"]
+        want = {e["unit"]: e["values"] for e in gen_container.load_defaults_skeleton()["events"]
                 if e["kind"] == "param"}
         self.assertEqual(params, want)
         self.assertEqual(sorted(blobs), [0x11, 0x21, 0x31, 0x41])
@@ -156,7 +157,7 @@ class EmitterTest(unittest.TestCase):
                 self.assertEqual(sum(a != b for a, b in zip(raw, self.blob)), int(value != 1))
 
     def test_unknown_instrument_layout_is_not_patched(self):
-        data = gen_container.load_defaults()
+        data = gen_container.load_defaults_skeleton()
         event = next(e for e in data["events"] if e["kind"] == "extended")
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "rig.krig"
@@ -187,7 +188,7 @@ class EmitterTest(unittest.TestCase):
         decoded = _decode_strings(self.blob)
         for slot in (6, 0x21, 0x22, 0x23):
             self.assertEqual(decoded[slot], b"")
-        data = gen_container.load_defaults()
+        data = gen_container.load_defaults_skeleton()
         for e in data["events"]:
             if e["kind"] != "string":
                 continue
@@ -208,7 +209,7 @@ class EmitterTest(unittest.TestCase):
 
     def test_function_sequence_matches_the_skeleton(self):
         evs = parse_events(self.blob)
-        kinds = [e["kind"] for e in gen_container.load_defaults()["events"]]
+        kinds = [e["kind"] for e in gen_container.load_defaults_skeleton()["events"]]
         self.assertEqual([f for f, _ in evs], [FN_OF_KIND[k] for k in kinds])
 
 
@@ -232,7 +233,7 @@ class ReferenceEquivalenceTest(unittest.TestCase):
         blob = gen_container.generate()
         _, gen_evs = _track(blob)
         self.assertEqual(len(seed_evs), len(gen_evs))
-        runtime_slots = {e["slot"] for e in gen_container.load_defaults()["events"]
+        runtime_slots = {e["slot"] for e in gen_container.load_defaults_skeleton()["events"]
                          if e["kind"] == "string" and e["policy"] == "runtime"}
         diffs = [i for i, (a, b) in enumerate(zip(seed_evs, gen_evs)) if a != b]
         self.assertTrue(diffs, "expected the replaced regions to differ")

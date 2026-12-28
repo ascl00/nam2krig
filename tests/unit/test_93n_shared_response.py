@@ -16,13 +16,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from nam2krig import dense_asset_v2 as v2
-from nam2krig import krig_events
-from nam2krig.conversion import loader as pl
+from nam2krig.calibration import loader as pl
+from nam2krig.calibration import loader as v2
 from nam2krig.conversion import predictor as pr
 from nam2krig.conversion import protection as prot
 from nam2krig.conversion import record as record_mod
-from nam2krig.conversion.composition import compose
+from nam2krig.conversion.record import compose
+from nam2krig.kemper import codec as krig_events
 from nam2krig.conversion.contracts import (
     CompositionInputs,
     DriveContract,
@@ -188,9 +188,9 @@ class SharedReferenceVectorTests(unittest.TestCase):
             self.assertEqual(c80.asset_sha256, direct.asset_sha256)
         for E in (6000, 10000, 13500):
             base_c80 = [float(v) for v in
-                        v2.predict_base_v2(cal, "C80", E).values]
+                        pr.predict_base_v2(cal, "C80", E).values]
             base_direct = [float(v) for v in
-                           v2.predict_base_v2(cal, "Direct", E).values]
+                           pr.predict_base_v2(cal, "Direct", E).values]
             self.assertNotEqual(base_c80, base_direct)
             sha_c80 = hashlib.sha256(
                 json.dumps(base_c80, separators=(",", ":")).encode()).hexdigest()
@@ -311,7 +311,7 @@ class SharedCompositionAccountingTests(unittest.TestCase):
                              {"K1": 0, "volume_redistribution": 0, "O1": 0})
             self.assertEqual(c80_new.operations_applied, ())
             preset_blocks = __import__(
-                "nam2krig.build_rig", fromlist=["asset_banks"]
+                "nam2krig.kemper.banks", fromlist=["asset_banks"]
             ).asset_banks(RigAssets.c80_asset_path)
             self.assertEqual(c80_new.bank_sha256["0x31"],
                              hashlib.sha256(preset_blocks[0x31]).hexdigest())
@@ -399,7 +399,7 @@ class SharedCompositionAccountingTests(unittest.TestCase):
         }
         for path, want in expected.items():
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), want)
-        self.assertEqual(v2.APPROVED_ASSET_SHA256, expected[
+        self.assertEqual(v2.V2_APPROVED_ASSET_SHA256, expected[
             ROOT / "src" / "nam2krig" / "calibration" / "assets" / "dense_drive_v2.json"])
         # 93G: the default CLI entrypoint routes to the validated single-cell
         # pipeline through the shared public adapter; legacy conversion is

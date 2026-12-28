@@ -1,4 +1,4 @@
-"""Fast tests for `src/nam2krig/nam_source_check.py` -- no renders by default.
+"""Fast tests for `src/nam2krig/measure/source.py` -- no renders by default.
 
 The decision is a pure function; the render is monkeypatched so the cache, the
 force path and the threshold re-evaluation are all exercised without the NAM core.
@@ -23,8 +23,8 @@ DI = ROOT / "fixtures/di441.wav"
 
 
 def _load():
-    from nam2krig import nam_source_check
-    return nam_source_check
+    from nam2krig.measure import source
+    return source
 
 
 nsc = _load()

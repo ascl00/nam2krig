@@ -5,7 +5,7 @@ The input ``--parts`` file contains only generic calibrated numerical data:
 ``{"routes": {"C80": [{effective_gain, basis_drives, basis_responses,
 central_slopes}, ...], "Direct": [...]}}``.  Schema metadata, units, protocol,
 operating-law identity, interpolation/solver/warning policies and all internal
-digests are filled by :mod:`nam2krig.conversion.loader`; caller text is never
+digests are filled by :mod:`nam2krig.calibration.loader`; caller text is never
 trusted for those fields.  The exporter builds twice and refuses unless both
 canonical byte streams are identical.
 """
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from nam2krig.conversion import loader as pl  # noqa: E402
+from nam2krig.calibration import loader as pl  # noqa: E402
 
 DEFAULT_OUT = ROOT / "src" / "nam2krig" / "calibration" / "assets" / pl.ASSET_FILENAME
 

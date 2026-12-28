@@ -3,7 +3,7 @@
 
 The frozen fit/export spec is an explicit input file containing numerical
 knots, supports and provenance digests only.  This tool fills the fixed schema
-metadata from :mod:`nam2krig.dense_asset_v2`, validates the result, builds the
+metadata from :mod:`nam2krig.calibration.loader`, validates the result, builds the
 asset twice independently from fresh copies of the spec, and refuses unless
 both canonical byte streams are identical.  It never embeds private paths,
 captured rig banks or renderer dependencies in the asset.
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from nam2krig import dense_asset_v2 as v2  # noqa: E402
+from nam2krig.calibration import loader as v2  # noqa: E402
 
 
 class ExportError(RuntimeError):
@@ -34,7 +34,7 @@ def _read_spec(path: Path) -> dict[str, Any]:
     except OSError as exc:
         raise ExportError(f"cannot read export spec {path.name}: {exc}") from exc
     try:
-        data = v2._parse_strict_json(raw)
+        data = v2._v2_parse_strict_json(raw)
     except v2.DenseAssetV2Error as exc:
         raise ExportError(f"invalid export spec JSON: {exc}") from exc
     if not isinstance(data, dict) or set(data) != {"routes", "deep_cut_corrections"}:
@@ -44,7 +44,7 @@ def _read_spec(path: Path) -> dict[str, Any]:
 
 def export_once(spec_bytes: bytes) -> bytes:
     try:
-        spec = v2._parse_strict_json(spec_bytes)
+        spec = v2._v2_parse_strict_json(spec_bytes)
     except v2.DenseAssetV2Error as exc:
         raise ExportError(f"invalid export spec JSON: {exc}") from exc
     if not isinstance(spec, dict) or set(spec) != {"routes", "deep_cut_corrections"}:
@@ -66,8 +66,8 @@ def build_asset_bytes(spec_path: str | Path) -> tuple[bytes, str]:
     digest = hashlib.sha256(first).hexdigest()
     if digest != hashlib.sha256(second).hexdigest():
         raise ExportError("double export digest mismatch")
-    parsed = v2._parse_strict_json(first)
-    if v2._canonical_bytes(parsed) != first:
+    parsed = v2._v2_parse_strict_json(first)
+    if v2._v2_canonical_bytes(parsed) != first:
         raise ExportError("exported bytes are not canonical")
     v2.load_dense_v2_bytes(first, digest) if hasattr(v2, "load_dense_v2_bytes") else None
     return first, digest
@@ -88,7 +88,7 @@ def write_asset(spec_path: str | Path, out_path: str | Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--parts", default=None, help="frozen fit/export parts JSON")
-    ap.add_argument("--out", default=str(ROOT / "src/nam2krig/calibration/assets" / v2.ASSET_FILENAME))
+    ap.add_argument("--out", default=str(ROOT / "src/nam2krig/calibration/assets" / v2.V2_ASSET_FILENAME))
     ap.add_argument("--check-only", action="store_true",
                     help="verify existing output equals deterministic export without writing")
     args = ap.parse_args(argv)

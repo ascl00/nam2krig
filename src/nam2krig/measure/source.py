@@ -141,7 +141,7 @@ class ObservationRecord:
         )
 
     def to_source_knee(self):
-        from ..dense_selector import SourceKnee
+        from ..conversion.operating_point import SourceKnee
 
         return SourceKnee(
             k=int(self.k),
@@ -526,7 +526,7 @@ def observe_source(
     """Validate observations and optionally run the bounded retry stage once.
 
     ``retry_fn`` is a dependency-injection seam with the signature of
-    :func:`nam2krig.dense_retries.apply_retries`; the default lazily imports
+    :func:`nam2krig.measure.compression.apply_retries`; the default lazily imports
     that function and requires ``retry_kwargs``.  The retry callable is invoked
     at most once.  Only eligible original invalid reasons are retried; an
     ineligible reason skips retries for the whole source with zero calls,
@@ -600,9 +600,9 @@ def observe_source(
         if retry_kwargs is None:
             raise SourceObservationError(
                 "retry_kwargs are required when the default bounded retry stage is used")
-        from .. import dense_retries
+        from . import compression as _compression
 
-        fn: Callable[..., Any] = dense_retries.apply_retries
+        fn: Callable[..., Any] = _compression.apply_retries
         kwargs = dict(retry_kwargs)
         if "measurement" not in kwargs:
             kwargs["measurement"] = measurement

@@ -13,7 +13,8 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-from nam2krig import gen_container, krig_meta as km  # noqa: E402
+from nam2krig.kemper import container as gen_container  # noqa: E402
+from nam2krig.kemper import metadata as km  # noqa: E402
 
 
 class MetaTest(unittest.TestCase):

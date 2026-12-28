@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import unittest
 
-from nam2krig.warning_policy import (
+from nam2krig.report import (
     CATEGORY_APPROVED_UPPER_CAP,
     CATEGORY_DS_REGIME_CROSSING,
     CATEGORY_INCOMPLETE_EVIDENCE,

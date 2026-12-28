@@ -41,7 +41,7 @@ _EXPORTS = {
     "operating_point_to_contract": "contract_adapter",
     "operating_point_refusal": "contract_adapter",
     "drive_to_contract": "contract_adapter",
-    # predictor / calibration loader (compatibility re-exports)
+    # predictor / calibration loader re-exports
     "DensePredictorAsset": "calibration.loader",
     "DensePredictorKnot": "calibration.loader",
     "DensePredictorRoute": "calibration.loader",
@@ -54,9 +54,9 @@ _EXPORTS = {
     "PredictionResult": "predictor", "PredictionRequest": "predictor",
     "RequestedCoordinates": "predictor", "EvaluatedCoordinates": "predictor",
     "make_prediction_request": "predictor", "predict_delta": "predictor",
-    "CompositionOutcome": "composition", "compose": "composition",
-    "refusal_to_outcome_contract": "composition",
-    "compose_a_contracts": "a_adapter",
+    "CompositionOutcome": "record", "compose": "record",
+    "refusal_to_outcome_contract": "record",
+    "compose_a_contracts": "contract_adapter",
 }
 
 __all__ = sorted(_EXPORTS)

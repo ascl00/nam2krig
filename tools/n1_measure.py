@@ -3,8 +3,7 @@
 
 Research tooling only -- the runtime pipeline never imports this script. The shared
 measurement primitives it builds on (`rd`, `h_power`, `sample_curve` and the bin grid)
-live in the package at `nam2krig.n1_measure`; `measurements.py` and `converter.py` use
-those directly.
+live in the package at `nam2krig.measure.spectrum` and `nam2krig.measure.renderer`.
 
 Target: **H_nam(f) = NAM render (48 k, resampled to 44.1) / DI (44.1)**. The NAM has a
 built-in cabinet, so the cabinet is part of the target and no IR is added.
@@ -40,11 +39,11 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from nam2krig import decode_cab_record as dcr  # noqa: E402
-from nam2krig.decode_amp_blob import decode_blob_payload  # noqa: E402
-from nam2krig.dsp_utils import band_power_np  # noqa: E402
-from nam2krig.n1_measure import (BIN_HZ, HALF_HZ, RATE,  # noqa: E402
-                                 h_power, rd, sample_curve)
+from nam2krig.kemper import codec as dcr  # noqa: E402
+from nam2krig.kemper.codec import decode_blob_payload  # noqa: E402
+from nam2krig.measure.renderer import rd  # noqa: E402
+from nam2krig.measure.spectrum import (BIN_HZ, HALF_HZ, RATE,  # noqa: E402
+                                       band_power_np, h_power, sample_curve)
 
 DI_TRUST_HZ = 3000.0
 HOLD_HZ = 15500.0

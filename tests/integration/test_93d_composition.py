@@ -13,14 +13,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from nam2krig import build_rig as br
 from nam2krig import contracts as a
-from nam2krig import krig_meta
-from nam2krig.conversion import composition as comp_mod
-from nam2krig.conversion import controls as ctl
-from nam2krig.conversion import direct as direct_mod
+from nam2krig.conversion import operating_point as op_mod
 from nam2krig.conversion import protection as prot
+from nam2krig.conversion import record as comp_mod
+from nam2krig.conversion import record as direct_mod
 from nam2krig.conversion import record as record_mod
+from nam2krig.kemper import banks as br
+from nam2krig.kemper import codec as krig_events
+from nam2krig.kemper import metadata as krig_meta
 from nam2krig.conversion.contracts import (
     CabinetSpec,
     CompositionInputs,
@@ -34,8 +35,8 @@ from nam2krig.conversion.contracts import (
     RigMetadata,
     RouteContract,
 )
-from nam2krig.conversion.a_adapter import compose_a_contracts
-from nam2krig.conversion.composition import compose, refusal_to_outcome_contract
+from nam2krig.conversion.contract_adapter import compose_a_contracts
+from nam2krig.conversion.record import compose, refusal_to_outcome_contract
 from nam2krig.conversion.errors import CompositionRefusal
 from nam2krig.kemper import verify as verify_mod
 from nam2krig.kemper.metadata import VOLATILE_METADATA_ADDRESSES
@@ -112,7 +113,7 @@ class DirectAndC80CompositionTests(CompositionBaseTest):
         self.assertTrue(res.verification["runtime_checks_measure_internal_dsp_clipping"] is False)
         self.assertIn("not_internal_dsp_clipping", res.verification["runtime_verification_scope"])
         # C80 cabinet banks are the pinned synthetic asset blocks.
-        _, banks = __import__("nam2krig.krig_events", fromlist=["parse_krig_events"]).parse_krig_events(out)
+        _, banks = krig_events.parse_krig_events(out)
         blocks = br.asset_banks(C80_PRESET)
         self.assertEqual(banks[0x31], blocks[0x31])
         self.assertEqual(banks[0x41], blocks[0x41])
@@ -191,7 +192,7 @@ class DirectAndC80CompositionTests(CompositionBaseTest):
                             for k in range(93, 256)))
 
     def test_production_volume_pairs_and_readback(self):
-        from nam2krig.krig_events import parse_krig_events
+        from nam2krig.kemper.codec import parse_krig_events
 
         for route, expected, redistribution_count in (
                 ("C80", (7160, 8192), 0), ("Direct", (1560, 13653), 1)):
@@ -548,18 +549,18 @@ class ControlAndLegalSaturationTests(CompositionBaseTest):
                  15000: (16383, 12534)}
         for E, (ds, gain) in cases.items():
             with self.subTest(E=E):
-                law = ctl.apply_linked_law(E)
+                law = op_mod.apply_linked_law(E)
                 self.assertEqual((law.ds, law.written_gain), (ds, gain))
                 self.assertEqual(law.ds_legal_saturation, ds == 16383)
-        law = ctl.apply_linked_law(15000)
+        law = op_mod.apply_linked_law(15000)
         self.assertTrue(law.ds_saturated)
         self.assertTrue(law.ds_legal_saturation)
         self.assertEqual(len(law.adjustments), 1)
         self.assertEqual(law.adjustments[0].code, "control_legal_saturation")
         self.assertEqual(law.adjustments[0].applied, 16383)
         self.assertEqual(law.adjustments[0].recomputed["written_gain"], 12534)
-        self.assertEqual(ctl.delivery_refusal_reason(law)[0], "ds_saturation_not_supported")
-        self.assertEqual(ctl.delivery_refusal_reason(ctl.apply_linked_law(16000))[0],
+        self.assertEqual(op_mod.delivery_refusal_reason(law)[0], "ds_saturation_not_supported")
+        self.assertEqual(op_mod.delivery_refusal_reason(op_mod.apply_linked_law(16000))[0],
                          "law_domain_unvalidated")
 
     def test_both_bogner_ds_cases_stop_with_specific_cause(self):
@@ -616,16 +617,16 @@ class ControlAndLegalSaturationTests(CompositionBaseTest):
 
     def test_direct_volume_policy_refuses_out_of_range_and_no_clamp(self):
         with self.assertRaises(CompositionRefusal) as ctx:
-            ctl.redistribute_direct_volumes(amp_cut_db=20.0)
+            record_mod.redistribute_direct_volumes(amp_cut_db=20.0)
         self.assertEqual(ctx.exception.code, "control_out_of_physical_range")
         with self.assertRaises(CompositionRefusal) as ctx2:
-            ctl.redistribute_direct_volumes(amp_cut_db=-1.0)
+            record_mod.redistribute_direct_volumes(amp_cut_db=-1.0)
         self.assertEqual(ctx2.exception.code, "control_out_of_physical_range")
         with self.assertRaises(CompositionRefusal) as ctx3:
-            ctl.redistribute_direct_volumes(route=(1, 1, 1))
+            record_mod.redistribute_direct_volumes(route=(1, 1, 1))
         self.assertEqual(ctx3.exception.code, "incompatible_explicit_request")
         # The frozen pair M is exact.
-        result = ctl.redistribute_direct_volumes()
+        result = record_mod.redistribute_direct_volumes()
         self.assertEqual((result.amp_volume, result.rig_volume, result.label),
                          (1560, 13653, "M"))
 
@@ -674,7 +675,7 @@ class CabinetTests(CompositionBaseTest):
         self.assertEqual(res.route_controls, (1, 1, 1))
         self.assertEqual((res.amp_volume, res.rig_volume), (7160, 8192))
         self.assertEqual(res.cabinet["spec_name"], FLAT_PRESET.name)
-        _, banks = __import__("nam2krig.krig_events", fromlist=["parse_krig_events"]).parse_krig_events(out)
+        _, banks = krig_events.parse_krig_events(out)
         flat_blocks = br.asset_banks(FLAT_PRESET)
         self.assertEqual(banks[0x31], flat_blocks[0x31])
         self.assertEqual(banks[0x41], flat_blocks[0x41])
@@ -745,7 +746,7 @@ class HardStopTests(CompositionBaseTest):
                 self.assertEqual(ctx.exception.code, code)
 
     def test_corrupt_required_assets_stop_and_preserve_output(self):
-        from nam2krig.kemper import cabinet as cabinet_ops
+        from nam2krig.kemper import banks as cabinet_ops
         from nam2krig.kemper import container as container_ops
         out = self.out("assets.krig")
         out.write_bytes(b"prior")
@@ -863,7 +864,7 @@ class HardStopTests(CompositionBaseTest):
         out = self.out("verify.krig")
         compose(_base_inputs(route="C80"), out)
         # Build a valid expectation from the written rig then mutate it.
-        from nam2krig.krig_events import parse_krig_events
+        from nam2krig.kemper.codec import parse_krig_events
         params, banks = parse_krig_events(out)
         params = {int(k): [int(x) for x in v] for k, v in params.items()}
         banks = {int(k): bytes(v) for k, v in banks.items()}
@@ -925,7 +926,7 @@ class FrozenAContractTests(CompositionBaseTest):
                    obs_rail=None, metadata_rail=None):
         warnings_by_stage = warnings_by_stage or {}
         target = list(ZERO if target is None else target)
-        law = ctl.apply_linked_law(E)
+        law = op_mod.apply_linked_law(E)
         if route == "C80":
             rc = a.RouteContract(
                 requested="auto", route="C80", effective_cab_mode="on",

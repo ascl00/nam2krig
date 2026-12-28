@@ -95,8 +95,8 @@ from .request import (
     resolve_input_collision,
     validate_request_options as _validate_request_options,
 )
-from .conversion.a_adapter import compose_a_contracts
-from .conversion.composition import CompositionOutcome
+from .conversion.contract_adapter import compose_a_contracts
+from .conversion.record import CompositionOutcome
 from .conversion.contracts import ExplicitRequest, RigAssets, RigMetadata
 from .conversion.protection import encode_drive_bank
 from .io_utils import (
@@ -108,7 +108,6 @@ from .io_utils import (
     remove_stage_dir as _remove_stage_dir,
     sha256_file as _sha_file,
     txn_path as _txn_path,
-    write_json_atomic as _write_json_atomic,
     _PUBLICATION_TXN_SCHEMA,
     _REPORT_BACKUP_NAME,
     _STAGED_RIG_NAME,
@@ -118,14 +117,6 @@ from .io_utils import (
     _txn_sha,
     _validated_transaction,
 )
-
-
-def _publish_pair(out: Path, staged_rig: Path, report_path: Path,
-                  report_payload: Mapping[str, Any],
-                  *, stage_dir: Path) -> None:
-    """Compatibility wrapper so pipeline-level patches of the writer are honoured."""
-    return _io_publish_pair(out, staged_rig, report_path, report_payload,
-                            stage_dir=stage_dir, write_json=_write_json_atomic)
 
 from .conversion.predictor import stage_availabilities
 from .conversion.operating_point import delivery_check
@@ -557,11 +548,11 @@ def _operating_point_stage(prepared: _Prepared, acquired: _Acquired,
             stopped = {
                 "stage": "operating_point",
                 "code": refusal_reason.code,
-                "owner": ("93B.operating_point._screen_law"
+                "owner": ("nam2krig.conversion.operating_point._screen_law"
                           if refusal_reason.code in {
                               "law_domain_unvalidated", "ds_saturation_not_supported",
                               "effective_gain_above_asset_maximum"}
-                          else "93B.operating_point.resolve_operating_point"),
+                          else "nam2krig.conversion.operating_point.resolve_operating_point"),
                 "separate_from_safety": refusal_reason.code not in {
                     "law_domain_unvalidated", "ds_saturation_not_supported",
                     "effective_gain_above_asset_maximum"},
@@ -631,7 +622,7 @@ def _drive_stage(prepared: _Prepared, acquired: _Acquired,
         stopped = {
             "stage": "decoded_drive",
             "code": "neutral_knees_unavailable",
-            "owner": "dense_asset_v2.predict_knees_v2",
+            "owner": "nam2krig.conversion.predictor.predict_knees_v2",
             "component": "knees",
             "component_reason": knees_p.reason,
         }
@@ -771,7 +762,7 @@ def _prediction_stage(prepared: _Prepared, acquired: _Acquired,
         stopped = {
             "stage": "predicted_response",
             "code": "neutral_base_unavailable",
-            "owner": "dense_asset_v2.predict_base_v2",
+            "owner": "nam2krig.conversion.predictor.predict_base_v2",
             "component": "base",
             "component_reason": base_p.reason,
         }
@@ -990,7 +981,7 @@ def _compose_and_publish_stage(
             trace, outcome, out=out, report_path=report_path, route=route,
             effective_gain=int(op_decision.E))
         try:
-            _publish_pair(out, staged_rig, report_path, trace, stage_dir=stage_dir)
+            _io_publish_pair(out, staged_rig, report_path, trace, stage_dir=stage_dir)
         except OSError as exc:
             recoverable = _txn_path(out).exists()
             if not recoverable:

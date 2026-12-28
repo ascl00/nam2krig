@@ -142,7 +142,7 @@ class LawResult:
 
 @dataclass(frozen=True, kw_only=True)
 class SelectorLawResult:
-    """The selector's frozen law projection (original dense_selector shape)."""
+    """The selector's frozen law projection."""
 
     E: int
     ds: int
@@ -1529,7 +1529,7 @@ def _apply_screen_to_decision(base: dict[str, Any], *, selection: Any,
             best_error=selection.best_error, runner_up_error=selection.runner_up_error,
             masked_selection=selection, complete_selection=None)
     else:
-        # Complete dense_selector result: derive best/runner errors from candidates.
+        # Complete selector result: derive best/runner errors from candidates.
         cands = sorted(selection.candidates, key=lambda c: (
             c.rms_rounded, c.max_abs_rounded, c.gain))
         best = None

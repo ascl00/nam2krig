@@ -26,15 +26,12 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .. import build_published_krig as bpk
-from .. import decode_cab_record as dcr
-from .. import write_krig_parameters
-from ..krig_events import parse_krig_events
-from ..normalize_amp_record import (
+from . import codec
+from .codec import (
     NORMALIZER_X1, add56, arithmetic_shift_right56, convert24_to56, high_word,
     normalize_high_mode,
 )
-from ..decode_amp_blob import decode_blob_payload
+from .codec import decode_blob_payload, parse_krig_events
 from ..conversion.contracts import (
     CabinetSpec, DEFAULT_C80_ASSET_NAME, ExplicitRequest, RigAssets, ZERO_BANK_SHA256,
 )
@@ -288,7 +285,7 @@ def blank_legacy_block() -> bytes:
     never survives into a computed bank. It exists only to give the encoder a 522-word frame.
     """
     body = bytes((3,)) + bytes(522)
-    return body + bytes((bpk.blob_checksum(body),))
+    return body + bytes((codec.blob_checksum(body),))
 
 
 def asset_banks(path) -> dict[int, bytes]:
@@ -307,15 +304,15 @@ def asset_banks(path) -> dict[int, bytes]:
             break
     else:
         raise BuildError(f"{path.name}: neither a KTrk nor an MTrk chunk (not a Kemper preset)")
-    _prefix, events = bpk.split_events(b"KTrk" + data[start + 4:])
+    _prefix, events = codec.split_events(b"KTrk" + data[start + 4:])
     found: dict[int, bytes] = {}
     for event in events:
         payload = event["payload"]
-        if not bpk.is_blob(payload):
+        if not codec.is_blob(payload):
             continue
         stored = payload[6:][7:]
         block = stored[:-1] if stored.endswith(b"\xF7") else stored
-        found[bpk.blob_bank(payload)] = block
+        found[codec.blob_bank(payload)] = block
     if 0x11 in found or 0x21 in found:
         raise BuildError(
             f"{path.name} carries amp profile banks (0x11/0x21): an asset bank must be a "
@@ -332,8 +329,8 @@ def asset_bank(path, bank: int) -> bytes:
         raise BuildError(f"{Path(path).name}: the cabinet asset has no 0x{bank:02x} bank "
                          f"(it carries {', '.join(f'0x{b:02x}' for b in sorted(blocks))})")
     block = blocks[bank]
-    bpk.block_layout(block)                     # validates the declared word count
-    if not bpk.looks_like_block(block):
+    codec.block_layout(block)                     # validates the declared word count
+    if not codec.looks_like_block(block):
         raise BuildError(f"{Path(path).name} 0x{bank:02x}: checksum does not verify")
     return block
 
@@ -354,7 +351,7 @@ def encode_record(template_block: bytes, bins, header=None, seeds=None) -> bytes
     """
     if len(bins) != 256:
         raise ValueError("need exactly 256 bins")
-    schema, _start, _count = bpk.block_layout(template_block)
+    schema, _start, _count = codec.block_layout(template_block)
     if schema != "legacy":
         raise BuildError(f"the encoder handles the legacy generation only, got {schema}")
 
@@ -386,7 +383,7 @@ def encode_record(template_block: bytes, bins, header=None, seeds=None) -> bytes
         stored[i + 2] = (((ahw[i] >> 16) & 0x7F) ^ b) << 16
     record = bytes((word >> 16) & 0x7F for word in stored)
     body = bytes((template_block[0],)) + record
-    return body + bytes((bpk.blob_checksum(body),))
+    return body + bytes((codec.blob_checksum(body),))
 
 
 def _bank_checks(built_block: bytes, expected_block: bytes, bank: int,
@@ -396,12 +393,12 @@ def _bank_checks(built_block: bytes, expected_block: bytes, bank: int,
         raise BuildError(f"{label}: written block differs from the encoded block "
                          f"(md5 {hashlib.md5(built_block).hexdigest()} vs "
                          f"{hashlib.md5(expected_block).hexdigest()})")
-    schema, _start, declared = bpk.block_layout(built_block)
-    if not bpk.looks_like_block(built_block):
+    schema, _start, declared = codec.block_layout(built_block)
+    if not codec.looks_like_block(built_block):
         raise BuildError(f"{label}: checksum does not verify")
-    if declared != bpk.block_layout(expected_block)[2]:
+    if declared != codec.block_layout(expected_block)[2]:
         raise BuildError(f"{label}: {declared} declared words, expected "
-                         f"{bpk.block_layout(expected_block)[2]}")
+                         f"{codec.block_layout(expected_block)[2]}")
 
     got_words = decode_bank_words(built_block, bank)
     want_words = decode_bank_words(expected_block, bank)
@@ -530,11 +527,11 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
             if plan.block is None:
                 raise BuildError(f"{label}: a session bank needs the published block")
             block = bytes(plan.block)
-            if not bpk.looks_like_block(block) or len(block) != 524 or block[0] != 3:
+            if not codec.looks_like_block(block) or len(block) != 524 or block[0] != 3:
                 raise BuildError(f"{label}: the supplied session block is not a valid "
                                  f"legacy block ({len(block)} B, discriminator "
                                  f"{block[0] if block else None}, checksum "
-                                 f"{bpk.looks_like_block(block)})")
+                                 f"{codec.looks_like_block(block)})")
             if plan.bins is not None or plan.header is not None or plan.seeds is not None:
                 raise BuildError(f"{label}: a session block is carried whole; "
                                  "bins/header/seeds must not be set")
@@ -580,7 +577,7 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
             if plan.bins is not None or plan.header is not None or plan.seeds is not None:
                 raise BuildError(f"{label}: a copied bank takes the whole block; "
                                  "bins/header/seeds must not be set")
-            block = _retry(partial(dcr.cab_block, src, bank))
+            block = _retry(partial(codec.cab_block, src, bank))
             sources[bank] = ("block", block)
             expected[bank] = block
             provenance[bank] = PROV_TRANSPLANT
@@ -604,11 +601,11 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
                              f"{[round(float(v), 6) for v in (plan.header or NEUTRAL_HEADER)]}, "
                              f"seeds {list(plan.seeds or NEUTRAL_SEEDS)})")
         else:
-            template = (_retry(partial(dcr.cab_block,
+            template = (_retry(partial(codec.cab_block,
                                        Path(plan.source) if plan.source is not None else reference,
                                        bank))
                         if plan.template == TABLE_SOURCE else
-                        _retry(partial(dcr.cab_block, container, bank)))
+                        _retry(partial(codec.cab_block, container, bank)))
             block = encode_record(template, plan.bins, header=plan.header, seeds=plan.seeds)
             provenance[bank] = PROV_TRANSPLANT
             origins[bank] = f"transplant(derive template={plan.template} 0x{bank:02x})"
@@ -617,7 +614,7 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
         if plan.reason:
             origins[bank] += f" [{plan.reason}]"
 
-    built, replaced = bpk.build(container_bytes, sources, banks=tuple(sources),
+    built, replaced = codec.build(container_bytes, sources, banks=tuple(sources),
                                 store_as="verbatim")
     data = bytearray(built)
 
@@ -627,9 +624,7 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
     if params_from is not None:
         if not param_units:
             raise BuildError("params_from needs param_units")
-        from ..write_krig_parameters import locate, scan
-
-        events = scan(bytes(data))
+        events = codec.scan(bytes(data))
         src, _ = _retry(lambda: parse_krig_events(str(params_from)))
         for unit in param_units:
             if unit not in src:
@@ -637,7 +632,7 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
             param_expected[unit] = []
             for index, value in enumerate(src[unit]):
                 try:
-                    hi, lo, before = locate(unit, index, value, bytes(data), events)
+                    hi, lo, before = codec.locate(unit, index, value, bytes(data), events)
                 except SystemExit as exc:
                     # The container's block is shorter than the source's (fields added
                     # in later generations). Growing a block would change the framing, so
@@ -652,8 +647,8 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
                 param_expected[unit].append((index, value))
 
     for (unit, index), value in (explicit_params or {}).items():
-        events = write_krig_parameters.scan(bytes(data))
-        hi, lo, before = write_krig_parameters.locate(unit, index, value, bytes(data), events)
+        events = codec.scan(bytes(data))
+        hi, lo, before = codec.locate(unit, index, value, bytes(data), events)
         data[hi] = (value >> 7) & 0x7F
         data[lo] = value & 0x7F
         applied[f"{unit}:{index}"] = {"before": before, "after": value}
@@ -667,7 +662,7 @@ def build_rig(container: Path, out: Path, *, plans: dict[int, BankPlan],
     for bank in BANKS:
         label = f"0x{bank:02x}"
         try:
-            built_block = _retry(partial(dcr.cab_block, out, bank))
+            built_block = _retry(partial(codec.cab_block, out, bank))
         except Exception as exc:                                  # noqa: BLE001
             raise BuildError(f"{label}: written rig does not carry the bank: {exc}") from exc
         plan = plans[bank]
@@ -760,11 +755,11 @@ def main(argv=None):
     args = p.parse_args(argv)
     banks = [args.bank] if args.bank is not None else list(BANKS)
     for bank in banks:
-        block = _retry(partial(dcr.cab_block, args.rig, bank))
-        schema, _start, words = bpk.block_layout(block)
+        block = _retry(partial(codec.cab_block, args.rig, bank))
+        schema, _start, words = codec.block_layout(block)
         values = decode_bank_words(block, bank)
         print(f"0x{bank:02x}: {len(block)} B, disc {block[0]}, {words} words, "
-              f"checksum {bpk.looks_like_block(block)}")
+              f"checksum {codec.looks_like_block(block)}")
         print(f"      header {[round(v / 2.0 ** 23, 6) for v in values[:4]]} "
               f"seeds {seed_words(block)}")
     return 0
@@ -785,7 +780,7 @@ HEADER_PAIRS = 4              # decoded[0:4] are header; decoded[4:260] are the 
 
 
 def record_bytes(block: bytes) -> bytes:
-    schema, start, count = bpk.block_layout(block)
+    schema, start, count = codec.block_layout(block)
     if schema != "legacy":
         raise SystemExit(f"this tool encodes the legacy (0x03, 522-word) generation, got {schema}")
     return block[start:start + count]
@@ -798,7 +793,7 @@ def stored_words(block: bytes) -> list[int]:
 def accumulator_high_fields(words: list[int]) -> list[int]:
     """Run the whitening recurrence forward and return `A_hw[i]` for every stored byte.
 
-    Transcribed from `normalize_amp_record.normalize_high_mode`; the accumulator before the
+    Transcribed from `kemper.codec.normalize_high_mode`; the accumulator before the
     source XOR is captured instead of the normalized word. It depends only on `words[0]`
     and `words[1]`, so it is a fixed pad for any record with these seeds.
     """
@@ -884,7 +879,7 @@ def encode_bins(template_block: bytes, bins: list[float], keep_header: bool = Tr
 
     record = bytes((word >> 16) & 0x7F for word in stored)
     body = bytes((template_block[0],)) + record
-    return body + bytes((bpk.blob_checksum(body),))
+    return body + bytes((codec.blob_checksum(body),))
 
 
 def decoded_words(block: bytes) -> list[int]:
@@ -983,12 +978,12 @@ def load_cabinet_banks(spec: CabinetSpec) -> dict[int, bytes]:
         if block is None:
             raise CompositionRefusal("corrupt_required_asset", stage="cabinet",
                                      detail=f"cabinet asset lacks bank {label}")
-        if not bpk.looks_like_block(block):
+        if not codec.looks_like_block(block):
             raise CompositionRefusal("corrupt_required_asset", stage="cabinet",
                                      detail=f"cabinet asset bank {label} checksum does not verify")
         try:
-            bpk.block_layout(block)
-        except bpk.BuildError as exc:
+            codec.block_layout(block)
+        except codec.BuildError as exc:
             raise CompositionRefusal("corrupt_required_asset", stage="cabinet",
                                      detail=f"cabinet asset bank {label} layout is invalid",
                                      cause=str(exc)) from exc

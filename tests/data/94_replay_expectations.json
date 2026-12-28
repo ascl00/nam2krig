@@ -111,7 +111,7 @@
       "output": {
         "partial_names": [],
         "report_exists": true,
-        "report_sha256": "3345ab160c8265d5725b9c9e3c9577f9fbf3d4c1673729eb71db52335f1cd5a4",
+        "report_sha256": "ea73c616b10fcfbb24a1ca678ae4f81147bd6c0f1f3e37dbb3d83af4ff6a3d53",
         "rig_exists": true,
         "rig_sha256": "ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3"
       },
@@ -119,7 +119,7 @@
       "returncode": 0,
       "route": "C80",
       "status": "normal",
-      "trace_sha256": "3345ab160c8265d5725b9c9e3c9577f9fbf3d4c1673729eb71db52335f1cd5a4",
+      "trace_sha256": "ea73c616b10fcfbb24a1ca678ae4f81147bd6c0f1f3e37dbb3d83af4ff6a3d53",
       "warnings": []
     },
     "c80_partial_warning": {
@@ -233,7 +233,7 @@
       "output": {
         "partial_names": [],
         "report_exists": true,
-        "report_sha256": "f94fb644ab30568cde5117820c3daef7723bb14ea1207cc78be16b7ad52a90c3",
+        "report_sha256": "53d3f20dfd010924a510b811eac49517f8764ca05aac36fcad81049b5daabff3",
         "rig_exists": true,
         "rig_sha256": "ec85925326cda7837b154f2d58c538a7dfa405410ed4f4a5a16e7150f57c7aa3"
       },
@@ -241,7 +241,7 @@
       "returncode": 0,
       "route": "C80",
       "status": "warning",
-      "trace_sha256": "f94fb644ab30568cde5117820c3daef7723bb14ea1207cc78be16b7ad52a90c3",
+      "trace_sha256": "53d3f20dfd010924a510b811eac49517f8764ca05aac36fcad81049b5daabff3",
       "warnings": [
         {
           "action": "evaluate the same selection objective only on reliable bins, normalising RMS by the available coordinate count",
@@ -556,7 +556,7 @@
       "output": {
         "partial_names": [],
         "report_exists": true,
-        "report_sha256": "81875b70932bd9d720fe1fc23d1f8ffa0ffa42c0ce409ecbd0efa3f72d0609b1",
+        "report_sha256": "8aca88195922c1827504c3279df8867e8564dbcacc2d62406c05e8f45091da7f",
         "rig_exists": false,
         "rig_sha256": null
       },
@@ -1234,7 +1234,7 @@
       "returncode": 2,
       "route": "C80",
       "status": "refused",
-      "trace_sha256": "81875b70932bd9d720fe1fc23d1f8ffa0ffa42c0ce409ecbd0efa3f72d0609b1",
+      "trace_sha256": "8aca88195922c1827504c3279df8867e8564dbcacc2d62406c05e8f45091da7f",
       "warnings": [
         {
           "action": "refuse the operating point and report the exact missing evidence; do not substitute a 220 Hz estimate or automatic zero drive",
@@ -1800,7 +1800,7 @@
       "output": {
         "partial_names": [],
         "report_exists": true,
-        "report_sha256": "03c818062c05a4c617592ed8ca634c16c1fb533e2be9c1b7cc44525acf6b1af5",
+        "report_sha256": "bda77d6da22cac264c4d783f95d78b8fa0668f7c0fb76f2b53fa394bd0312e80",
         "rig_exists": true,
         "rig_sha256": "b6eb78487acf04d85b0e8b11f867d8d80ef3c13bc38963868b15f55d373f0005"
       },
@@ -1808,7 +1808,7 @@
       "returncode": 0,
       "route": "Direct",
       "status": "normal",
-      "trace_sha256": "03c818062c05a4c617592ed8ca634c16c1fb533e2be9c1b7cc44525acf6b1af5",
+      "trace_sha256": "bda77d6da22cac264c4d783f95d78b8fa0668f7c0fb76f2b53fa394bd0312e80",
       "warnings": []
     },
     "publication_failure": {
@@ -1901,7 +1901,7 @@
       "output": {
         "partial_names": [],
         "report_exists": true,
-        "report_sha256": "94013319a1f0b8d49a1cb9100848c194a9f936aaa61598d798ba443124ae0089",
+        "report_sha256": "c98269107a92f88beb1e11cb647bb8a93a99c41dd367db8810298dacb24a80db",
         "rig_exists": true,
         "rig_sha256": "4cd953c75f37d34b635288e28b38b836ed9644405e40e1b525c243600ef1197e"
       },
@@ -1915,7 +1915,7 @@
       "returncode": 1,
       "route": "C80",
       "status": "error",
-      "trace_sha256": "94013319a1f0b8d49a1cb9100848c194a9f936aaa61598d798ba443124ae0089",
+      "trace_sha256": "c98269107a92f88beb1e11cb647bb8a93a99c41dd367db8810298dacb24a80db",
       "warnings": []
     }
   },

@@ -36,9 +36,9 @@ for _p in (str(ROOT), str(ROOT / "tests"), str(ROOT / "tests" / "integration")):
         sys.path.insert(0, _p)
 
 from nam2krig import contracts as a  # noqa: E402
-from nam2krig import dense_asset_v2 as v2  # noqa: E402
-from nam2krig import single_cell_cli as cli  # noqa: E402
-from nam2krig import single_cell_pipeline as pipe  # noqa: E402
+from nam2krig import cli  # noqa: E402
+from nam2krig import pipeline as pipe  # noqa: E402
+from nam2krig.calibration import loader as v2  # noqa: E402
 from nam2krig.calibration import loader as pl  # noqa: E402
 from nam2krig.conversion.contracts import RigAssets  # noqa: E402
 from nam2krig.dense_types import KNEE_BINS  # noqa: E402

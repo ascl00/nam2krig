@@ -19,9 +19,9 @@ from pathlib import Path
 from unittest import mock
 
 from nam2krig import contracts as stage_contracts
-from nam2krig import dense_asset_v2 as v2
+from nam2krig.calibration import loader as pl
+from nam2krig.calibration import loader as v2
 from nam2krig import dense_types as dt
-from nam2krig.conversion import loader as pl
 from nam2krig.conversion import predictor as pr
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,8 +178,10 @@ class PackagedAssetTests(unittest.TestCase):
         self.assertIn('"nam2krig.measure"', text)
 
     def test_runtime_source_has_no_research_paths_renderer_or_model_ids(self):
-        for name in ("loader.py", "predictor.py"):
-            source = (ROOT / "src" / "nam2krig" / "conversion" / name).read_text()
+        for path in (ROOT / "src" / "nam2krig" / "calibration" / "loader.py",
+                     ROOT / "src" / "nam2krig" / "conversion" / "predictor.py"):
+            name = path.name
+            source = path.read_text()
             for forbidden in ("out" + "/research", "handover" + "/", "/" + "Users" + "/",
                               "http" + "://", "https" + "://", "render_krig",
                               "native_render", "subprocess", "socket", "urllib"):
@@ -887,13 +889,15 @@ class PredictorBehaviorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             temp = Path(td)
             lib = temp / "lib"
-            shutil.copytree(ROOT / "src" / "nam2krig", lib / "nam2krig",
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            for package in ("nam2krig", "tonekemper"):
+                shutil.copytree(ROOT / "src" / package, lib / package,
+                                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             (temp / "work").mkdir()
             script = f"""
 import json, sys
 sys.path.insert(0, {str(lib)!r})
-from nam2krig.conversion import loader, predictor
+from nam2krig.calibration import loader
+from nam2krig.conversion import predictor
 asset = loader.load_packaged_predictor_asset()
 req = predictor.make_prediction_request(
     route="C80", effective_gain=6000, written_gain=6000, ds=8192,

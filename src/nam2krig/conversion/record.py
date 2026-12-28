@@ -28,7 +28,7 @@ from .. import contracts as a
 from ..contracts import RUNTIME_VERIFICATION_SCOPE
 from ..io_utils import jsonable as _jsonable, sha256_file as _sha_file
 from ..kemper import banks as bank_builder
-from ..kemper import cabinet as cabinet_ops
+from ..kemper import banks as cabinet_ops
 from ..kemper import container as container_ops
 from ..kemper import metadata as metadata_ops
 from ..kemper.codec import parse_krig_events

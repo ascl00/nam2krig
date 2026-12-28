@@ -1,4 +1,4 @@
-"""Tests for the four-bank direct-record builder (src/nam2krig/build_rig.py).
+"""Tests for the four-bank direct-record builder (src/nam2krig/kemper/banks.py).
 
 Two contracts are pinned here:
 
@@ -22,9 +22,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-from nam2krig import build_published_krig as bpk  # noqa: E402
+from nam2krig.kemper import codec as bpk  # noqa: E402
 
-from nam2krig import build_rig as br  # noqa: E402
+from nam2krig.kemper import banks as br  # noqa: E402
 
 
 # --------------------------------------------------------------------------- fixtures

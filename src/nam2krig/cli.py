@@ -4,12 +4,11 @@
 This is the default conversion interface for both Direct and C80 rigs, exposed
 by the installed ``nam2krig`` console script and by the repository's
 ``nam_to_krig.py`` entry point.  It parses the request options, calls
-:func:`nam2krig.single_cell_pipeline.convert`, prints grouped actionable warnings
+:func:`nam2krig.pipeline.convert`, prints grouped actionable warnings
 to stderr, prints the verbose view from the same trace, writes the versioned JSON
 report and maps normal/warning to exit 0, refused to 2 and I/O errors to 1.
 
-``python -m nam2krig.cli`` and the historical
-``python -m nam2krig.single_cell_cli`` remain supported module invocations.
+The module can also be invoked as ``python -m nam2krig.cli``.
 Programmer errors are never caught or converted into warnings.
 """
 
@@ -22,7 +21,7 @@ from typing import TextIO
 
 from .request import DEFAULT_DI, DEFAULT_PROBE, Request
 from .pipeline import PipelineServices, convert
-from . import krig_meta as km
+from .kemper import metadata as km
 
 
 def build_parser() -> argparse.ArgumentParser:

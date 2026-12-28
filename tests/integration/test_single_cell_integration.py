@@ -25,22 +25,23 @@ from pathlib import Path
 from unittest import mock
 
 from nam2krig import contracts as a
-from nam2krig import dense_asset_v2 as v2
-from nam2krig import dense_measurement as dm
-from nam2krig import dense_selector as ds
+from nam2krig import cli
 from nam2krig import io_utils
-from nam2krig import single_cell_cli as cli
-from nam2krig import single_cell_pipeline as pipe
-from nam2krig.conversion import loader as pl
+from nam2krig import pipeline as pipe
+from nam2krig.calibration import loader as pl
+from nam2krig.calibration import loader as v2
+from nam2krig.conversion import operating_point as ds
+from nam2krig.conversion import predictor as pr
 from nam2krig.conversion.contracts import RigAssets
 from nam2krig.dense_types import KNEE_BINS
-from nam2krig.krig_events import parse_krig_events
+from nam2krig.kemper.codec import parse_krig_events
+from nam2krig.measure import compression as dm
 from nam2krig.measure.source import observations_from_records
-from nam2krig.request import Request
-from nam2krig.warning_policy import (
+from nam2krig.report import (
     classify_warnings,
     warning_context_from_trace,
 )
+from nam2krig.request import Request
 
 ROOT = Path(__file__).resolve().parents[2]
 DI = ROOT / "fixtures" / "di441.wav"
@@ -159,7 +160,7 @@ class SyntheticHarness:
                  measure=None, predictor_asset=None):
         cal = _calibration()
         if target is None:
-            base_p = v2.predict_base_v2(cal, route, E)
+            base_p = pr.predict_base_v2(cal, route, E)
             if base_p.status == "supported" and base_p.values is not None:
                 target = [0.0] + [float(v) for v in base_p.values[1:]]
             else:
@@ -232,7 +233,7 @@ class ApiNormalTests(_Base):
         self.assertEqual(ids["probe_sha256"], a.PROBE_SHA256)
         self.assertEqual(ids["renderer_sha256"], self.h.core_sha)
         self.assertEqual(ids["table_sha256"], a.TABLE_SHA256)
-        self.assertEqual(ids["v2_asset_sha256"], v2.APPROVED_ASSET_SHA256)
+        self.assertEqual(ids["v2_asset_sha256"], v2.V2_APPROVED_ASSET_SHA256)
         self.assertEqual(ids["predictor_asset_sha256"], pl.APPROVED_ASSET_SHA256)
         self.assertEqual(ids["predictor_protocol_stimulus_sha256"], a.DI_SHA256)
         route = trace["route"]["decision"]
@@ -586,7 +587,7 @@ class ApiWarningAndRefusalTests(_Base):
         h = SyntheticHarness(self.tmp / "mid_direct", metadata={"gear_type": "amp"})
         obs, _ = h.observations("Direct", E=E)
         # target base at the requested E keeps the composed record small
-        base = v2.predict_base_v2(_calibration(), "Direct", E).values
+        base = pr.predict_base_v2(_calibration(), "Direct", E).values
         target = [0.0] + [float(v) for v in base[1:]]
         req = h.request(out_name="mid_direct.krig")
         res = pipe.convert(req, services=h.services(
@@ -618,7 +619,7 @@ class ApiWarningAndRefusalTests(_Base):
         (self.tmp / "above").mkdir()
         h = SyntheticHarness(self.tmp / "above", metadata={"gear_type": "amp"})
         obs, _ = h.observations("Direct", E=E)
-        base = v2.predict_base_v2(_calibration(), "Direct", E).values
+        base = pr.predict_base_v2(_calibration(), "Direct", E).values
         target = [0.0] + [float(v) for v in base[1:]]
         req = h.request(out_name="above.krig")
         res = pipe.convert(req, services=h.services(
@@ -644,7 +645,7 @@ class ApiWarningAndRefusalTests(_Base):
         self.assertNotIn("ds_saturation_not_supported", codes)
 
     def test_shipping_upper_cap_preserves_pre_cap_requested_record_and_warns(self):
-        base = list(v2.predict_base_v2(_calibration(), "C80", 6000).values)
+        base = list(pr.predict_base_v2(_calibration(), "C80", 6000).values)
         target = [0.0] * 256
         for k in range(1, 256):
             target[k] = float(base[k]) + (30.0 if k >= 128 else 0.0)
@@ -671,7 +672,7 @@ class ApiWarningAndRefusalTests(_Base):
                          rec["requested_curve_db"])
 
     def test_record_ceiling_refusal_preserves_requested_curve_and_no_rig(self):
-        base = list(v2.predict_base_v2(_calibration(), "C80", 6000).values)
+        base = list(pr.predict_base_v2(_calibration(), "C80", 6000).values)
         target = [0.0] + [float(v) + 50.0 for v in base[1:]]
         req = self.h.request(out_name="ceiling.krig")
         res = pipe.convert(req, services=self.h.services("C80", target=target))
@@ -1349,15 +1350,15 @@ class PublicationRecoveryValidationTests(unittest.TestCase):
             staged = stage / "rig.stage"
             staged.write_bytes(b"NEW-RIG")
             captured = []
-            real_write = pipe._write_json_atomic
+            real_write = io_utils.write_json_atomic
 
             def capture(path, payload):
                 captured.append(pipe._jsonable(payload))
                 return real_write(path, payload)
 
-            with mock.patch.object(pipe, "_write_json_atomic", side_effect=capture):
-                pipe._publish_pair(out, staged, report, {"status": "normal"},
-                                   stage_dir=stage)
+            with mock.patch.object(io_utils, "write_json_atomic", side_effect=capture):
+                io_utils.publish_pair(out, staged, report, {"status": "normal"},
+                                      stage_dir=stage)
             self.assertEqual(len(captured), 1)
             record = captured[0]
             root = Path(os.getcwd())
@@ -1386,7 +1387,7 @@ class NoStockAndPackagingTests(unittest.TestCase):
     def test_packaged_resources_exist_and_are_pinned(self):
         assets = RigAssets()
         expected = {
-            Path(assets.v2_asset_path): v2.APPROVED_ASSET_SHA256,
+            Path(assets.v2_asset_path): v2.V2_APPROVED_ASSET_SHA256,
             Path(assets.table_path): a.TABLE_SHA256,
             Path(assets.defaults_path): pipe.RigAssets().defaults_expected_sha256,
             Path(assets.direct_asset_path): assets.direct_expected_sha256,
@@ -1411,8 +1412,8 @@ class NoStockAndPackagingTests(unittest.TestCase):
     def test_no_legacy_modules_imported_by_the_new_pipeline(self):
         script = (
             "import sys\n"
-            "import nam2krig.single_cell_pipeline as p\n"
-            "import nam2krig.single_cell_cli as c\n"
+            "import nam2krig.pipeline as p\n"
+            "import nam2krig.cli as c\n"
             "forbidden = [m for m in sys.modules if m.startswith('nam2krig.') and any(\n"
             "    x in m for x in ('converter', 'attempts', 'dense_single_cell',"
             " 'decisions', 'validation', 'far_score'))]\n"
@@ -1490,7 +1491,7 @@ class WarningPresentationTests(_Base):
         return args + list(extra)
 
     def _cap_target(self):
-        base = list(v2.predict_base_v2(_calibration(), "C80", 6000).values)
+        base = list(pr.predict_base_v2(_calibration(), "C80", 6000).values)
         target = [0.0] * 256
         for k in range(1, 256):
             target[k] = float(base[k]) + (30.0 if k >= 128 else 0.0)
@@ -1555,7 +1556,7 @@ class WarningPresentationTests(_Base):
         h = SyntheticHarness(self.tmp / "boundary", metadata={"gear_type": "amp"})
         E = 13700
         obs, _ = h.observations("Direct", E=E)
-        base = v2.predict_base_v2(_calibration(), "Direct", E).values
+        base = pr.predict_base_v2(_calibration(), "Direct", E).values
         target = [0.0] + [float(v) for v in base[1:]]
         svc = h.services("Direct", hf=2.0, E=E, measure=obs, target=target)
         req_a = h.request(out_name="boundary_a.krig")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pure 92I dense-response predictor and typed stage contract.
 
-Given a validated :class:`~nam2krig.conversion.loader.DensePredictorAsset`, a
+Given a validated :class:`~nam2krig.calibration.loader.DensePredictorAsset`, a
 requested operating coordinate and the pair of encoded/decoded 256-bin drive
 vectors, this module:
 

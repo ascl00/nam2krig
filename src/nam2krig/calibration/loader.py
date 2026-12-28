@@ -274,7 +274,7 @@ def _cab_row_from_raw(raw: dict, rate: int, ds: int, cab: str,
                       preset: Path | None = None,
                       asset_root: Path | None = None) -> dict | None:
     """The compiled cab row for this (`--cab`, asset, `--ds`) triple (exact legacy rules)."""
-    from .. import build_rig as br  # local import: the asset-bank reader is a sibling module
+    from ..kemper import banks as br  # local import: the asset-bank reader is a sibling module
 
     if cab == "off":
         return None

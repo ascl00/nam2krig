@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import unittest
 
-from nam2krig.conversion.controls import apply_linked_law
+from nam2krig.conversion.operating_point import apply_linked_law
 from nam2krig.conversion.errors import CompositionRefusal
 from nam2krig.conversion.protection import (
     PROTECTION_PEAK_LIMIT_DB,

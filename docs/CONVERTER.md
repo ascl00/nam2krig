@@ -8,7 +8,7 @@ The [README](../README.md) covers setup and command-line examples.
 | Entry point | Result |
 |---|---|
 | `nam2krig` or `python3 nam_to_krig.py` | Process exit status |
-| `python3 -m nam2krig.single_cell_cli` | Same CLI and exit status |
+| `python3 -m nam2krig.cli` | Same CLI and exit status |
 | `nam2krig.convert(request)` | A `BuildResult` with the full trace |
 | `nam2krig.converter.convert(request)` | Zero on success, raises `Refusal` otherwise |
 

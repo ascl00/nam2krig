@@ -18,7 +18,7 @@ from typing import Any
 import argparse
 import sys
 from ..calibration.loader import DenseAssetV2Error, load_dense_v2, validate_dense_v2
-from ..build_published_krig import blob_checksum, encode14, write_varlen
+from .codec import blob_checksum, encode14, write_varlen
 from ..dense_types import C80_SHA256, TABLE_SHA256
 from ..conversion.errors import CompositionRefusal
 

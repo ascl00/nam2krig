@@ -1,4 +1,4 @@
-"""Fixture-free tests for `src/nam2krig/dense_measurement.py` (task 72B).
+"""Fixture-free tests for `src/nam2krig/measure/compression.py` (task 72B).
 
 Uses synthetic clips, a temporary fake renderer and temporary cache dirs only.
 No fixture models, ignored research files or real NAM renders are required.
@@ -21,7 +21,7 @@ from unittest import mock
 
 import numpy as np
 
-from nam2krig import dense_measurement as dm
+from nam2krig.measure import compression as dm
 from nam2krig.dense_types import DenseMeasurement, KneePoint
 
 FAKE_RENDERER = r'''#!__PYTHON__
