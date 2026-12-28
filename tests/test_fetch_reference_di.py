@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import pathlib
 import sys
 import tempfile
@@ -112,13 +113,21 @@ class ConverterHintTest(unittest.TestCase):
         spec.loader.exec_module(nk)
 
         d = pathlib.Path(tempfile.mkdtemp())
-        argv = ["--nam", str(ROOT / "fixtures" / "Mesa 1.nam"), "--out", str(d / "x.krig"),
+        # A valid minimal NAM keeps the clean fixture-free run focused on the missing DI.
+        nam = d / "synthetic.nam"
+        nam.write_text(json.dumps({
+            "version": "0.7.0", "architecture": "SyntheticTest", "sample_rate": 48000,
+            "config": {}, "weights": [0.0], "metadata": {},
+        }), encoding="utf-8")
+        argv = ["--nam", str(nam), "--out", str(d / "x.krig"),
                 "--di", str(d / "nope.wav")]
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = nk.main(argv)
         self.assertEqual(code, 2)
-        self.assertIn("fetch_reference_di", buf.getvalue())
+        self.assertIn("fetch the reference DI", out.getvalue())
+        self.assertIn("REFUSED [observations/missing_di]", err.getvalue())
         self.assertFalse((d / "x.krig").exists(), "nothing should be built without a stimulus")
 
 

@@ -280,7 +280,7 @@ class OptionalStageCallCountTest(unittest.TestCase):
             if spies is not None:
                 spies.update(spies_here)
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--out", str(out), "--cab", "off", *extra])
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out), "--cab", "off", *extra])
         return rc, buf.getvalue()
         return rc, buf.getvalue()
 

@@ -323,7 +323,7 @@ class CollisionProtectionTest(unittest.TestCase):
             core.write_bytes(b"#!/bin/sh\nexit 0\n")
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(Path(d) / "x.nam"), "--out", str(core),
+                rc = nk.main_legacy(["--nam", str(Path(d) / "x.nam"), "--out", str(core),
                               "--cab", "off", "--nam-core", str(core)])
             self.assertEqual(rc, 2)
             self.assertIn("would overwrite an input", buf.getvalue())

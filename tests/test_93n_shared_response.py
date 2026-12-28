@@ -401,11 +401,16 @@ class SharedCompositionAccountingTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), want)
         self.assertEqual(v2.APPROVED_ASSET_SHA256, expected[
             ROOT / "char" / "dense_drive_v2.json"])
-        # Default CLI entrypoint still routes to the legacy converter; the
-        # single-cell path remains opt-in.
+        # 93G: the default CLI entrypoint routes to the validated single-cell
+        # pipeline through the shared public adapter; legacy conversion is
+        # retained only behind the explicit legacy test entrypoint.
         entry = (ROOT / "nam_to_krig.py").read_text(encoding="utf-8")
-        self.assertIn("from nam2krig import converter", entry)
-        self.assertIn("return converter.convert(req)", entry)
+        self.assertIn("from nam2krig import single_cell_cli", entry)
+        self.assertIn("single_cell_cli.run_request(request)", entry)
+        self.assertNotIn("converter.convert(req)", entry)
+        # The installed console command uses the same public parser/pipeline.
+        self.assertIn('nam2krig = "nam2krig.single_cell_cli:main"',
+                      (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         # Packaged predictor is a single canonical calibration source.
         self.assertFalse(any(
             p.name != pl.ASSET_FILENAME and "predictor" in p.name.lower()

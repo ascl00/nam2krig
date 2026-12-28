@@ -343,9 +343,9 @@ class VerboseOutputDoesNotChangeTheRigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             quiet = Path(d) / "quiet.krig"
             loud = Path(d) / "loud.krig"
-            rc1 = nk.main(["--nam", str(NAM), "--out", str(quiet),
+            rc1 = nk.main_legacy(["--nam", str(NAM), "--out", str(quiet),
                            "--work", str(Path(d) / "w1"), "--di", str(DI)])
-            rc2 = nk.main(["--nam", str(NAM), "--out", str(loud),
+            rc2 = nk.main_legacy(["--nam", str(NAM), "--out", str(loud),
                            "--work", str(Path(d) / "w2"), "--di", str(DI), "--verbose"])
             self.assertEqual((rc1, rc2), (0, 0))
             self.assertEqual(quiet.read_bytes(), loud.read_bytes())
@@ -545,7 +545,7 @@ class SuppliedRecordReportTest(unittest.TestCase):
             rec = Path(d) / "rec.json"
             rec.write_text(json.dumps({"record_db": table["reference_record_db"]}))
             out = Path(d) / "rig.krig"
-            rc = nk.main(["--nam", str(NAM), "--out", str(out),
+            rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out),
                           "--work", str(Path(d) / "w"), "--record-json", str(rec)])
             self.assertEqual(rc, 0)
             rep = json.loads((Path(d) / "rig.krig.json").read_text())

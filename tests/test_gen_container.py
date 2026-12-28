@@ -31,12 +31,11 @@ NAM = ROOT / "fixtures/Mesa 1.nam"
 DI = ROOT / "fixtures/di441.wav"
 PROBE = ROOT / "fixtures/probe.wav"
 NAM_CORE = ROOT / "vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore/build/tools/render"
-# Re-baselined 2026-12-19 with the generated synthetic C80 cabinet as the default cabinet asset
-# (`synthetic-generic-4x12-v1.kpreset`) and the regenerated table (2ad816c): Mesa 1 measures knee
-# -50.581 dBFS -> Gain 9818 (high cell), cabinet asset `synthetic-generic-4x12-v1.kpreset` composed
-# at 14336. Previous oracle (Mesa Boogie 4x12 asset) was bb7e222e...; the optional fine record fit
-# (`--record-fit`) is not the default.
-ORACLE_SHA = "1cc9351ea458f3209e8257b5a9c206de74292d31062218fe1d7849b236aba198"
+# Task 93G: the default root command now runs the validated single-cell pipeline.
+# This byte-identity oracle was refreshed for that default (Mesa 1, C80 auto,
+# 44.1 kHz, packaged table/assets).  The pre-switch legacy default oracle
+# (1cc9351e...) is covered by the retained legacy converter tests.
+ORACLE_SHA = "0d99003cb5628b890859aa945ed9b5db50513b78d02c1addd7479e22aaa4a2cf"
 
 EFFECT_UNITS = {6400, 6528, 6656, 6784, 7168, 7424, 7680, 7808}
 DEFAULT_CAB = ROOT / "fixtures/cabs/synthetic-generic-4x12-v1.kpreset"
@@ -262,15 +261,22 @@ class PipelineOracleTest(unittest.TestCase):
             base = [sys.executable, str(ROOT / "nam_to_krig.py"), "--nam", str(NAM),
                     "--work", str(Path(d) / "work"), "--cab", "off", "--no-metadata"]
             outputs = {}
+            string_metadata = {}
             for name in ("guitar", "bass", "acoustic"):
                 out = Path(d) / f"{name}.krig"
                 subprocess.run(base + ["--instrument", name, "--out", str(out)],
                                check=True, capture_output=True, cwd=ROOT)
                 report = json.loads(out.with_suffix(".krig.json").read_text())
-                self.assertEqual(report["instrument"], name)
-                self.assertEqual(report["metadata_written"], {})
+                self.assertEqual(report["schema"], "nam2krig.single-cell.build/1")
+                self.assertIs(report["request"]["no_metadata"], True)
+                self.assertEqual(report["composition"]["metadata"]["instrument"], name)
+                string_metadata[name] = report["composition"]["metadata"]["strings"]
                 outputs[name] = out.read_bytes()
-                self.assertEqual(hashlib.sha256(outputs[name]).hexdigest(), report["output"]["sha256"])
+                self.assertEqual(hashlib.sha256(outputs[name]).hexdigest(),
+                                 report["output"]["rig_sha256"])
+            # --no-metadata must keep the template strings independent of instrument.
+            self.assertEqual(string_metadata["guitar"], string_metadata["bass"])
+            self.assertEqual(string_metadata["guitar"], string_metadata["acoustic"])
             for name in ("bass", "acoustic"):
                 self.assertEqual(len(outputs[name]), len(outputs["guitar"]))
                 self.assertEqual([(a, b) for a, b in zip(outputs["guitar"], outputs[name]) if a != b],
@@ -285,6 +291,9 @@ class PipelineOracleTest(unittest.TestCase):
                                capture_output=True, text=True, cwd=str(ROOT))
             self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-800:])
             digest = hashlib.sha256(out.read_bytes()).hexdigest()
+            report = json.loads(out.with_suffix(".krig.json").read_text())
+            self.assertEqual(report["schema"], "nam2krig.single-cell.build/1")
+            self.assertEqual(report["output"]["rig_sha256"], digest)
         self.assertEqual(digest, ORACLE_SHA)
 
 

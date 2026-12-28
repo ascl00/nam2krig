@@ -21,12 +21,12 @@ from support import CAB_PRESET, CONTAINER, DI, NAM, nk, ROOT, TABLE
 class CabFlagTest(unittest.TestCase):
     def test_on_without_preset_is_refused_before_any_work(self):
         with tempfile.TemporaryDirectory() as d:
-            rc = nk.main(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"), "--cab", "on"])
+            rc = nk.main_legacy(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"), "--cab", "on"])
             self.assertEqual(rc, 2)
 
     def test_preset_with_off_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
-            rc = nk.main(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"),
+            rc = nk.main_legacy(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"),
                           "--cab", "off", "--cab-preset", str(CAB_PRESET)])
             self.assertEqual(rc, 2)
 
@@ -56,7 +56,7 @@ class CabFlagTest(unittest.TestCase):
             # _run shares one parse per conversion (task 05), so the double patches
             # the method on the call site rather than the standalone loader
             with mock.patch.object(calibration.Calibration, "cab_row", spy):
-                rc = nk.main(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"),
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(Path(d) / "r.krig"),
                               "--record-json", str(rec_json)])
             self.assertEqual(rc, 0)
         self.assertEqual(seen, ["off"])
@@ -105,7 +105,7 @@ class GateTest(unittest.TestCase):
             params = {}
             for gate in (0, 10100):
                 out = Path(d) / f"g{gate}.krig"
-                rc = nk.main(["--nam", str(NAM), "--out", str(out), "--cab", "off",
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(out), "--cab", "off",
                               "--gate", str(gate), "--record-json", str(rec_json)])
                 self.assertEqual(rc, 0)
                 units, _ = parse_krig_events(out)
@@ -143,7 +143,7 @@ class CabDecisionAgreementTest(unittest.TestCase):
 
         with mock.patch.object(decisions, "decide_cabinet", side_effect=spy), \
              contextlib.redirect_stdout(buf):
-            rc = nk.main(argv)
+            rc = nk.main_legacy(argv)
         rep = json.loads(Path(str(Path(d) / "rig.krig") + ".json").read_text()) \
             if Path(str(Path(d) / "rig.krig") + ".json").is_file() else None
         return rc, buf.getvalue(), rep, seen
@@ -277,7 +277,7 @@ class SyntheticCabinetCliTest(unittest.TestCase):
         argv += list(extra)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = nk.main(argv)
+            rc = nk.main_legacy(argv)
         rep_path = Path(str(out) + ".json")
         report = json.loads(rep_path.read_text()) if rep_path.is_file() else None
         return rc, buf.getvalue(), out, report

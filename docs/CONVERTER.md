@@ -1,9 +1,77 @@
 # NAM to Kemper converter reference
 
 For installation and a first conversion, see the [README](../README.md).
-This guide explains how to interpret a build and when to override the defaults.
+This guide explains the default validated conversion path and carries the
+legacy pipeline reference for task 94 and its focused tests.
 
-## How conversion works
+## Default conversion path (93G)
+
+Ordinary CLI and Python conversions route to the validated single-cell pipeline
+for both Direct and C80 rigs, with no strategy flag, service injection, emulator
+or research data required:
+
+- CLI: the installed `nam2krig` console command and the repository
+  `python3 nam_to_krig.py` share one parser and presenter. `python -m
+  nam2krig.single_cell_cli` remains a supported module invocation.
+- Python: `nam2krig.converter.convert(request)` keeps its historical `int`
+  calling convention (returns 0 for normal/warning, raises `Refusal` for a
+  refused/error outcome) and routes to `nam2krig.single_cell_pipeline.convert`,
+  which returns the full `BuildResult`, warnings and trace. `--single-cell` /
+  `Request(single_cell=True)` is a compatible redundant spelling; the default
+  `Request(single_cell=False)` also routes to the validated pipeline. Nothing
+  falls back to the legacy converter.
+
+The pipeline validates the model, stimulus identities, table and packaged
+calibration assets; renders the NAM at 48 kHz and resamples to the 44.1 kHz
+Kemper grid with ffmpeg/soxr; measures dense compression knees and retries;
+resolves the Direct/C80 route; selects and links effective Gain, written Gain,
+DS and Definition from source evidence; builds and encodes the drive correction,
+predicts the shared driven-minus-neutral response at the selected coordinates,
+composes and protects the record, writes the rig from first-party defaults,
+verifies readback/metadata/checksum and publishes the rig and versioned JSON
+report atomically.
+
+### Requirements and compatibility decisions
+
+- Supported inputs/options: 48 kHz NAM, output rate 44100, the pinned reference
+  DI441 (`fixtures/di441.wav`) and probe (`fixtures/probe.wav`), the pinned
+  packaged table/calibrated assets, `--cab auto|off|on` (with the validated C80
+  preset bytes for `on`/explicit preset), `--instrument`,
+  `--strict-rail`, `--no-metadata`, `--verbose`, `--json`, `--work`,
+  `--nam-core`, `--single-cell` (redundant) and `--strict-record` (already
+  enforced by the pipeline's 42 dB ceiling refusal). `--rate` must be 44100 and
+  `--ds` must be the validated 8192 default rung. The default `--table` resolves
+  to the packaged table when installed and to `char/table.json` in a checkout.
+- Incompatible legacy options are parsed and refused clearly with a structured
+  JSON refusal report, exit status 2 and no new rig: `--dense-drive`,
+  `--no-dense-drive`, `--drive-correction`, `--gain` other than `auto`,
+  `--cell` other than `auto`, `--fixed-gain`, `--clean-ds`, non-default
+  `--hot-clean`/`--hot-clean-cut`, `--h3-offset-db`, `--drive` other than
+  `flat`, non-zero `--volume-db`, `--gate`, `--record-json`, `--record-eq-json`,
+  `--record-fit`, `--fit-record`, `--strict-envelope`, `--force`, `--container`,
+  `--asset-root`, `--cab flat` and custom/flat cabinet presets. This is a
+  deliberate compatibility change from the old automatic converter: options
+  that only existed to select/alter legacy strategies have no equivalent in the
+  validated pipeline and are never silently ignored or used to trigger a
+  fallback. Custom DI/probe paths and non-48 kHz NAMs are refused by identity or
+  rate validation instead of being silently recalibrated.
+- Exit behavior: 0 for normal/warning builds (warnings still publish the
+  verified rig), 2 for refusals (reason printed once, no new rig, existing
+  outputs preserved), 1 for I/O errors. Programmer errors propagate.
+- Presentation: default stderr shows grouped actionable warnings, one concise
+  line per distinct issue; routine diagnostics are recorded in the JSON report
+  and printed with exact values only with `--verbose`. The raw report schema is
+  `nam2krig.single-cell.build/1`; `status` and `warning_count` preserve all raw
+  warning events even when the derived presentation classifies them as
+  diagnostics only.
+- The legacy converter code remains in the package for task 94 and its focused
+  tests only. It is not reachable from the ordinary CLI/API defaults.
+
+## How conversion works (legacy pipeline reference)
+
+> The legacy automatic converter below is retained for task 94 and focused
+> tests. Ordinary conversions use the validated single-cell path above; legacy
+> strategy options are refused as listed above.
 
 The converter matches two properties of a NAM model: the distribution of output
 power across frequencies and the amount of distortion at selected input levels.
@@ -84,6 +152,12 @@ Use the reference DI when comparing settings.
 
 ### Frequency-dependent drive
 
+> Default-path note (93G): the validated single-cell pipeline always measures
+> 40 knee bins, builds the drive correction and predicts its effect for both
+> Direct and C80. `--dense-drive` and `--no-dense-drive` are legacy options and
+> are refused by the default path; the legacy description below is retained for
+> task 94.
+
 ```sh
 python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/dense.krig --work out/dense-work
 python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/stock.krig --no-dense-drive --work out/dense-work
@@ -119,7 +193,14 @@ Choosing Direct Amp `--drive-correction`, a non-flat `--drive` or
 `--record-json` disables automatic dense drive. Explicitly combining
 `--dense-drive` with any of these options is an error.
 
-### Gain and cell selection
+### Gain and cell selection (legacy reference)
+
+> Default-path note (93G): the validated single-cell pipeline selects and links
+> effective Gain, written Gain, DS and Definition from measured source evidence.
+> `--gain` other than `auto`, `--cell` other than `auto`, `--fixed-gain`,
+> `--clean-ds`, `--ds` other than 8192, `--hot-clean` overrides and
+> `--h3-offset-db` are refused by the default path; the legacy strategy details
+> below are retained for task 94.
 
 H3 is the level of the third harmonic relative to the fundamental, expressed
 in dBc. The converter probes the model with a 1,102.5 Hz tone at two levels.
@@ -222,9 +303,11 @@ the 16383 rows — the missing rung's rows are now measured (`gain_flat_ds[12288
 | `--cab auto` | Detect whether the model includes a cabinet. Use the shipped generated swappable preset for cabinet models and Direct Amp otherwise. |
 | `--cab off` | Put the full response in the amp record and disable the cabinet module. |
 | `--cab on --cab-preset PATH` | Enable the specified compiled cabinet preset (missing, changed or uncompiled assets are refused). |
-| `--cab flat` | Enable the cabinet module with the shipped generated `synthetic-flat-control.kpreset` asset. |
+| `--cab flat` | Legacy option; refused by the validated default path (the synthetic C80 identity is not substituted). |
 
-Automatic detection compares power at 5–10 kHz with power at 1–3 kHz,
+Default-path note (93G): `--cab auto`, `--cab off` and `--cab on` with the
+validated C80 preset bytes are supported; custom or flat presets are refused
+with explicit refusal codes. Automatic detection compares power at 5–10 kHz with power at 1–3 kHz,
 adjusted for the model’s gain. A residual at or below −6 dB indicates a
 cabinet. A `gear_type` of `amp` overrides that result and keeps the cabinet
 off. Supplying `--cab-preset` with automatic detection forces the preset
@@ -287,7 +370,11 @@ device's analogue hiss is acceptable; the law is compiled at each rung, so the p
   between points, holds the endpoints outside the range and removes the mean
   correction to keep the record’s average level stable.
 
-### Automatic direct-amp headroom correction
+### Automatic direct-amp headroom correction (legacy reference)
+
+> Default-path note (93G): the validated single-cell pipeline applies its frozen
+> Direct K1/volume-redistribution/O1 composition and record protections instead
+> of this legacy headroom pass.
 
 Ordinary automatic Direct-Amp high-cell builds are corrected for a later internal
 stage's headroom after the final record has been composed. The policy is
@@ -337,7 +424,10 @@ Rev Blue build reports `peak_db = 36.6841`, `requested_cut_db = 11`,
 `amp_before = 9567 -> amp_after = 1867`, `makeup_db = 6` and
 `rig_before = 8192 -> rig_after = 12288`.
 
-### Automatic correction for under-driven clean builds
+### Automatic correction for under-driven clean builds (legacy reference)
+
+> Default-path note (93G): `--hot-clean` and `--hot-clean-cut` are legacy
+> options and are refused by the validated default path.
 
 The report’s `far_score` estimates the risk of a large difference from the
 source. It combines record shift and mean, level sensitivity, predicted H3
@@ -403,9 +493,20 @@ and NAM core, instead of keeping a second copy of the code.
 
 ## Rig and report
 
-By default the converter generates the container from
-[rig defaults](../char/rig_defaults.json). Use `--container PATH` to compare
-against an existing rig template. The builder writes four profile banks.
+Default path (93G): the single-cell pipeline generates the container from
+[rig defaults](../char/rig_defaults.json) (a custom `--container` is refused)
+and writes `<out>` plus `<out>.json` (`--json PATH` relocates the report). The
+JSON report schema is `nam2krig.single-cell.build/1`: it carries the request,
+identities, contracts, measurement points and retry evidence, route decision,
+operating point, drive, prediction, composition/protections, raw ordered
+warnings, `warning_count`, runtime verification scope, output digests and (on
+refusal) `refusal`/`terminal_reason`. The raw report status/event semantics are
+preserved even when grouped presentation shows only actionable warnings. The
+legacy converter's separate `.provenance.txt` sidecar and `--record-json`
+supplied-record mode are not part of the default path.
+
+The legacy builder below is retained for task 94 reference. It writes four
+profile banks from a generated or supplied container.
 
 | Bank | Contents |
 |---|---|
@@ -489,6 +590,22 @@ removal needs corpus evidence plus a separate decision.
 
 ## Warnings and refusals
 
+Default path (93G): warnings publish the verified rig and exit 0; refusals
+print `REFUSED [stage/code]: reason`, publish no new rig, preserve existing
+outputs and exit 2; I/O errors exit 1. Default stderr shows grouped actionable
+warnings (`WARNING [issue]: ...`); routine diagnostics (between-knot
+interpolation, legal DS crossings, large drive-fit residuals, approved upper
+band caps) are in the JSON report and shown with exact values by `--verbose`.
+Original ordered warning events and `warning_count` remain intact in the
+report. Known baseline limitations recorded for owner sign-off: the PRS
+`cd2e5a63` hot-output margin exception (0.354 dB against the 1 dB policy, zero
+rails), missing paired-knee comparisons for `1a6fe0d1` and `4a680c4c`, and the
+remaining tonal limitations (including `3ceabb23` and the C80 endpoint cases).
+No universal safety claim is made.
+
+The table below describes the legacy converter's warnings, retained for task
+94 reference.
+
 | Signal | Meaning | Response |
 |---|---|---|
 | Rail | Reducing the input by 6 dB reduced the output by less than 1 dB. | Check playing dynamics. Use `--strict-rail` to refuse. |
@@ -551,18 +668,18 @@ pairs. Compare both versions if the result sounds overdriven.
 
 ## Reproducing the calibration build
 
-With the reference DI and the public Mesa 1 test model, run this from the
-repository root to isolate the fixed high cell and Direct Amp response.
+With the reference DI and the public Mesa 1 test model, run the validated
+default path from the repository root:
 
 ```sh
-python3 nam_to_krig.py --nam "fixtures/Mesa 1.nam" --out out/mesa-fixed.krig \
-  --cell high --gain flat --cab off --no-metadata
+python3 fetch_reference_di.py
+python3 nam_to_krig.py --nam "fixtures/Mesa 1.nam" --out out/mesa.krig --cab off
 ```
 
 For a repeatability check, rerun with a different output filename and compare
-the rig bytes. Keep the renderer, input files, table and template identical.
-For a comparison with automatic selection, omit the four overrides; the shipped
-default cabinet asset is used when the model is cabinet-in.
+the rig bytes while keeping the renderer, input files, table and packaged
+assets identical. Legacy fixed-cell overrides (`--cell high --gain flat` etc.)
+are refused by the default path.
 
 The following acceptance measurements are from offline renders of the
 fixed calibration build. The converter’s read-back check verifies encoding

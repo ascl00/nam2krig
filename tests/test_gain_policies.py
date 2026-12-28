@@ -245,13 +245,13 @@ class HotCleanTest(unittest.TestCase):
 
     def test_it_fires_only_for_a_gated_clean_law_build(self):
         gain = {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0}
-        table = {"ds": nk.DEFAULT_DS}
+        table = {"ds": calibration.DEFAULT_DS}
         self.assertTrue(converter.hot_clean_applies(self.args(), gain, table, {"score": 0.9}))
         self.assertFalse(converter.hot_clean_applies(self.args(), gain, table, {"score": 0.69}))
         self.assertFalse(converter.hot_clean_applies(self.args(), gain, table, {"score": None}))
 
     def test_it_never_fires_for_an_explicit_cell_a_high_cell_or_a_fixed_gain(self):
-        table = {"ds": nk.DEFAULT_DS}
+        table = {"ds": calibration.DEFAULT_DS}
         cases = [
             (self.args(cell="clean"), {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0}, table),
             (self.args(), {"cell": "high", "mode": "h3", "h3_playing_level": -5.0}, table),
@@ -281,7 +281,7 @@ class HotCleanTest(unittest.TestCase):
         gain = {"cell": "clean", "mode": "h3", "h3_playing_level": -5.0}
         os.environ["NAM_HOT_CLEAN_OFF"] = "1"
         try:
-            self.assertFalse(converter.hot_clean_applies(self.args(), gain, {"ds": nk.DEFAULT_DS},
+            self.assertFalse(converter.hot_clean_applies(self.args(), gain, {"ds": calibration.DEFAULT_DS},
                                                  {"score": 0.99}))
         finally:
             os.environ.pop("NAM_HOT_CLEAN_OFF", None)
@@ -322,7 +322,7 @@ class GainLawRungTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = nk.main(["--nam", str(NAM), "--out", str(Path(d) / "x.krig"),
+                rc = nk.main_legacy(["--nam", str(NAM), "--out", str(Path(d) / "x.krig"),
                               "--ds", "12288", "--gain", "h3", "--cab", "off"])
             self.assertEqual(rc, 2, buf.getvalue())
             self.assertIn("16383, 14336", buf.getvalue())

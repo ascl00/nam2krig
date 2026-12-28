@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Private Task 93E integration pipeline: raw NAM request -> verified rig.
+"""Validated single-cell conversion pipeline: raw NAM request -> verified rig.
 
 This module wires the frozen 93A stage contracts, the 93B measurement/route/
 operating-point/drive stages, the 93C predictor and the 93D composition/
-protection/read-back stage into one private conversion path.  It is deliberately
-*not* the default converter (``nam2krig.converter``/``nam_to_krig.py`` remain
-unchanged) and it never invokes the legacy stock selection or composition
-cascade.
+protection/read-back stage into the default conversion path for both Direct and
+C80 rigs.  It never invokes the legacy stock selection or composition cascade,
+and the ordinary CLI (``nam2krig`` / ``nam_to_krig.py``) and Python API
+(``nam2krig.converter.convert`` / :func:`convert`) route here without any
+opt-in flag, service injection, emulator or research data.
 
 Every run follows one deterministic trace:
 
@@ -382,6 +383,11 @@ def _validate_request_options(request: Request, assets: RigAssets) -> None:
         raise CompositionRefusal(
             "incompatible_explicit_request", stage="outcome",
             detail="--record-fit is not supported in the single-cell path")
+    if request.fit_record:
+        raise CompositionRefusal(
+            "incompatible_explicit_request", stage="outcome",
+            detail="--fit-record is deprecated and is not supported in the single-cell path; "
+                   "range fitting is not part of this conversion")
     if (request.fixed_gain is not None or request.gain != "auto"
             or request.cell != "auto" or request.clean_ds is not None
             or int(request.ds) != 8192):
@@ -1501,10 +1507,11 @@ def convert(request: Request, *, services: PipelineServices | None = None) -> Bu
                 if preset_available:
                     preset_sha = _sha_file(preset_path)
                     preset_name = preset_path.name
+            # The synthetic flat-control asset is not part of the validated C80
+            # packaged set (--cab flat is refused earlier); report availability only
+            # from the packaged calibration resources so a source checkout and an
+            # installed wheel produce identical report semantics.
             flat_path = _packaged_calibration_file("synthetic-flat-control.kpreset")
-            if not flat_path.is_file():
-                flat_path = Path(__file__).resolve().parents[2] / "fixtures" / "cabs" / \
-                    "synthetic-flat-control.kpreset"
             cabinet_assets = CabinetAssets(
                 c80_available=c80_available,
                 c80_asset_name=(preset_name if request.cab_preset is not None and preset_available

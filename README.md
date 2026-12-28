@@ -23,7 +23,9 @@ python3 -m pip install -e .
 ```
 
 The editable install puts `nam2krig` and `tonekemper` (with NumPy) on the
-interpreter's path; re-run it after pulling changes to the package layout.
+interpreter's path and installs the `nam2krig` console command; re-run it
+after pulling changes to the package layout. The repository-root script
+`python3 nam_to_krig.py` exposes the same parser and pipeline.
 
 For an existing checkout, run `git submodule update --init --recursive`
 from the repository root to fetch the NAM sources.
@@ -46,13 +48,16 @@ python3 fetch_reference_di.py
 ```
 
 This downloads TONE3000’s *Power Thrash - Guitar* and verifies its SHA-256
-against the recording used for calibration. You can skip the download and pass
-`--di path/to/dry.wav` with at least 10 seconds of dry playing. The recording
-affects the result.
+against the recording used for calibration. The default validated pipeline
+requires this exact reference recording; a different `--di` file is refused
+with `di_digest_mismatch` rather than silently using incompatible calibration.
 
 ## Usage
 
-Run from the repository root with a 44.1 or 48 kHz NAM model.
+The default conversion runs the validated single-cell pipeline for both Direct
+and C80 rigs. It needs only the installed command (or the repository-root
+script), a 48 kHz NAM model, the reference DI/probe and the NAM core renderer:
+no strategy flag, service injection, emulator or research data is required.
 Automatic cabinet selection is the default for a cabinet-in source and uses the
 shipped generated C80 cabinet asset.
 
@@ -62,6 +67,9 @@ model **Mesa 1**) — download the `.nam` from that page, then:
 
 ```sh
 python3 fetch_reference_di.py
+python3 -m pip install -e .     # installs the `nam2krig` console command
+nam2krig --nam "Mesa 1.nam" --out out/mesa1.krig
+# or, from a checkout without installing the script:
 python3 nam_to_krig.py --nam "Mesa 1.nam" --out out/mesa1.krig
 ```
 
@@ -71,7 +79,7 @@ swappable cabinet, with no private or third-party preset assets.
 For a Direct Amp rig instead, pass `--cab off`:
 
 ```sh
-python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig --cab off
+nam2krig --nam "path/to/Amp.nam" --out out/amp.krig --cab off
 ```
 
 This keeps the model’s entire tone in the amp section. If the model already
@@ -79,53 +87,57 @@ includes a cabinet, its sound stays baked in.
 
 For automatic cabinet selection, omit `--cab off`. If the converter detects a
 cabinet it uses the generated first-party `synthetic-generic-4x12-v1.kpreset`
-asset to create a swappable cabinet. `--cab flat` uses the generated
-`synthetic-flat-control.kpreset` control asset. Both are reproduced
-byte-for-byte by `tools/synthetic_cabinet.py` from the sanitized
-`tools/synthetic_cabinet_manifest.json` (see the [fixture guide](fixtures/README.md#cabinets));
-the generator creates the preset files, while the cabinet calibration rows in
-`char/table.json` are measured offline and frozen separately. No third-party
-preset is needed. When a compiled asset or row is absent, automatic mode falls
-back to a Direct Amp rig with the model's cabinet baked into the record and
-prints why. An explicit `--cab on --cab-preset PATH` still refuses a missing,
-changed or uncompiled asset instead of substituting another one.
-
-If you want a cabinet of your own, an impulse response downloaded from TONE3000
-can be imported into Kemper Rig Manager, saved as a cabinet preset and loaded
-onto the converted rig. See [Cabinets](fixtures/README.md#cabinets) for the
-detail, including why the converter can only *write* a cabinet it has measured.
+asset to create a swappable cabinet. The validated single-cell path accepts
+only that C80 asset (by content digest); `--cab flat` and custom cabinet
+presets are refused with a clear reason rather than substituted. The asset is
+reproduced byte-for-byte by `tools/synthetic_cabinet.py` from the sanitized
+`tools/synthetic_cabinet_manifest.json` (see the [fixture guide](fixtures/README.md#cabinets)).
+If you want a cabinet of your own, play the Direct Amp rig through an external
+cabinet/IR as usual.
 
 ```sh
-python3 nam_to_krig.py --nam "path/to/Amp.nam" --out out/amp.krig --verbose
+nam2krig --nam "path/to/Amp.nam" --out out/amp.krig --verbose
 ```
 
-The converter selects the amp settings automatically. Generated rigs are
-classified as guitar by default. Use `--instrument bass` or
-`--instrument acoustic` to change the classification. On ordinary automatic
-Direct-Amp high-cell builds whose composed record peaks above 26 dB, the
-converter lowers Amp Volume and restores up to 6 dB via Rig Volume; very loud
-sources play quieter, while earlier-stage clipping is not guaranteed to be
-removed. See the [converter reference](docs/CONVERTER.md#automatic-direct-amp-headroom-correction)
-for the exact scope, units and exclusions.
+The converter selects and links the amp controls (effective Gain, written
+Gain, DistortionSense and Definition), measures drive corrections at 40
+frequencies, predicts and compensates the frequency response, applies the
+validated record protection and publishes a verified rig. It defaults to
+guitar instrumentation; use `--instrument bass` or `--instrument acoustic` to
+change the classification. `--single-cell` is accepted as a compatible redundant
+spelling of the default. `--strict-rail` refuses a railed source instead of
+warning.
 
-For eligible automatic amp-and-cab builds, the converter measures breakup
-at 40 frequencies and adjusts [drive EQ](docs/CONVERTER.md#frequency-dependent-drive)
-without changing Gain or volume. This adds about 23 seconds on the test
-machine on a first run. Reuse a `--work` directory to cache the measurements.
-Use `--no-dense-drive` to compare against the original conversion.
-The JSON report’s `dense_drive.status` shows whether the correction applied.
+Legacy strategy options (`--dense-drive`, `--no-dense-drive`,
+`--drive-correction`, `--gain`, `--cell`, `--ds`, `--fixed-gain`,
+`--clean-ds`, `--hot-clean`, `--hot-clean-cut`, `--h3-offset-db`,
+`--drive`, `--volume-db`, `--gate`, `--record-json`, `--record-eq-json`,
+`--record-fit`, `--fit-record`, `--strict-envelope`, `--force`,
+`--container`, `--asset-root`, `--cab flat`, custom `--cab-preset`) still
+parse so old command lines fail clearly, but are refused with a structured
+report and exit status 2. There is no silent fallback or runtime rollback to
+the old converter. `--strict-record` is accepted as compatible because the
+single-cell path always refuses a record above the 42 dB bank ceiling.
+
+Default stderr shows grouped, actionable warnings (one concise line per issue);
+routine diagnostics remain in the JSON report and are shown with exact values
+by `--verbose`. A warning still publishes the verified rig and exits 0; a
+refusal prints `REFUSED [stage/code]: reason`, publishes no new rig and exits 2;
+an I/O error exits 1. Existing output rig and report files are preserved on
+refusal, and output collision checks and atomic publication are retained.
 
 `--help` groups the options: everyday conversions need only the first group;
-the advanced and compatibility/research groups cover renderers, caches,
-strict policies and the isolated experiments (legacy Gain strategies,
-spectral refinement, static EQ), none of which a normal build touches.
+the advanced and compatibility/legacy groups cover renderers, caches, strict
+policies and options that are refused by the default path.
 
-Alongside `out/amp.krig`
-it writes `amp.krig.json` with measurements and `amp.krig.provenance.txt`
-with build details. Use `--verbose` to trace decisions and `--help` to list options.
+Alongside `out/amp.krig` the default path writes `amp.krig.json` (schema
+`nam2krig.single-cell.build/1`) with the complete decision trace, structured
+warnings, controls, bank digests and runtime verification scope. Use
+`--verbose` to print the same trace and causes, and `--json PATH` to relocate
+the report. A `--work` directory caches source renders and measurements.
 
-See the [converter reference](docs/CONVERTER.md) for tuning options,
-warning explanations and listening results.
+See the [converter reference](docs/CONVERTER.md) for the default-path details,
+compatibility decisions, warnings, known limitations and listening results.
 
 ## Limits
 
@@ -134,8 +146,16 @@ warning explanations and listening results.
   an operating point; it does not reproduce a model's nonlinear behaviour exactly.
 - Hardware validation is limited to a small number of rigs on one Profiler.
 - Generated rigs can be loud or harsh. Audition them at a low listening level first.
+- The validated default path is constrained to its calibrated domain: 48 kHz NAMs,
+  44.1 kHz rigs, the pinned reference DI/probe, the shipped C80 cabinet asset for
+  cab-on rigs and `--instrument guitar` calibration. Other inputs are refused or
+  warned; no universal safety claim is made.
+- Known limitations carried into this baseline include the PRS `cd2e5a63` hot-output
+  margin exception (0.354 dB against the 1 dB policy, zero rails), missing paired-knee
+  comparisons for `1a6fe0d1` and `4a680c4c`, and remaining tonal limitations (for
+  example `3ceabb23` and the C80 endpoint cases). Listen before relying on a rig.
 - You are responsible for respecting the licences of the source models and of any
-  cabinet presets you use with `--cab on`.
+  cabinet presets you use.
 
 ## Tests
 
