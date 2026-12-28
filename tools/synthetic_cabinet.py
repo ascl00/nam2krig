@@ -2,7 +2,8 @@
 """Deterministic generator for the shipped synthetic cabinet preset assets.
 
 This tool regenerates the byte-exact `.kpreset` cabinet assets shipped under
-``fixtures/cabs/`` from a sanitized preset manifest (``synthetic_cabinet_manifest.json``)
+``src/nam2krig/calibration/assets/`` from a sanitized preset manifest
+(``synthetic_cabinet_manifest.json``)
 and the first-party container constants in ``char/rig_defaults.json``. It does
 not measure calibration: the cabinet contribution rows in ``char/table.json`` are
 measured offline against the DSP and frozen separately.

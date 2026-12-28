@@ -13,6 +13,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -82,6 +83,18 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(out.exists(), "a file that fails verification must not be left behind")
 
+    def test_a_bad_download_preserves_an_existing_recording(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        out = d / "di.wav"
+        out.write_bytes(b"previous recording")
+        with mock.patch.object(F, "SHA256", hashlib.sha256(b"good").hexdigest()), \
+                mock.patch.object(F, "fetch", return_value=b"bad"), \
+                mock.patch.object(sys, "stderr"):
+            code = F.main(["--out", str(out), "--rate", "48000", "--force"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out.read_bytes(), b"previous recording")
+        self.assertEqual(list(d.glob(".di.wav.*.wav")), [])
+
     def test_a_good_download_lands_at_the_requested_path(self):
         import unittest.mock as mock
         d = pathlib.Path(tempfile.mkdtemp())
@@ -97,6 +110,85 @@ class FetchTest(unittest.TestCase):
         out = pathlib.Path("/tmp/x/di441.wav")
         self.assertEqual(F.cache_path(out, 44100).name, "di441_source.wav")
         self.assertEqual(F.cache_path(out, 48000), out)
+
+    @unittest.skipUnless((ROOT / "fixtures" / "di441.wav").is_file(),
+                         "approved DI fixture is absent")
+    def test_verify_accepts_approved_di_without_source(self):
+        approved = ROOT / "fixtures" / "di441.wav"
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(F, "cache_path",
+                                  return_value=pathlib.Path(d) / "missing_source.wav"), \
+                mock.patch.object(F, "APPROVED_DI_SHA256",
+                                  hashlib.sha256(approved.read_bytes()).hexdigest()), \
+                mock.patch.object(sys, "stdout"):
+            code = F.main(["--out", str(approved), "--verify"])
+        self.assertEqual(code, 0)
+
+    @unittest.skipUnless((ROOT / "fixtures" / "di441.wav").is_file(),
+                         "approved DI fixture is absent")
+    def test_verify_rejects_nonapproved_di_without_source(self):
+        approved = ROOT / "fixtures" / "di441.wav"
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(F, "cache_path",
+                                  return_value=pathlib.Path(d) / "missing_source.wav"), \
+                mock.patch.object(F, "APPROVED_DI_SHA256", "0" * 64), \
+                mock.patch.object(sys, "stderr"):
+            code = F.main(["--out", str(approved), "--verify"])
+        self.assertEqual(code, 2)
+
+    def test_derivative_validation_delegates_to_shared_validator(self):
+        source = pathlib.Path("source.wav")
+        output = pathlib.Path("output.wav")
+        expected = {"frames": 782742}
+        with mock.patch.object(F.av, "validate_converted_wav", return_value=expected) as validate:
+            self.assertEqual(F.validate_derivative(source, output, 44100), expected)
+        validate.assert_called_once_with(
+            output, source, expected_source_sha256=F.SHA256,
+            approved_sha256=F.APPROVED_DI_SHA256)
+
+    def test_derivative_validation_requires_44100_hz(self):
+        with self.assertRaisesRegex(ValueError, "44100"):
+            F.validate_derivative(pathlib.Path("source.wav"),
+                                  pathlib.Path("output.wav"), 48000)
+
+    def test_resample_preserves_existing_recording_when_validation_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            source = d / "source.wav"
+            source.write_bytes(b"source")
+            output = d / "di441.wav"
+            output.write_bytes(b"previous recording")
+
+            def fake_ffmpeg(command, **kwargs):
+                pathlib.Path(command[-1]).write_bytes(b"invalid temporary audio")
+                return mock.Mock(returncode=0, stderr="")
+
+            with mock.patch.object(F.subprocess, "run", side_effect=fake_ffmpeg), \
+                    mock.patch.object(F, "validate_derivative",
+                                      side_effect=ValueError("bad audio")), \
+                    self.assertRaisesRegex(ValueError, "bad audio"):
+                F.resample(source, output, 44100)
+            self.assertEqual(output.read_bytes(), b"previous recording")
+            self.assertEqual(list(d.glob(".di441.wav.*.wav")), [])
+
+    def test_resample_publishes_valid_temporary_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            source = d / "source.wav"
+            source.write_bytes(b"source")
+            output = d / "di441.wav"
+            output.write_bytes(b"previous recording")
+
+            def fake_ffmpeg(command, **kwargs):
+                self.assertTrue(command[-1].endswith(".wav"))
+                pathlib.Path(command[-1]).write_bytes(b"new recording")
+                return mock.Mock(returncode=0, stderr="")
+
+            with mock.patch.object(F.subprocess, "run", side_effect=fake_ffmpeg), \
+                    mock.patch.object(F, "validate_derivative", return_value={}):
+                F.resample(source, output, 44100)
+            self.assertEqual(output.read_bytes(), b"new recording")
+            self.assertEqual(list(d.glob(".di441.wav.*.wav")), [])
 
 
 class ConverterHintTest(unittest.TestCase):

@@ -789,8 +789,7 @@ def _prediction_stage(prepared: _Prepared, acquired: _Acquired,
                      "component_reasons": [knees_p.reason, base_p.reason]},
         )
     neutral_base = tuple(float(v) for v in base_p.values)
-    predictor_asset = pl.load_predictor_for_conversion(
-        services.predictor_asset, di_sha)
+    predictor_asset = pl.load_predictor_for_conversion(services.predictor_asset)
     trace["identities"]["predictor_asset_sha256"] = predictor_asset.asset_sha256
     trace["identities"]["predictor_asset_version"] = predictor_asset.asset_version
     trace["identities"]["predictor_calibration_revision"] = (

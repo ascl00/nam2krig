@@ -49,7 +49,7 @@ PROBE = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "probe.wav"
 TABLE = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "table.json"
 V2_ASSET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "dense_drive_v2.json"
 C80_PRESET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-generic-4x12-v1.kpreset"
-FLAT_PRESET = ROOT / "fixtures" / "cabs" / "synthetic-flat-control.kpreset"
+FLAT_PRESET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-flat-control.kpreset"
 
 _CAL = None
 
@@ -689,14 +689,44 @@ class ApiWarningAndRefusalTests(_Base):
         self.assertEqual(report["terminal_reason"]["code"],
                          "candidate_record_range_exceeded")
 
-    def test_incompatible_stimulus_identity_refused(self):
+    def test_metadata_only_change_requires_verified_reference(self):
+        req = self.h.request(out_name="other_di.krig")
+        other = self.tmp / "other_di.wav"
+        # Add an empty LIST/INFO metadata chunk without changing any audio
+        # samples. This changes the container digest, but not the stimulus.
+        raw = bytearray(DI.read_bytes())
+        data_at = raw.find(b"data")
+        self.assertGreaterEqual(data_at, 0)
+        metadata = b"LIST" + (4).to_bytes(4, "little") + b"INFO"
+        raw[data_at:data_at] = metadata
+        raw[4:8] = (len(raw) - 8).to_bytes(4, "little")
+        other.write_bytes(raw)
+        req = replace(req, di=other)
+        res = pipe.convert(req, services=self.h.services("C80"))
+        self.assertEqual(res.status, "refused")
+        self.assertEqual(res.refusal["code"], "missing_di_reference")
+        self.assertFalse(req.out.exists())
+
+    def test_approved_di_exact_hash_works_without_source_sidecar(self):
+        other = self.tmp / "approved.wav"
+        shutil.copyfile(DI, other)
+        source = other.with_name(other.stem + "_source.wav")
+        self.assertFalse(source.exists())
+        req = replace(self.h.request(out_name="approved.krig"), di=other)
+        res = pipe.convert(req, services=self.h.services("C80"))
+        self.assertEqual(res.status, "normal")
+        self.assertEqual(res.trace["identities"]["di_sha256"],
+                         hashlib.sha256(other.read_bytes()).hexdigest())
+        self.assertTrue(req.out.exists())
+
+    def test_malformed_stimulus_is_refused(self):
         req = self.h.request(out_name="bad_di.krig")
         other = self.tmp / "other_di.wav"
         other.write_bytes(b"not the reference DI")
         req = replace(req, di=other)
         res = pipe.convert(req, services=self.h.services("C80"))
         self.assertEqual(res.status, "refused")
-        self.assertEqual(res.refusal["code"], "di_digest_mismatch")
+        self.assertEqual(res.refusal["code"], "invalid_di")
         self.assertFalse(req.out.exists())
 
     def test_refusal_and_io_failure_preserve_existing_published_pair_on_same_paths(self):
@@ -855,6 +885,22 @@ class CliAndPublicationTests(_Base):
         self.assertEqual(
             report["operating_point"]["d_delivery_check"]["linked_law"][
                 "adjustments"][0]["applied"], 16383)
+
+    def test_di_source_sidecar_cannot_be_overwritten_by_out_or_json(self):
+        source = self.h.di.with_name(self.h.di.stem + "_source.wav")
+        source.write_bytes(b"trusted source bytes")
+        base = self.h.request(out_name="source-collision.krig")
+        requests = {
+            "out": replace(base, out=source),
+            "json": replace(base, out=self.tmp / "json-source-collision.krig",
+                            report_json=source),
+        }
+        for label, req in requests.items():
+            with self.subTest(label=label):
+                res = pipe.convert(req, services=self.h.services("C80"))
+                self.assertEqual(res.status, "refused")
+                self.assertEqual(res.refusal["code"], "output_collision")
+                self.assertEqual(source.read_bytes(), b"trusted source bytes")
 
     def test_cli_collision_and_interrupted_publication(self):
         # output aliases the NAM: refused before any write; NAM untouched
@@ -1414,7 +1460,8 @@ class NoStockAndPackagingTests(unittest.TestCase):
             "import sys\n"
             "import nam2krig.pipeline as p\n"
             "import nam2krig.cli as c\n"
-            "forbidden = [m for m in sys.modules if m.startswith('nam2krig.') and any(\n"
+            "forbidden = [m for m in sys.modules if m.startswith('nam2krig.')\n"
+            "    and m != 'nam2krig.audio_validation' and any(\n"
             "    x in m for x in ('converter', 'attempts', 'dense_single_cell',"
             " 'decisions', 'validation', 'far_score'))]\n"
             "print(','.join(forbidden))\n"

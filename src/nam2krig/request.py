@@ -17,6 +17,7 @@ from typing import Any
 
 from nam2krig.errors import CompositionRefusal, Refusal
 from nam2krig.io_utils import jsonable, txn_path
+from nam2krig.audio_validation import source_path_for_output
 
 PACKAGED_ASSET_FILENAME = "dense_predictor_v1.json"
 
@@ -50,7 +51,9 @@ class Request:
 
 
 def _inputs(request: Request, nam_core: Path | None):
+    di_source = source_path_for_output(request.di) if request.di is not None else None
     return (("--nam", request.nam), ("--di", request.di),
+            ("the verified DI source", di_source),
             ("--probe", request.probe), ("--nam-core", nam_core))
 
 
@@ -76,7 +79,8 @@ def _same_file(a, b) -> bool:
 def check_input_collision(paths: ResolvedPaths, label: str, value) -> None:
     """Refuse when an output aliases an input. Symlink/hard-link aliases included."""
     for side_label, side in (("--out", paths.out), ("--json", paths.report_json),
-                             ("the provenance path", paths.provenance)):
+                             ("the provenance path", paths.provenance),
+                             ("the build path", paths.build)):
         if _same_file(side, value):
             raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
                           f"converter would overwrite an input. Choose another path.")
@@ -185,6 +189,7 @@ def check_conversion_paths(request: Request, nam_core: Path,
 def resolve_input_collision(paths: ResolvedPaths, label: str, value: Any) -> None:
     for side_label, side in (("--out", paths.out), ("--json", paths.report_json),
                              ("the provenance path", paths.provenance),
+                             ("the build path", paths.build),
                              ("the publication transaction path",
                               txn_path(Path(paths.out)))):
         if same_file(side, value):

@@ -49,8 +49,9 @@ SUPPORT_TOLERANCE_DB = 1e-9
 
 # Exact shipped-asset digest pins.  The C80 digest is the shipped generated
 # first-party preset file (the same digest the calibration table records in
-# ``asset.sha256``).  They are validated by the loader; unknown digests are an
-# integrity failure rather than a silent fallback.
+# ``asset.sha256``).  ``DI_SHA256`` records the calibration stimulus provenance;
+# it is not a pin on a locally converted WAV container. Asset pins are validated
+# by the loader; unknown asset digests are integrity failures, not silent fallback.
 TABLE_SHA256 = "dcd13a612095cd159262c3334a17e6962da892d0d3735474a9ef139c76551f71"
 C80_SHA256 = "99cb45d657e8f19fffb1789f9cd9b6a2efb5e9a4184e57ce54da6c89bd003109"
 DI_SHA256 = "d263b0cf27f5795aeab99b78db1a458f10c1b252bb725e326caf647959bc1725"

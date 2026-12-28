@@ -128,4 +128,4 @@ RAILED = {"railed": True, "delta_db": -0.85, "slope_db_per_db": 0.142,
 CAB_PRESET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-generic-4x12-v1.kpreset"
 
 
-FLAT_PRESET = ROOT / "fixtures" / "cabs" / "synthetic-flat-control.kpreset"
+FLAT_PRESET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-flat-control.kpreset"

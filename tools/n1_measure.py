@@ -50,7 +50,7 @@ HOLD_HZ = 15500.0
 FLAT_UNIT = 1.0 / 128.0
 BASE = ROOT / "out" / "n1_measure"
 DI_WAV = ROOT / "fixtures" / "di441.wav"
-PROBE_WAV = ROOT / "fixtures" / "probe.wav"
+PROBE_WAV = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "probe.wav"
 NAM_DI = BASE / "nam44.wav"
 NAM_PROBE = BASE / "nam_probe44.wav"
 

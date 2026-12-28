@@ -47,20 +47,24 @@ elsewhere, move or symlink it to that location.
 python3 fetch_reference_di.py
 ```
 
-This downloads TONE3000’s *Power Thrash - Guitar*, verifies the 48 kHz
-source and converts it to 44.1 kHz. The converter also checks the exact
-bytes of the converted WAV. Some FFmpeg builds produce a different file
-even when the source hash matches, causing `di_digest_mismatch`.
+This downloads TONE3000’s *Power Thrash - Guitar*, verifies the SHA-256 of the
+original 48 kHz source and converts it to 44.1 kHz. The converted WAV must be
+mono float32 with exactly 782,742 frames and finite samples, and must match the
+trusted source numerically within explicit tolerances. Its container bytes are
+not pinned: FFmpeg metadata and small resampler differences are allowed. The
+known approved DI hash is accepted as an exact offline match; other derivatives
+require the verified source sidecar.
 
 ## Usage
 
-For example, download **Mesa 1** from the
-[Mesa Dual](https://www.tone3000.com/tones/mesa-dual--74661) capture by
-gotzonxxl and run the following command.
+For example, with a NAM model you have:
 
 ```sh
-nam2krig --nam "Mesa 1.nam" --out out/mesa1.krig
+nam2krig --nam "path/to/Model.nam" --out out/model.krig
 ```
+
+The Mesa 1 and Fortin models listed in [fixtures/README.md](fixtures/README.md)
+are optional test fixtures, not execution requirements.
 
 For a Direct Amp rig instead, pass `--cab off`:
 
@@ -75,7 +79,7 @@ By default, the converter detects whether the capture includes a cabinet.
 Use `--cab on` to force the bundled, swappable C80 cabinet
 (`synthetic-generic-4x12-v1.kpreset`). The asset is
 reproduced byte-for-byte by `tools/synthetic_cabinet.py` from the sanitized
-`tools/synthetic_cabinet_manifest.json` (see the [fixture guide](fixtures/README.md#cabinets)).
+`tools/synthetic_cabinet_manifest.json` (see the [bundled asset guide](src/nam2krig/calibration/assets/README.md#cabinet-assets)).
 If you want a cabinet of your own, play the Direct Amp rig through an external
 cabinet/IR as usual.
 
@@ -116,7 +120,7 @@ measurements, control selection and verification.
 - Hardware validation is limited to a small number of rigs on one Profiler.
 - Generated rigs can be loud or harsh. Audition them at a low listening level first.
 - The validated default path is constrained to its calibrated domain: 48 kHz NAMs,
-  44.1 kHz rigs, the pinned reference DI/probe, the shipped C80 cabinet asset for
+  44.1 kHz rigs, the verified reference DI download/probe, the shipped C80 cabinet asset for
   cab-on rigs and `--instrument guitar` calibration. Other inputs are refused or
   warned; no universal safety claim is made.
 - Known limitations carried into this baseline include the PRS `cd2e5a63` hot-output

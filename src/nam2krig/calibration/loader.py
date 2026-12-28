@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import contracts as a
+from .. import audio_validation as av
 from ..errors import CompositionRefusal
 from ..io_utils import sha256_file as _io_sha256
 from ..request import Request
@@ -416,11 +417,12 @@ def _default_cab_preset_from_raw(raw: dict, ds: int,
                                  asset_root: Path | None = None) -> Path | None:
     """The compiled cab asset `--cab auto` ships: `DEFAULT_CAB_ASSET`, else the first preset row.
 
-    Public checkouts carry both generated first-party presets
-    (`synthetic-generic-4x12-v1.kpreset` and `synthetic-flat-control.kpreset`), so the default
-    normally resolves on disk. Returns None when the selected preset row or its asset file is
-    **not on disk** (for example a checkout missing the shipped fixture or an older table naming
-    a user-supplied preset). `auto` then builds a Direct-Amp rig with the model's own cabinet
+    Public checkouts carry both generated first-party presets in
+    `calibration/assets` (`synthetic-generic-4x12-v1.kpreset` and
+    `synthetic-flat-control.kpreset`), so the default normally resolves on disk.
+    Returns None when the selected preset row or its asset file is **not on disk**
+    (for example a checkout missing a shipped asset or an older table naming a
+    user-supplied preset). `auto` then builds a Direct-Amp rig with the model's own cabinet
     baked into the record, which is the valid path for a cabinet-in NAM; an explicit `--cab on
     --cab-preset` still refuses a missing or incompatible asset instead of substituting one.
     """
@@ -2875,6 +2877,34 @@ def validate_model(request: Request) -> tuple[str, int, dict[str, Any], dict[str
     return _io_sha256(nam), rate, dict(meta), dict(info)
 
 
+def _validate_di_audio(di: Path) -> None:
+    """Validate the DI with the same strict contract as the downloader.
+
+    The known approved DI hash is an exact-match offline exception.  Every
+    other candidate requires a source sidecar whose own SHA-256 is verified;
+    an arbitrary local DI is never used as a trusted fallback reference.
+    """
+    source = av.source_path_for_output(di)
+    reference = source if source.is_file() else None
+    expected_source_sha = av.TRUSTED_SOURCE_SHA256 if reference is not None else None
+    try:
+        av.validate_converted_wav(
+            di, reference, expected_source_sha256=expected_source_sha,
+            approved_sha256=a.DI_SHA256)
+    except av.MissingReferenceError as exc:
+        raise CompositionRefusal(
+            "missing_di_reference", stage="observations",
+            detail=(f"no trusted reference for {di}; run fetch_reference_di.py "
+                    "to restore the verified 48 kHz source sidecar"),
+            details={"path": str(di), "source": str(av.source_path_for_output(di))}) from exc
+    except av.AudioValidationError as exc:
+        raise CompositionRefusal(
+            "invalid_di", stage="observations",
+            detail=f"DI stimulus failed reference validation: {di} ({exc})",
+            details={"path": str(di), "cause": str(exc),
+                     "reference": str(reference) if reference is not None else None}) from exc
+
+
 def validate_stimulus_and_renderer(request: Request, nam_core: Path
                                     ) -> tuple[str, str, str]:
     di = Path(request.di)
@@ -2883,14 +2913,11 @@ def validate_stimulus_and_renderer(request: Request, nam_core: Path
             "missing_di", stage="observations",
             detail=("DI stimulus not found: " + str(di) +
                     " (fetch the reference DI or pass --di PATH)"))
+    _validate_di_audio(di)
+    # The digest remains useful for provenance and cache identity. It is not a
+    # whole-file compatibility check: FFmpeg may add metadata or resample
+    # slightly differently while producing the same reference stimulus.
     di_sha = _io_sha256(di)
-    if di_sha != a.DI_SHA256:
-        raise CompositionRefusal(
-            "di_digest_mismatch", stage="observations",
-            detail=("the DI stimulus bytes do not match the calibrated reference DI441 digest; "
-                    "single-cell calibration cannot be reused for an incompatible stimulus"),
-            details={"path": str(di), "actual_sha256": di_sha,
-                     "expected_sha256": a.DI_SHA256})
     probe = Path(request.probe)
     if not probe.is_file():
         raise CompositionRefusal(
@@ -2936,8 +2963,13 @@ def validate_table_and_v2(assets: Any) -> tuple[Path, str, Any]:
             details={"path": str(v2_path), "expected": assets.v2_expected_sha256})
     return table_path, table_sha, calibration
 
-def load_predictor_for_conversion(override: Any, di_sha: str) -> DensePredictorAsset:
-    """Load/validate the calibrated predictor and check the stimulus identity."""
+def load_predictor_for_conversion(override: Any, di_sha: str | None = None) -> DensePredictorAsset:
+    """Load and validate the calibrated predictor asset.
+
+    Its stimulus digest describes the calibration provenance. ``di_sha`` is
+    retained for call compatibility, but is deliberately not compared with the
+    digest of a locally converted WAV container.
+    """
     try:
         asset = (load_packaged_predictor_asset() if override is None
                  else validate_predictor_asset(override))
@@ -2951,10 +2983,4 @@ def load_predictor_for_conversion(override: Any, di_sha: str) -> DensePredictorA
         raise CompositionRefusal(
             "predictor_calibration_corrupt", stage="predicted_response",
             detail=str(exc)) from exc
-    if asset.protocol.stimulus_sha256 != di_sha:
-        raise CompositionRefusal(
-            "stimulus_protocol_mismatch", stage="predicted_response",
-            detail="predictor protocol stimulus digest disagrees with the actual DI identity",
-            details={"predictor_stimulus_sha256": asset.protocol.stimulus_sha256,
-                     "actual_di_sha256": di_sha})
     return asset

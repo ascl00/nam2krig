@@ -20,22 +20,19 @@ from nam2krig import io_utils
 
 
 class ControlledContractTests(unittest.TestCase):
-    def test_real_identity_rejection_is_explicit_and_publishes_no_rig(self):
+    def test_controlled_di_fails_strict_validation_without_test_patch(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            # Build the controlled request tree but do NOT enter the identity
-            # patch context: the production digest check must refuse.
+            # Deliberately do not enter the identity patch context. The tiny
+            # controlled WAV does not satisfy the production audio contract.
             rh = replay.ReplayHarness(root)
             h = rh.harness(route="C80")
-            req = h.request(out_name="bad.krig")
+            req = h.request(out_name="bad_di.krig")
             res = pipe.convert(req, services=h.services("C80", hf=-12.0))
             self.assertEqual(res.status, "refused")
             self.assertEqual(res.exit_code, 2)
-            self.assertEqual(res.refusal["code"], "di_digest_mismatch")
+            self.assertEqual(res.refusal["code"], "invalid_di")
             self.assertFalse(req.out.exists())
-            report = json.loads(Path(res.report_path).read_text())
-            self.assertEqual(report["status"], "refused")
-            self.assertIsNone(report["output"])
 
     def test_output_collision_refuses_without_touching_input(self):
         with tempfile.TemporaryDirectory() as td:

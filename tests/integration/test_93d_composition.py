@@ -43,7 +43,7 @@ from nam2krig.kemper.metadata import VOLATILE_METADATA_ADDRESSES
 
 ROOT = Path(__file__).resolve().parents[2]
 C80_PRESET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-generic-4x12-v1.kpreset"
-FLAT_PRESET = ROOT / "fixtures" / "cabs" / "synthetic-flat-control.kpreset"
+FLAT_PRESET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-flat-control.kpreset"
 ZERO = [0.0] * 256
 SHA_MODEL = "a" * 64
 
@@ -643,7 +643,7 @@ class CabinetTests(CompositionBaseTest):
         )
 
     def test_mismatched_cabinet_requests_stop(self):
-        wrong_preset = ROOT / "fixtures" / "cabs" / "synthetic-flat-control.kpreset"
+        wrong_preset = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-flat-control.kpreset"
         cases = [
             _base_inputs(route="Direct", explicit=ExplicitRequest(cabinet="on")),
             _base_inputs(route="Direct", explicit=ExplicitRequest(cabinet="flat")),

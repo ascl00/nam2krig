@@ -22,8 +22,8 @@ packages = ["nam2krig", "nam2krig.measure", "nam2krig.conversion", "nam2krig.kem
 package-dir = {"" = "src"}
 
 [tool.setuptools.package-data]
-"nam2krig.calibration" = ["assets/*.json", "assets/*.kpreset", "assets/probe.wav"]
-"nam2krig.calibration.assets" = ["*.json", "*.kpreset", "probe.wav"]
+"nam2krig.calibration" = ["assets/*.json", "assets/*.kpreset", "assets/probe.wav", "assets/README.md"]
+"nam2krig.calibration.assets" = ["*.json", "*.kpreset", "probe.wav", "README.md"]
 
 [tool.pytest.ini_options]
 # Bare `python -m pytest` must not wander into the ignored out/research/ tree.

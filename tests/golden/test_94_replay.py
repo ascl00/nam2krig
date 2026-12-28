@@ -53,13 +53,13 @@ def test_warning_and_refusal_diagnostics_are_not_hidden(tmp_path):
     assert not refusal["request"].out.exists()
 
 
-def test_controlled_di_is_rejected_without_test_identity_patch(tmp_path):
+def test_controlled_di_fails_strict_validation_without_test_patch(tmp_path):
     replay = replay94.OfflineReplay(tmp_path, metadata={"gear_type": "amp_cab"})
     spec = replay94.CASE_SPECS["c80_normal"]
     request = replay.request(spec)
     result = replay94.pipe.convert(request, services=replay.base_services(spec))
     assert result.status == "refused"
-    assert result.refusal["code"] == "di_digest_mismatch"
+    assert result.refusal["code"] == "invalid_di"
     assert replay94._sha(request.di) == replay94.CONTROLLED_DI_SHA256
     assert replay94.CONTROLLED_DI_SHA256 != replay94.REAL_DI_SHA256
     assert not request.out.exists()

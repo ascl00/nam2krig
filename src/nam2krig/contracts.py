@@ -72,6 +72,7 @@ UNIT_1408_0_EXPECTED = 1
 ROUTE_CONTROLS = {"C80": (1, 1, 1), "Direct": (1, 1, 0)}
 
 C80_SHA256 = "99cb45d657e8f19fffb1789f9cd9b6a2efb5e9a4184e57ce54da6c89bd003109"
+# Calibration-stimulus provenance, not a runtime pin on converted WAV bytes.
 DI_SHA256 = "d263b0cf27f5795aeab99b78db1a458f10c1b252bb725e326caf647959bc1725"
 PROBE_SHA256 = "3050f637abd871bfab26ce06bf1eabc73d80bf2838fb1ab1e70f25a3f0c10823"
 TABLE_SHA256 = "dcd13a612095cd159262c3334a17e6962da892d0d3735474a9ef139c76551f71"
@@ -471,8 +472,8 @@ class ObservationsContract:
         _require_hex64(self.nam_sha256, "observations.nam_sha256")
         _require_hex64(self.di_sha256, "observations.di_sha256")
         _require_hex64(self.probe_sha256, "observations.probe_sha256")
-        if self.di_sha256 != DI_SHA256:
-            raise ContractError("observations.di_sha256 is not the shipped DI441 digest")
+        # This is the digest of the actual input for provenance/cache identity.
+        # A converted reference WAV need not have the calibration container's bytes.
         if self.probe_sha256 != PROBE_SHA256:
             raise ContractError("observations.probe_sha256 is not the shipped probe digest")
         _plain_int(self.nam_native_rate_hz, "nam_native_rate_hz", minimum=1)

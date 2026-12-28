@@ -26,8 +26,16 @@ requested, applied and decoded values. Use `--verbose` for diagnostics.
 ### Measure the source
 
 The NAM renderer operates at 48 kHz. The rig uses the Kemper's 44.1 kHz
-frequency grid. The converter checks both rates and the identities of the
-reference DI, probe and calibration assets before using the measurements.
+frequency grid. The converter and downloader share strict DI validation:
+44.1 kHz mono float32, exactly 782,742 frames, finite samples, and numerical
+equivalence to a trusted reference within explicit tolerances. The original
+48 kHz download is SHA-256 verified; the converted WAV's container bytes are
+not pinned. The known approved DI hash is an exact-match offline exception.
+Every other DI requires a verified 48 kHz source sidecar for numerical
+equivalence; an arbitrary local DI is never a trusted fallback. If that source
+is unavailable, conversion is refused. The DI digest is retained for provenance
+and cache identity. The probe and calibration assets retain their exact asset
+pins.
 
 The DI provides the target spectrum. The probe measures small-signal gain.
 Level sweeps measure where compression begins at 40 frequencies, from
@@ -45,7 +53,7 @@ C80 preset. Its contribution is accounted for once when computing the amp
 record, leaving a swappable cabinet in the rig. Direct uses empty cabinet
 banks. Forcing `--cab off` on a full capture leaves its cabinet tone in the
 amp record. Use `--cab on` to force C80.
-See the [cabinet guide](../fixtures/README.md#cabinets).
+See the [bundled cabinet asset guide](../src/nam2krig/calibration/assets/README.md#cabinet-assets).
 
 The operating point links effective gain to written Gain, Distortion Sense,
 Definition, gate and volume settings. The instrument tag is independent of
@@ -96,8 +104,8 @@ next stage or a terminal outcome. The table uses paths under `src/nam2krig`.
 
 Run `python -m pytest tests -q -rs` for the full suite. The offline replay
 tests use a synthetic stimulus with controlled identities and exercise the
-real downstream algorithms, encoding, verification and publication. They
-also check that the normal converter rejects the synthetic stimulus.
+real downstream algorithms, encoding, verification and publication. A different
+valid WAV container is accepted; malformed audio is refused before measurement.
 
 For the optional renderer checks, install the [fixtures](../fixtures/README.md)
 and set `NAM_RAIL_RENDER=1`. Check the skip reasons to see which tests ran.

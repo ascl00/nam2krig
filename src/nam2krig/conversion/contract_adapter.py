@@ -425,11 +425,10 @@ def verify_stage_consistency(*, route_contract: a.RouteContract,
         raise a.ContractError("route controls disagree between route and operating point")
     if observations_contract.nam_sha256 != observations_contract.nam_sha256.lower():
         raise a.ContractError("model digest is not canonical")
-    if observations_contract.di_sha256 != di_sha \
-            or observations_contract.di_sha256 != a.DI_SHA256:
+    if observations_contract.di_sha256 != di_sha:
         raise a.ContractError("observation DI identity mismatch")
-    if predictor_asset.protocol.stimulus_sha256 != observations_contract.di_sha256:
-        raise a.ContractError("predictor protocol stimulus disagrees with observations DI")
+    # The predictor's stimulus digest records calibration provenance. It is not
+    # an equality check against a locally converted WAV's container digest.
     if pred_contract.protocol_sha256 != predictor_asset.protocol.sha256:
         raise a.ContractError("predicted response protocol digest mismatch")
     if drive_contract.measured_bins != tuple(

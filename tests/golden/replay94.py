@@ -1,10 +1,13 @@
 """Self-contained Task 94 replay harness.
 
-The production converter requires the calibrated reference DI.  This harness
-uses the tracked controlled WAV and test-only synthetic copies of the two
-calibration identity fields so the complete downstream pipeline can replay
-without downloading or committing that WAV.  The numerical calibration data,
-request validation, stages, codecs, verification and publication are real.
+This harness uses the tracked controlled WAV and test-only synthetic copies of
+the two calibration identity fields so the complete downstream pipeline can
+replay without downloading or committing the private reference WAV. The
+numerical calibration data, request validation, stages, codecs, verification
+and publication are real. The identity context also patches DI validation only
+for the tiny controlled fixture; strict audio validation has dedicated tests.
+Converted WAV container digests are provenance/cache identities, not
+whole-file compatibility pins.
 """
 from __future__ import annotations
 
@@ -114,7 +117,8 @@ class OfflineReplay:
         """Patch expected identities only inside this offline test boundary."""
         self._make_synthetic_assets()
         with mock.patch.object(a, "DI_SHA256", CONTROLLED_DI_SHA256), \
-                mock.patch.object(pl, "DI_SHA256", CONTROLLED_DI_SHA256):
+                mock.patch.object(pl, "DI_SHA256", CONTROLLED_DI_SHA256), \
+                mock.patch.object(pl, "_validate_di_audio", lambda di: None):
             yield
 
     def base_services(self, spec):

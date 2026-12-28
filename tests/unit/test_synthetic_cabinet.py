@@ -21,7 +21,7 @@ GENERATOR = ROOT / "tools" / "synthetic_cabinet.py"
 MANIFEST = ROOT / "tools" / "synthetic_cabinet_manifest.json"
 DEFAULTS = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "rig_defaults.json"
 PRESET = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-generic-4x12-v1.kpreset"
-FLAT = ROOT / "fixtures" / "cabs" / "synthetic-flat-control.kpreset"
+FLAT = ROOT / "src" / "nam2krig" / "calibration" / "assets" / "synthetic-flat-control.kpreset"
 PRESET_SHA = "99cb45d657e8f19fffb1789f9cd9b6a2efb5e9a4184e57ce54da6c89bd003109"
 FLAT_SHA = "551fa96ea2158b376b670971c399af11a0fefb1d7c91098f4fd1bbbb24737496"
 RUNG_LADDER = (16383, 14336, 12288, 10240, 8192)
@@ -91,6 +91,8 @@ class ShippedSyntheticCabinetTableTest(unittest.TestCase):
         for r in preset_rows + flat_rows:
             asset = r["asset"]
             expected_path = PRESET if r["kind"] == "preset" else FLAT
+            # The pinned table retains its historical paths; the loader resolves
+            # them to the canonical files in calibration/assets after the move.
             self.assertEqual(asset["path"], f"fixtures/cabs/{expected_path.name}")
             self.assertEqual(asset["sha256"], sha256(expected_path))
             blocks = preset_blocks if r["kind"] == "preset" else flat_blocks
