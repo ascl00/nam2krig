@@ -57,11 +57,16 @@ require the verified source sidecar.
 
 ## Usage
 
-For example, with a NAM model you have:
+Convert a model to a Kemper rig with just the input and output paths.
 
 ```sh
 nam2krig --nam "path/to/Model.nam" --out out/model.krig
 ```
+
+By default, the only file saved is `out/model.krig`. The converter measures
+40 frequencies in parallel batches and may repeat uncertain measurements.
+A conversion can take tens of seconds, depending on your model and CPU.
+Temporary renders are removed when the command finishes.
 
 The Mesa 1 and Fortin models listed in [fixtures/README.md](fixtures/README.md)
 are optional test fixtures, not execution requirements.
@@ -83,10 +88,6 @@ reproduced byte-for-byte by `tools/synthetic_cabinet.py` from the sanitized
 If you want a cabinet of your own, play the Direct Amp rig through an external
 cabinet/IR as usual.
 
-```sh
-nam2krig --nam "path/to/Amp.nam" --out out/amp.krig --verbose
-```
-
 The converter selects and links the amp controls (effective Gain, written
 Gain, DistortionSense and Definition), measures drive corrections at 40
 frequencies, predicts and compensates the frequency response, applies the
@@ -96,18 +97,24 @@ change the classification. Use `--strict-rail` to refuse a railed source.
 Run `nam2krig --help` for all supported options. Unknown options exit with
 status 2 before conversion and produce no JSON report.
 
-Default stderr shows grouped, actionable warnings (one concise line per issue);
-routine diagnostics remain in the JSON report and are shown with exact values
-by `--verbose`. A warning still publishes the verified rig and exits 0; a
-refusal prints `REFUSED [stage/code]: reason`, publishes no new rig and exits 2;
-an I/O error exits 1. Existing output rig and report files are preserved on
-refusal, and output collision checks and atomic publication are retained.
+### Diagnostics and repeat conversions
 
-Alongside `out/amp.krig` the default path writes `amp.krig.json` (schema
-`nam2krig.single-cell.build/1`) with the complete decision trace, structured
-warnings, controls, bank digests and runtime verification scope. Use
-`--verbose` to print the same trace and causes, and `--json PATH` to relocate
-the report. A `--work` directory caches source renders and measurements.
+Use any of these options independently.
+
+- `--verbose` prints measurement and decision details.
+- `--json PATH` saves the full conversion report, including warnings, controls
+  and verification results.
+- `--work DIR` keeps renders and measurements for reuse. Give each model
+  its own directory. You can delete it when you no longer need the cache.
+
+```sh
+nam2krig --nam "path/to/Amp.nam" --out out/amp.krig \
+  --json out/amp.krig.json --work out/amp_work
+```
+
+Warnings go to stderr. A successful build exits 0 even with warnings.
+A refusal exits 2 and preserves any existing rig and report. An I/O error
+exits 1. Existing reports are left untouched when you omit `--json`.
 
 See the [converter reference](docs/CONVERTER.md) for the default-path details,
 measurements, control selection and verification.

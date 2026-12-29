@@ -223,7 +223,7 @@ def _validated_transaction(record: Any, out: Path, report: Path) -> dict[str, An
     }
 
 
-def recover_pending_publication(out: str | Path, report_path: str | Path) -> bool:
+def recover_pending_publication(out: str | Path, report_path: str | Path | None) -> bool:
     """Recover a stale rig/report publication transaction, if one exists.
 
     Returns True when a stale transaction was found and resolved.  Invalid,
@@ -231,13 +231,16 @@ def recover_pending_publication(out: str | Path, report_path: str | Path) -> boo
     without deleting or modifying any file.
     """
     out_abs = _absolute_path(out)
-    report_abs = _absolute_path(report_path)
     txn = txn_path(out_abs)
     if not txn.is_file():
         if txn.exists() or txn.is_symlink():
             raise PublicationRecoveryError(
                 f"publication transaction path {txn} is not a regular file")
         return False
+    if report_path is None:
+        raise PublicationRecoveryError(
+            "pending rig/report transaction: retry with the original --json path")
+    report_abs = _absolute_path(report_path)
     try:
         record = json.loads(txn.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -297,21 +300,26 @@ def remove_stage_dir(stage_dir: Path) -> None:
         pass
 
 
-def publish_pair(out: Path, staged_rig: Path, report_path: Path,
+def publish_pair(out: Path, staged_rig: Path, report_path: Path | None,
                  report_payload: Mapping[str, Any],
                  *, stage_dir: Path, write_json: Any = None) -> None:
-    """Publish report sidecar first and rig last, with rollback on failure.
+    """Publish a verified rig, optionally paired with a report and rollback.
 
     The rig rename is the commit point.  A small transaction record and report
     backup allow rollback of a failed attempt and recovery of an interrupted
     sibling publication without ever deleting a prior good rig.
     """
     out = _absolute_path(out)
-    report_path = _absolute_path(report_path)
     stage_dir = _absolute_path(stage_dir)
     staged_rig = _absolute_path(staged_rig)
     if out.exists() and not out.is_file():
         raise OSError(f"output path exists and is not a regular file: {out}")
+    if report_path is None:
+        # The verified rig is staged beside the destination. One rename is atomic.
+        os.replace(staged_rig, out)
+        remove_stage_dir(stage_dir)
+        return
+    report_path = _absolute_path(report_path)
     if report_path.exists() and not report_path.is_file():
         raise OSError(f"report path exists and is not a regular file: {report_path}")
     out.parent.mkdir(parents=True, exist_ok=True)

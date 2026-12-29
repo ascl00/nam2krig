@@ -2006,7 +2006,7 @@ def project_composition_success(trace: dict[str, Any], outcome: Any, *,
                                 effective_gain: int) -> tuple[Any, str, tuple[Any, ...]]:
     outcome_dict = outcome.to_dict()
     outcome_dict["rig_path"] = str(out)
-    outcome_dict["report_path"] = str(report_path)
+    outcome_dict["report_path"] = str(report_path) if report_path is not None else None
     outcome_contract = outcome.outcome_contract()
     protections_contract = outcome.protections_contract()
     outcome_contract = contracts_mod.OutcomeContract(
@@ -2039,7 +2039,7 @@ def project_composition_success(trace: dict[str, Any], outcome: Any, *,
             "path": str(out),
             "rig_sha256": outcome.rig_sha256,
             "rig_bytes": outcome.rig_bytes,
-            "report_path": str(report_path),
+            "report_path": str(report_path) if report_path is not None else None,
             "pre_o1_rig_sha256": outcome.pre_o1_rig_sha256,
             "bank_sha256": dict(outcome.bank_sha256),
         },

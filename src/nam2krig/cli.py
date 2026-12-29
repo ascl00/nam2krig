@@ -5,7 +5,7 @@ This is the default conversion interface for both Direct and C80 rigs, exposed
 by the installed ``nam2krig`` console script and by the repository's
 ``nam_to_krig.py`` entry point.  It parses the request options, calls
 :func:`nam2krig.pipeline.convert`, prints grouped actionable warnings
-to stderr, prints the verbose view from the same trace, writes the versioned JSON
+to stderr, prints the verbose view from the same trace, optionally writes the JSON
 report and maps normal/warning to exit 0, refused to 2 and I/O errors to 1.
 
 The module can also be invoked as ``python -m nam2krig.cli``.
@@ -37,11 +37,13 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Detect the cabinet (default), force Direct (off) or use bundled C80 (on)")
     basic.add_argument("--instrument", choices=tuple(km.INSTRUMENTS), help="Rig instrument tag")
     basic.add_argument("--verbose", action="store_true", help="Show diagnostic details")
-    basic.add_argument("--json", dest="report_json", type=Path, help="Report path (default <out>.json)")
+    basic.add_argument("--json", dest="report_json", metavar="PATH", type=Path,
+                       help="Save a JSON report (default: rig only)")
     advanced = parser.add_argument_group("Advanced")
     advanced.add_argument("--di", type=Path, default=DEFAULT_DI, help="44.1 kHz reference DI WAV")
     advanced.add_argument("--nam-core", type=Path, help="NAM renderer executable")
-    advanced.add_argument("--work", type=Path, help="Working directory for cached measurements")
+    advanced.add_argument("--work", type=Path, metavar="DIR",
+                          help="Keep renders and measurements here for reuse (default: temporary)")
     advanced.add_argument("--strict-rail", action="store_true", help="Refuse railed sources")
     advanced.add_argument("--no-metadata", action="store_true", help="Omit source metadata from rig tags")
     advanced.add_argument("--probe", type=Path, default=DEFAULT_PROBE, help="Measurement probe WAV")

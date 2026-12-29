@@ -22,7 +22,7 @@ Every run follows one deterministic trace:
       -> compose, protect, build, verify and publish atomically (93D)
 
 Warnings return success and publish the verified rig, and are preserved in
-order through the API result, stderr and versioned JSON.  Structured refusals
+order through the API result, stderr and optional JSON report.  Structured refusals
 publish no new rig.  Failed I/O and programmer errors are kept distinct from
 declined conversions (programmer errors are never swallowed as warnings).
 """
@@ -32,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -223,7 +223,7 @@ class _Prepared:
     nam_core: Path
     paths: ResolvedPaths
     out: Path
-    report_path: Path
+    report_path: Path | None
     work: Path
     nam_sha: str
     nam_rate: int
@@ -296,12 +296,12 @@ def _prepare_conversion(request: Request, services: PipelineServices,
     except Refusal as exc:
         out_path = Path(request.out)
         report_path = (Path(request.report_json) if request.report_json is not None
-                       else out_path.with_suffix(out_path.suffix + ".json"))
+                       else None)
         trace["request"] = _jsonable({
             "nam": request.nam, "out": request.out, "json": report_path,
             "work": request.work, "nam_core": nam_core, "input_collision": str(exc),
         })
-        safe_report = (report_path if _report_path_is_safe(
+        safe_report = (report_path if report_path is not None and _report_path_is_safe(
             request, report_path, out_path, nam_core, assets) else None)
         return finish_refused(
             trace,
@@ -325,7 +325,7 @@ def _prepare_conversion(request: Request, services: PipelineServices,
                              route=None, report_path=None)
 
     out = Path(paths.out)
-    report_path = Path(paths.report_json)
+    report_path = paths.report_json
     work = Path(paths.work)
     trace["request"] = _request_summary(request, paths, nam_core)
     try:
@@ -1004,7 +1004,7 @@ def _compose_and_publish_stage(
             refusal=None,
             error=None,
             rig_path=str(out),
-            report_path=str(report_path),
+            report_path=str(report_path) if report_path is not None else None,
             rig_sha256=outcome.rig_sha256,
         )
     except CompositionRefusal as exc:
@@ -1049,6 +1049,20 @@ def convert(request: Request, *, services: PipelineServices | None = None) -> Bu
         "identities": {},
         "guards": guard_ownership(),
     }
+    if request.work is not None:
+        return _run_conversion(request, services, trace)
+    try:
+        scratch = tempfile.TemporaryDirectory(prefix="nam2krig-")
+    except OSError as exc:
+        return finish_error(trace, code="io_error", stage="outcome",
+                            reason=f"cannot create temporary work directory: {exc}",
+                            route=None, report_path=None)
+    with scratch as directory:
+        return _run_conversion(replace(request, work=Path(directory)), services, trace)
+
+
+def _run_conversion(request: Request, services: PipelineServices,
+                    trace: dict[str, Any]) -> BuildResult:
     prepared = _prepare_conversion(request, services, trace)
     if isinstance(prepared, BuildResult):
         return prepared

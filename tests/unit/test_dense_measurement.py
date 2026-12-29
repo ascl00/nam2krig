@@ -15,6 +15,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from threading import Event
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
@@ -606,6 +607,28 @@ class CacheAndRendererTest(unittest.TestCase):
         self.assertEqual(_log_lines(self.log), [])
         self.assertFalse(self.work.exists())
         run.assert_not_called()
+
+    def test_parallel_bins_keep_protocol_order_and_cache_identity(self):
+        second_done = Event()
+        measure = dm._measure_frequency
+
+        def reversed_completion(**kwargs):
+            if kwargs["k"] == 2:
+                self.assertTrue(second_done.wait(15))
+            result = measure(**kwargs)
+            if kwargs["k"] == 3:
+                second_done.set()
+            return result
+
+        with _subset_bins(2, 3):
+            with mock.patch.object(dm, "_worker_count", return_value=2), \
+                    mock.patch.object(dm, "_measure_frequency", side_effect=reversed_completion):
+                parallel = self._measure()
+            with mock.patch.object(dm, "_worker_count", return_value=1):
+                serial = self._measure(work=self.root / "serial")
+            self.assertEqual([p.k for p in parallel.points], [2, 3])
+            self.assertEqual(parallel.points, serial.points)
+            self.assertEqual(parallel.cache_provenance["cache_keys"], serial.cache_provenance["cache_keys"])
 
     def test_cold_warm_replay_and_unrelated_cache_untouched(self):
         unrelated = self.work / "renders.json"

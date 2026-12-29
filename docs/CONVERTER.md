@@ -16,7 +16,7 @@ The CLI returns 0 for a successful build, including one with warnings.
 A refusal returns 2. An I/O error returns 1. A failed conversion preserves
 any existing rig and report.
 
-The JSON sidecar uses schema `nam2krig.single-cell.build/1`. It records
+The optional report (`--json PATH`) uses schema `nam2krig.single-cell.build/1`. It records
 the input identities, measurements, decisions, warnings, bank digests and
 output hashes. Start with the warning reasons and the differences between
 requested, applied and decoded values. Use `--verbose` for diagnostics.
@@ -38,11 +38,13 @@ and cache identity. The probe and calibration assets retain their exact asset
 pins.
 
 The DI provides the target spectrum. The probe measures small-signal gain.
-Level sweeps measure where compression begins at 40 frequencies, from
+Level sweeps run in parallel with up to six workers. They measure where
+compression begins at 40 frequencies, from
 roughly 172 Hz to 3.53 kHz. Each knee retains its validity and any retry
 history. A missing knee alone cannot establish that an amp is clean.
 
-The renderer cache includes the model, input, renderer and measurement
+By default, each conversion uses a temporary directory. Pass `--work DIR` to
+retain renders and measurements across runs. The renderer cache includes the model, input, renderer and measurement
 protocol. A failed acquisition invalidates the incomplete set of renders.
 
 ### Choose the cabinet and controls
@@ -81,7 +83,8 @@ volume redistribution and O1 adjustment in that order.
 The builder generates a container from the bundled defaults and writes
 the drive (`0x11`), record (`0x21`) and cabinet (`0x31`, `0x41`) banks.
 It reparses the rig and verifies the controls, banks and metadata before
-publishing the rig and report together. This checks the encoded data.
+atomically replacing the rig. When you request a report, the converter
+publishes the pair with rollback and recovery. This checks the encoded data.
 Internal DSP headroom requires a separate playback or render test.
 
 ## Following a conversion in code

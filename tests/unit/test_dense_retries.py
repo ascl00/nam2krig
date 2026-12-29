@@ -14,6 +14,8 @@ import json
 import sys
 import tempfile
 import unittest
+from threading import Barrier
+from unittest import mock
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -196,6 +198,23 @@ class RetryBehaviour(unittest.TestCase):
         self.assertFalse((self.work / dr.RETRY_CACHE_DIRNAME).exists())
         self.assertIsNone(rep.effective_measurement)
         self.assertEqual(rep.report["original_invalid_points"], [])
+
+    def test_parallel_native_repeats_match_serial_retry(self):
+        orig = stock_measurement({7: "window_not_settled"})
+        renderer, _ = synthetic_renderer()
+        serial = run_retries(orig, renderer, work=self.work / "serial")
+        barrier = Barrier(dr.REPEAT_COUNT, timeout=15)
+
+        def concurrent_render(**kwargs):
+            barrier.wait()
+            return renderer(**kwargs)
+
+        with mock.patch.object(dr, "native_render_repeat", side_effect=concurrent_render), \
+                mock.patch.object(dr, "_worker_count", return_value=dr.REPEAT_COUNT):
+            parallel = run_retries(orig, None, work=self.work / "parallel")
+        self.assertTrue(parallel.applied)
+        self.assertEqual(parallel.effective_measurement.points, serial.effective_measurement.points)
+        self.assertEqual(parallel.report["bins"], serial.report["bins"])
 
     def test_ext_trigger_and_effective_set(self):
         renderer, calls = synthetic_renderer()

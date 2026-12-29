@@ -409,7 +409,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             report_paths.append(report)
             continue
         cmd = [sys.executable, str(args.converter or CONVERTER),
-               "--nam", str(nam), "--out", str(rig),
+               "--nam", str(nam), "--out", str(rig), "--json", str(report),
                "--work", str(case_dir / "work")] + (args.converter_args or [])
         proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
         if proc.returncode == 0 and report.is_file():

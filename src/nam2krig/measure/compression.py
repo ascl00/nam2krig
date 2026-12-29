@@ -17,6 +17,7 @@ import os
 import struct
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -1834,6 +1835,12 @@ def _unsupported_result(protocol_digest: str) -> DenseMeasurement:
         core_digest="", cache_provenance={})
 
 
+def _worker_count(tasks: int) -> int:
+    # Bound concurrent NAM processes even on large hosts.
+    available = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    return max(1, min(tasks, available, 6))
+
+
 def measure_dense_knees(nam, *, nam_rate: int, work, nam_core=None) -> DenseMeasurement:
     """Measure the NAM at all forty dense KRIG bin frequencies.
 
@@ -1872,7 +1879,7 @@ def measure_dense_knees(nam, *, nam_rate: int, work, nam_core=None) -> DenseMeas
     cache_hits: dict[str, bool] = {}
     cache_keys: dict[str, str] = {}
 
-    for k in KNEE_BINS:
+    def measure_bin(k: int):
         hz = KNEE_HZ[k]
         clip = _generate_clip(NATIVE_RATE_HZ, protocol, hz)
         stimulus_sha = _sha256_bytes(_wav32_bytes(clip["samples"], NATIVE_RATE_HZ))
@@ -1885,33 +1892,37 @@ def measure_dense_knees(nam, *, nam_rate: int, work, nam_core=None) -> DenseMeas
             chunk=int(clip["chunk"]), n_chunks=n_chunks,
             phase_radians=float(clip["phase_radians"]), nam_rate=nam_rate)
         key = _cache_key(identity)
-        cache_keys[str(k)] = key
-        entries[str(k)] = {
-            "k": int(k), "frequency_hz": hz, "cache_key": key,
-            "identity": identity, "cache_hit": False,
-        }
         cache_path = cache_root / f"{key}.json"
         cached = None
         if cache_root.is_dir() and cache_path.exists():
             cached = _load_cache(cache_path, key, identity, k, stimulus_sha)
         if cached is not None:
-            obs = replace(cached, cache_hit=True)
-            observations.append(obs)
-            cache_hits[str(k)] = True
-            entries[str(k)]["cache_hit"] = True
-            continue
+            return replace(cached, cache_hit=True), identity, key
         # Invalid/partial entries are invalidated before any repair attempt.
         if cache_path.exists():
             with contextlib.suppress(OSError):
                 cache_path.unlink()
-        cache_hits[str(k)] = False
         obs = _measure_frequency(
             model=model, core=core, protocol=protocol, clip=clip, k=k,
             identity=identity, cache_key=key, cache_root=cache_root)
-        observations.append(obs)
         if obs.valid and obs.status in ("ok", "unavailable"):
             with contextlib.suppress(OSError):
                 _publish_cache(cache_root, key, identity, obs)
+
+        return obs, identity, key
+
+    # Each frequency uses its own native process and scratch directory. Only
+    # the caller assembles the trace, in protocol order regardless of timing.
+    with ThreadPoolExecutor(max_workers=_worker_count(len(KNEE_BINS))) as pool:
+        for obs, identity, key in pool.map(measure_bin, KNEE_BINS):
+            observations.append(obs)
+            index = str(obs.k)
+            cache_keys[index] = key
+            cache_hits[index] = obs.cache_hit
+            entries[index] = {
+                "k": obs.k, "frequency_hz": KNEE_HZ[obs.k], "cache_key": key,
+                "identity": identity, "cache_hit": obs.cache_hit,
+            }
 
     points = tuple(
         KneePoint(
@@ -2648,6 +2659,27 @@ def apply_retries(measurement: DenseMeasurement, *, model: str | Path,
     by_k: dict[int, list[RepeatOutcome]] = {}
     cache_misses = cache_hits = native_calls = 0
 
+    def run_group(k, hz, pid, proto, clip, stimulus_sha, identities):
+        def run_repeat(r: int):
+            y, hashes = render(model=Path(model), core=Path(core), protocol=proto,
+                               clip=clip, cache_root=retry_cache)
+            return evaluate_repeat(
+                k=k, hz=hz, protocol_id=pid, protocol=protocol_for(pid),
+                clip=clip, y=y, repeat=r, stimulus_sha256=stimulus_sha,
+                input_sha256=hashes["input_sha256"],
+                output_sha256=hashes["output_sha256"],
+                render_s=float(hashes.get("render_s", 0.0)),
+                cache_key=_cache_key(identities[r]), cache_hit=False)
+
+        # Injected renderers may be stateful. Only the native renderer
+        # guarantees isolated files and independent calls.
+        if renderer is None:
+            with ThreadPoolExecutor(max_workers=_worker_count(REPEAT_COUNT)) as pool:
+                outcomes = list(pool.map(run_repeat, range(REPEAT_COUNT)))
+        else:
+            outcomes = [run_repeat(r) for r in range(REPEAT_COUNT)]
+        return outcomes
+
     for point in sorted(invalid, key=lambda p: p.k):
         k = int(point.k)
         hz = KNEE_HZ[k]
@@ -2670,19 +2702,9 @@ def apply_retries(measurement: DenseMeasurement, *, model: str | Path,
             cache_hits += REPEAT_COUNT
         else:
             cache_misses += REPEAT_COUNT
-            outcomes = []
-            for r, ident in enumerate(identities):
-                y, hashes = render(model=Path(model), core=Path(core), protocol=proto,
-                                   clip=clip, cache_root=retry_cache)
-                native_calls += 1
-                outcome = evaluate_repeat(
-                    k=k, hz=hz, protocol_id=pid, protocol=protocol_for(pid),
-                    clip=clip, y=y, repeat=r, stimulus_sha256=stimulus_sha,
-                    input_sha256=hashes["input_sha256"],
-                    output_sha256=hashes["output_sha256"],
-                    render_s=float(hashes.get("render_s", 0.0)),
-                    cache_key=_cache_key(ident), cache_hit=False)
-                outcomes.append(outcome)
+
+            outcomes = run_group(k, hz, pid, proto, clip, stimulus_sha, identities)
+            native_calls += len(outcomes)
             knees = [o.knee_dbfs for o in outcomes]
             spread = None if any(v is None for v in knees) else max(knees) - min(knees)
             spread_ok = (spread is not None

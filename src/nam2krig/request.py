@@ -62,14 +62,16 @@ class ResolvedPaths:
     """Every path the run touches, derived once from the request."""
 
     out: Path
-    report_json: Path
+    report_json: Path | None
     provenance: Path
-    work: Path
+    work: Path | None
     build: Path  # sibling temp file; renamed over `out` only after verification
 
 
-def _same_file(a, b) -> bool:
+def same_file(a: Any, b: Any) -> bool:
     """True when two paths resolve to the same file (a missing target still resolves)."""
+    if a is None or b is None:
+        return False
     try:
         return Path(a).resolve() == Path(b).resolve() or Path(a).samefile(b)
     except OSError:
@@ -81,7 +83,7 @@ def check_input_collision(paths: ResolvedPaths, label: str, value) -> None:
     for side_label, side in (("--out", paths.out), ("--json", paths.report_json),
                              ("the provenance path", paths.provenance),
                              ("the build path", paths.build)):
-        if _same_file(side, value):
+        if same_file(side, value):
             raise Refusal(f"{side_label} {side} is the same file as {label} {value}; the "
                           f"converter would overwrite an input. Choose another path.")
 
@@ -90,24 +92,23 @@ def resolve_paths(req: Request, nam_core: Path | None = None) -> ResolvedPaths:
     """Derive out/report/provenance/work/build once and check every collision.
 
     Refusals can also write reports, so the collision checks must run before
-    any write. Symlink and hard-link aliases are detected (`_same_file`), and
+    any write. Symlink and hard-link aliases are detected (`same_file`), and
     an output may never alias an input — including the **effective renderer**
     when given. check_conversion_paths also protects packaged assets.
     """
     out = req.out
     paths = ResolvedPaths(
         out=out,
-        report_json=req.report_json if req.report_json is not None
-        else out.with_suffix(out.suffix + ".json"),
+        report_json=Path(req.report_json) if req.report_json is not None else None,
         provenance=out.with_suffix(out.suffix + ".provenance.txt"),
-        work=req.work if req.work is not None else out.parent / (out.stem + "_work"),
+        work=req.work,
         build=out.with_name(f".{out.name}.{os.getpid()}.partial"),
     )
     outputs = (("--out", paths.out), ("--json", paths.report_json),
                ("the provenance path", paths.provenance))
     for i, (label, path) in enumerate(outputs):
         for other_label, other in outputs[:i]:
-            if _same_file(path, other):
+            if same_file(path, other):
                 raise Refusal(f"{label} {path} is the same file as {other_label} {other}. "
                               "Choose separate output paths.")
 
@@ -119,13 +120,6 @@ def resolve_paths(req: Request, nam_core: Path | None = None) -> ResolvedPaths:
 
 
 # --------------------------------------------------------------------------- conversion request validation and paths
-def same_file(a: Any, b: Any) -> bool:
-    try:
-        return Path(a).resolve() == Path(b).resolve() or Path(a).samefile(b)
-    except OSError:
-        return False
-
-
 def packaged_calibration_file(name: str) -> Path:
     return Path(__file__).resolve().parent / "calibration" / "assets" / name
 
@@ -165,6 +159,8 @@ def check_conversion_paths(request: Request, nam_core: Path,
     for label, path in asset_paths.items():
         if path is not None:
             resolve_input_collision(paths, label, path)
+    if paths.work is None:
+        return paths
     work = Path(paths.work)
     outputs = reserved_outputs
     if work.exists() and not work.is_dir():
@@ -209,9 +205,9 @@ def request_summary(request: Request, paths: ResolvedPaths, nam_core: Path) -> d
     out.update({key: jsonable(value) for key, value in vars(request).items()
                 if key != "verbose"})
     out["out"] = str(paths.out)
-    out["report_json"] = str(paths.report_json)
+    out["report_json"] = jsonable(paths.report_json)
     out["provenance"] = str(paths.provenance)
-    out["work"] = str(paths.work)
+    out["work"] = jsonable(paths.work)
     out["nam_core"] = str(nam_core)
     return out
 
@@ -247,9 +243,9 @@ def extract_paths(request: Request, nam_core: Path) -> ResolvedPaths:
     return ResolvedPaths(
         out=out,
         report_json=(Path(request.report_json) if request.report_json is not None
-                     else out.with_suffix(out.suffix + ".json")),
+                     else None),
         provenance=out.with_suffix(out.suffix + ".provenance.txt"),
         work=(Path(request.work) if request.work is not None
-              else out.parent / (out.stem + "_work")),
+              else None),
         build=out.with_name(f".{out.name}.candidate.partial"),
     )

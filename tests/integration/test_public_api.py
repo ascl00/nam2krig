@@ -34,6 +34,7 @@ def test_module_cli_runs_instead_of_exiting_silently(tmp_path):
     assert proc.returncode == 2, (proc.stdout, proc.stderr)
     assert "REFUSED" in proc.stdout + proc.stderr
     assert not out.exists()
+    assert not list(tmp_path.iterdir())
 
 
 def test_default_probe_and_packaged_probe_are_present():

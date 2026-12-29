@@ -107,7 +107,7 @@ class SyntheticHarness:
     def request(self, *, out_name: str = "out.krig", **overrides) -> Request:
         values = dict(
             nam=self.nam, di=self.di, probe=self.probe, out=self.root / out_name,
-            work=self.work, nam_core=self.core,
+            report_json=self.root / (out_name + ".json"), work=self.work, nam_core=self.core,
         )
         values.update(overrides)
         return Request(**values)
