@@ -190,6 +190,17 @@ def boundary_event(**overrides):
 
 
 class IsolatedDiagnosticsTests(unittest.TestCase):
+    def test_neutral_playback_preserves_calibration_diagnostic(self):
+        ctx = legal_context()
+        ctx["law"].update(E=13500, ds=13174, written_gain=12000)
+        ctx["applied_controls"].update(effective_gain=13500, written_gain=12000,
+                                       ds_policy="neutral_playback")
+        warning = ds_cross_event(details=[["requested_ds", "13174"],
+                                          ["requested_effective_gain", "13500"]])
+        self.assertEqual(classify_warnings([warning], context=ctx).diagnostic_count, 1)
+        ctx["applied_controls"]["ds"] = 9000
+        self.assertEqual(classify_warnings([warning], context=ctx).warning_count, 1)
+
     def test_isolated_diagnostics_are_not_user_warnings(self):
         cases = [
             (between_event(), legal_context(),

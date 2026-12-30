@@ -34,7 +34,7 @@ from ..kemper import metadata as metadata_ops
 from ..kemper.codec import parse_krig_events
 from .contracts import CompositionInputs, RigMetadata, ZERO_BANK_SHA256
 from .operating_point import (
-    FIXED_AMP_VOLUME, FIXED_DEFINITION, FIXED_RIG_VOLUME,
+    DS_BASE, FIXED_AMP_VOLUME, FIXED_DEFINITION, FIXED_RIG_VOLUME,
     SHIPPED_GATE_PLAYBACK, UNIT_1408_0_EXPECTED, ControlAdjustment,
     apply_linked_law, delivery_refusal_reason,
 )
@@ -888,6 +888,10 @@ def compose(inputs: CompositionInputs, out_path: str | Path, *,
         raise CompositionRefusal("invalid_operating_point", stage="operating_point",
                                  detail="effective Gain E is missing")
     law = apply_linked_law(op.effective_gain)
+    # Keep the calibrated DS coordinate for prediction and domain checks.
+    # Neutral playback reduces pickup noise. Raising Gain to compensate would
+    # restore that noise and consume internal headroom.
+    delivery_ds = DS_BASE
     for adjustment in law.adjustments:
         adjustments.append(adjustment)
         add_warning(a.Warning(
@@ -1106,7 +1110,7 @@ def compose(inputs: CompositionInputs, out_path: str | Path, *,
         baseline_instrument = metadata_ops.read_instrument(container_path)
         expected_params, explicit_params = _build_expected_params(
             baseline_params, clean,
-            written_gain=written_gain, ds=law.ds, gate=gate,
+            written_gain=written_gain, ds=delivery_ds, gate=gate,
             amp_volume=amp_volume, rig_volume=rig_volume,
             route_controls=route_controls, definition=definition,
         )
@@ -1139,7 +1143,7 @@ def compose(inputs: CompositionInputs, out_path: str | Path, *,
         )
         expectation = VerifyExpectation(
             route=route, effective_gain=law.E, written_gain=written_gain,
-            ds=law.ds, definition=definition, gate=gate,
+            ds=delivery_ds, definition=definition, gate=gate,
             amp_volume=amp_volume, rig_volume=rig_volume,
             route_controls=route_controls, unit_1408_0=UNIT_1408_0_EXPECTED,
             expected_params=expected_params, expected_banks=initial_banks,
@@ -1190,7 +1194,7 @@ def compose(inputs: CompositionInputs, out_path: str | Path, *,
             final_decoded_drive = o1_decoded
             final_expectation = VerifyExpectation(
                 route=route, effective_gain=law.E, written_gain=written_gain,
-                ds=law.ds, definition=definition, gate=gate,
+                ds=delivery_ds, definition=definition, gate=gate,
                 amp_volume=amp_volume, rig_volume=rig_volume,
                 route_controls=route_controls, unit_1408_0=UNIT_1408_0_EXPECTED,
                 expected_params=expected_params, expected_banks=final_banks,
@@ -1297,7 +1301,7 @@ def compose(inputs: CompositionInputs, out_path: str | Path, *,
     applied_controls = {
         "effective_gain": law.E,
         "written_gain": written_gain,
-        "ds": law.ds,
+        "ds": delivery_ds,
         "definition": definition,
         "gate": gate,
         "amp_volume": amp_volume,
@@ -1305,6 +1309,8 @@ def compose(inputs: CompositionInputs, out_path: str | Path, *,
         "route_controls": list(route_controls),
         "unit_1408_0": UNIT_1408_0_EXPECTED,
     }
+    if delivery_ds != law.ds:
+        applied_controls["ds_policy"] = "neutral_playback"
     if route == "C80":
         operations_applied = []
     return CompositionOutcome(
@@ -1312,7 +1318,7 @@ def compose(inputs: CompositionInputs, out_path: str | Path, *,
         route=route,
         effective_gain=law.E,
         written_gain=written_gain,
-        ds=law.ds,
+        ds=delivery_ds,
         definition=definition,
         gate=gate,
         amp_volume=amp_volume,

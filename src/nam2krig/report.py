@@ -18,7 +18,7 @@ from typing import Any, TextIO
 from . import contracts as contracts_mod
 from .errors import CompositionRefusal
 from .conversion import contract_adapter as ca
-from .conversion.operating_point import BAND_DEFS
+from .conversion.operating_point import BAND_DEFS, DS_BASE
 from .dense_types import BIN_COUNT, KNEE_BINS
 from .io_utils import (
     jsonable as _io_jsonable,
@@ -488,7 +488,8 @@ def _check_ds_crossing(event: Mapping[str, Any], context: Mapping[str, Any]) -> 
             return False, "law effective gain disagrees with requested effective gain"
     applied = context.get("applied_controls")
     if isinstance(applied, Mapping) and applied:
-        for key, target, tol in (("ds", req_ds, 1e-6),
+        playback_ds = DS_BASE if applied.get("ds_policy") == "neutral_playback" else req_ds
+        for key, target, tol in (("ds", playback_ds, 1e-6),
                                  ("effective_gain", req_e, 1e-9)):
             value = _to_float(applied.get(key))
             if value is not None and abs(value - target) > tol:
@@ -659,16 +660,18 @@ def _message_boundary(events: Sequence[Mapping[str, Any]], context: Mapping[str,
             if side:
                 text += f" ({side})"
             if preserved is not None:
-                text += " with requested controls preserved" if str(preserved).lower() == "true" \
+                text += " with calibration controls preserved for prediction" if str(preserved).lower() == "true" \
                     else " without a preserved-controls flag"
             parts.append(text)
         else:
             parts.append(str(event.get("consequence") or "unsupported-domain boundary estimate"))
     base = parts[0] if len(parts) == 1 else "; ".join(_unique_text(parts))
+    applied = context.get("applied_controls") or {}
+    if applied.get("ds_policy") == "neutral_playback":
+        base += ". The rig uses neutral Distortion Sense"
     return (
-        f"{base}. Treat this as an unvalidated boundary estimate to validate; "
-        "requested controls are preserved and final safety is not established "
-        "without emulator evidence."
+        f"{base}. Treat this as an unvalidated boundary estimate. "
+        "Final safety is not established without emulator evidence."
     )
 
 def _message_incomplete(events: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
@@ -999,7 +1002,7 @@ def warning_context_from_trace(trace: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(applied_controls, Mapping):
         applied_controls = {key: _copy(applied_controls.get(key)) for key in (
             "effective_gain", "written_gain", "ds", "definition", "gate",
-            "amp_volume", "rig_volume", "route_controls", "unit_1408_0",
+            "amp_volume", "rig_volume", "route_controls", "unit_1408_0", "ds_policy",
         ) if key in applied_controls}
     else:
         applied_controls = None

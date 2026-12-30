@@ -6,6 +6,8 @@ Once set up, conversion runs offline without a profiling session or Kemper hardw
 The converter plays a dry guitar recording through the model and uses the result
 to choose amp settings and shape the rig’s frequency response. Expect an
 approximation. Listen for differences in gain, pick attack and note decay.
+Rigs leave Distortion Sense at zero to avoid boosting pickup noise. High-gain
+rigs may clean up sooner than the NAM when you turn down the guitar volume.
 
 ## Setup
 

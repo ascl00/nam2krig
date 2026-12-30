@@ -57,9 +57,16 @@ banks. Forcing `--cab off` on a full capture leaves its cabinet tone in the
 amp record. Use `--cab on` to force C80.
 See the [bundled cabinet asset guide](../src/nam2krig/calibration/assets/README.md#cabinet-assets).
 
-The operating point links effective gain to written Gain, Distortion Sense,
-Definition, gate and volume settings. The instrument tag is independent of
-the cabinet route.
+The predictor uses the calibrated Gain and Distortion Sense pair for the
+selected effective gain. The rig keeps the calculated Gain and writes neutral
+Distortion Sense (raw 8192) to reduce pickup noise. Raising Gain to compensate
+would reduce internal headroom. The gate, Definition and EQ calculations
+stay the same. The instrument tag is independent of the cabinet route.
+
+In the JSON report, `requested_controls.ds` is the calibration value and
+`applied_controls.ds` is the value written to the rig. When they differ,
+`applied_controls.ds_policy` is `neutral_playback`. Effective gain remains
+the calibration coordinate, so it can overstate breakup at low input levels.
 
 ### Match breakup and tone
 

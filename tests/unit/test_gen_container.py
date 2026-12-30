@@ -265,7 +265,8 @@ class PipelineOracleTest(unittest.TestCase):
             string_metadata = {}
             for name in ("guitar", "bass", "acoustic"):
                 out = Path(d) / f"{name}.krig"
-                subprocess.run(base + ["--instrument", name, "--out", str(out)],
+                subprocess.run(base + ["--instrument", name, "--out", str(out),
+                                       "--json", str(out.with_suffix(".krig.json"))],
                                check=True, capture_output=True, cwd=ROOT)
                 report = json.loads(out.with_suffix(".krig.json").read_text())
                 self.assertEqual(report["schema"], "nam2krig.single-cell.build/1")
@@ -288,7 +289,8 @@ class PipelineOracleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "mesa.krig"
             r = subprocess.run([sys.executable, str(ROOT / "nam_to_krig.py"),
-                                "--nam", str(NAM), "--out", str(out)],
+                                "--nam", str(NAM), "--out", str(out),
+                                "--json", str(out.with_suffix(".krig.json"))],
                                capture_output=True, text=True, cwd=str(ROOT))
             self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-800:])
             digest = hashlib.sha256(out.read_bytes()).hexdigest()

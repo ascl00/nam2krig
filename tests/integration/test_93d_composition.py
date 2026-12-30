@@ -99,13 +99,28 @@ class CompositionBaseTest(unittest.TestCase):
 
 
 class DirectAndC80CompositionTests(CompositionBaseTest):
+    def test_neutral_playback_preserves_calibrated_gain_and_gate(self):
+        for route in ("C80", "Direct"):
+            for e, gain, ds in ((6000, 6000, 8192), (13500, 12000, 13174)):
+                with self.subTest(route=route, E=e):
+                    path = self.out(f"{route}-{e}.krig")
+                    inputs = _base_inputs(route=route, E=e, op_kwargs={"ds": ds})
+                    res = compose(inputs, path)
+                    params, _ = krig_events.parse_krig_events(path)
+                    self.assertEqual((params[1280][4], params[1280][13]), (gain, gain))
+                    self.assertEqual((params[1152][3], params[1152][5]), (10100, 8192))
+                    self.assertEqual(res.requested_controls["ds"], ds)
+                    self.assertEqual(res.applied_controls["ds"], 8192)
+                    self.assertEqual(res.applied_controls.get("ds_policy"),
+                                     "neutral_playback" if ds != 8192 else None)
+
     def test_c80_composition_controls_banks_and_readback(self):
         out = self.out("c80.krig")
         res = compose(_base_inputs(route="C80", E=13500), out)
         self.assertEqual(res.status, "applied")
         self.assertEqual(res.route_controls, (1, 1, 1))
         self.assertEqual((res.amp_volume, res.rig_volume), (7160, 8192))
-        self.assertEqual((res.written_gain, res.ds), (12000, 13174))
+        self.assertEqual((res.written_gain, res.ds), (12000, 8192))
         self.assertEqual(res.transform_counts,
                          {"K1": 0, "volume_redistribution": 0, "O1": 0})
         self.assertEqual(res.operations_applied, ())

@@ -1620,7 +1620,8 @@ class WarningPresentationTests(_Base):
         self.assertIn("WARNING [unsupported_domain_boundary_estimate]:", err_a)
         self.assertIn("E=13700", err_a)
         self.assertIn("E=13500", err_a)
-        self.assertIn("controls preserved", err_a)
+        self.assertIn("calibration controls preserved for prediction", err_a)
+        self.assertIn("neutral Distortion Sense", err_a)
         self.assertNotIn("WARNING [", out_b)
         self.assertIn("cause [predicted_response/prediction_out_of_domain_boundary_estimate]:",
                       out_b)
