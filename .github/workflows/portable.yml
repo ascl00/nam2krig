@@ -50,6 +50,8 @@ jobs:
           python -m pip install --only-binary=:all: pyinstaller==6.16.0 numpy==2.4.3 certifi==2026.2.25 ninja==1.11.1.4
       - name: Compile NAM Core
         run: |
+          # Recent CMake rejects the extra path in upstream's IDE-only source_group.
+          sed -i.bak '/^source_group(NAM /d' "$CORE/tools/CMakeLists.txt"
           if [[ "$RUNNER_OS" == Windows ]]; then
             # Upstream applies a GCC-only warning flag to wav.cpp even under MSVC.
             sed -i 's/COMPILE_FLAGS "-Wno-error"/COMPILE_FLAGS ""/' "$CORE/tools/CMakeLists.txt"

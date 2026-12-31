@@ -15,7 +15,7 @@ fetch() {
         echo "$3  $file" | shasum -a 256 -c -
     fi
     mkdir -p "$1"
-    tar xf "$file" -C "$1" --strip-components=1
+    tar xf "$file" --exclude=inst-check-soxr-lsr -C "$1" --strip-components=1
 }
 fetch soxr https://deb.debian.org/debian/pool/main/libs/libsoxr/libsoxr_0.1.3.orig.tar.xz \
     b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889
@@ -35,8 +35,11 @@ cd ffmpeg
 ./configure --disable-autodetect --disable-network --disable-doc --disable-debug \
     --disable-x86asm --disable-everything --disable-ffprobe --disable-ffplay \
     --disable-avdevice --disable-swscale --enable-ffmpeg --enable-libsoxr \
-    --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib" "${extra[@]}" \
+    --extra-libs=-lm --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib" "${extra[@]}" \
     --enable-protocol=file,pipe --enable-demuxer=wav --enable-muxer=wav,pcm_f32le,pcm_f64le \
     --enable-decoder=pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le \
-    --enable-encoder=pcm_f32le,pcm_f64le --enable-filter=aresample,aformat,anull
+    --enable-encoder=pcm_f32le,pcm_f64le --enable-filter=aresample,aformat,anull || {
+        tail -50 ffbuild/config.log
+        exit 1
+    }
 make -j3
