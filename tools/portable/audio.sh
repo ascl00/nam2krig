@@ -22,7 +22,7 @@ fetch soxr https://deb.debian.org/debian/pool/main/libs/libsoxr/libsoxr_0.1.3.or
 fetch ffmpeg https://ffmpeg.org/releases/ffmpeg-7.1.3.tar.xz \
     f0bf043299db9e3caacb435a712fc541fbb07df613c4b893e8b77e67baf3adbe
 
-extra=()
+extra=(--extra-libs=-lm)
 if [[ "${MSYSTEM:-}" == UCRT64 ]]; then
     prefix=$(cygpath -m "$prefix")
     extra+=(--extra-ldflags=-static)
@@ -35,7 +35,7 @@ cd ffmpeg
 ./configure --disable-autodetect --disable-network --disable-doc --disable-debug \
     --disable-x86asm --disable-everything --disable-ffprobe --disable-ffplay \
     --disable-avdevice --disable-swscale --enable-ffmpeg --enable-libsoxr \
-    --extra-libs=-lm --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib" "${extra[@]}" \
+    --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib" "${extra[@]}" \
     --enable-protocol=file,pipe --enable-demuxer=wav --enable-muxer=wav,pcm_f32le,pcm_f64le \
     --enable-decoder=pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le \
     --enable-encoder=pcm_f32le,pcm_f64le --enable-filter=aresample,aformat,anull || {
