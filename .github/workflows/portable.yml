@@ -1,0 +1,124 @@
+name: Portable builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, portable-builds]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/portable.yml'
+      - 'tools/portable/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            package: windows-x64
+          - os: macos-15
+            package: macos-arm64
+          - os: ubuntu-22.04
+            package: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CORE: vendor/NeuralAmpModelerPlugin/NeuralAmpModelerCore
+      PACKAGE: nam2krig-${{ matrix.package }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out only the pinned renderer and its dependencies
+        run: |
+          git submodule update --init vendor/NeuralAmpModelerPlugin
+          git -C vendor/NeuralAmpModelerPlugin submodule update --init NeuralAmpModelerCore
+          git -C "$CORE" submodule update --init Dependencies/eigen Dependencies/AudioDSPTools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install packaging tools
+        run: |
+          python -m pip install --only-binary=:all: pyinstaller==6.16.0 numpy==2.4.3 certifi==2026.2.25 ninja==1.11.1.4
+      - name: Compile NAM Core
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Upstream applies a GCC-only warning flag to wav.cpp even under MSVC.
+            sed -i 's/COMPILE_FLAGS "-Wno-error"/COMPILE_FLAGS ""/' "$CORE/tools/CMakeLists.txt"
+          fi
+          cmake -S "$CORE" -B "$CORE/build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_POLICY_DEFAULT_CMP0091=NEW \
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build "$CORE/build" --config Release --target render --parallel 2
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          install: >-
+            make diffutils tar xz curl
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+      - name: Build audio tools (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: bash tools/portable/audio.sh
+      - name: Build audio tools (Unix)
+        if: runner.os != 'Windows'
+        run: bash tools/portable/audio.sh
+      - name: Freeze and verify the extracted archive
+        run: |
+          python tools/portable/package.py
+          mkdir -p artifacts "build/test folder"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -m zipfile -c "artifacts/$PACKAGE.zip" dist/nam2krig
+            python -m zipfile -e "artifacts/$PACKAGE.zip" "build/test folder"
+          else
+            tar -C dist -czf "artifacts/$PACKAGE.tar.gz" nam2krig
+            tar -C "build/test folder" -xzf "artifacts/$PACKAGE.tar.gz"
+          fi
+          python tools/portable/smoke.py "build/test folder/nam2krig"
+      - name: Include matching native library sources and build instructions
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p build/sources
+          cp build/audio/*.tar.xz tools/portable/audio.sh build/sources/
+          git -C "$CORE" archive HEAD --output="$GITHUB_WORKSPACE/build/sources/nam-core.tar.gz"
+          git -C "$CORE/Dependencies/eigen" archive HEAD --output="$GITHUB_WORKSPACE/build/sources/eigen.tar.gz"
+          git -C "$CORE/Dependencies/AudioDSPTools" archive HEAD --output="$GITHUB_WORKSPACE/build/sources/audio-dsp-tools.tar.gz"
+          cp .github/workflows/portable.yml build/sources/
+          tar -C build -czf artifacts/nam2krig-sources.tar.gz sources
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: artifacts/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish verified packages and checksums
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum nam2krig-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "nam2krig $GITHUB_REF_NAME" --generate-notes \
+            --notes "On Windows, download nam2krig-windows-x64.zip, extract everything and double-click nam2krig.exe. The first conversion downloads the verified reference audio. These builds are unsigned." \
+            nam2krig-* SHA256SUMS.txt

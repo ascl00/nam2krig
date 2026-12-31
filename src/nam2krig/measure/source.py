@@ -22,6 +22,8 @@ supplies the retry arguments), and never invents a knee or substitutes 220 Hz.
 """
 from __future__ import annotations
 
+from nam2krig.executables import FFMPEG
+
 from ..request import DEFAULT_DI, NAM_CORE, ROOT
 
 import argparse
@@ -852,7 +854,7 @@ def _run(cmd) -> None:
 
 def _read_wav(path: Path, rate: int) -> np.ndarray:
     return np.frombuffer(subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-ar", str(rate), "-ac", "1",
+        [FFMPEG, "-v", "error", "-i", str(path), "-ar", str(rate), "-ac", "1",
          "-f", "f64le", "-"]), "<f8")
 
 
@@ -1092,7 +1094,7 @@ def acquire_source(
     work = Path(paths.work)
     work.mkdir(parents=True, exist_ok=True)
     render_fn = services.render_work or _default_render
-    if services.render_work is None and shutil.which("ffmpeg") is None:
+    if services.render_work is None and shutil.which(FFMPEG) is None:
         raise CompositionRefusal(
             "missing_ffmpeg", stage="observations",
             detail="ffmpeg is not on PATH (the converter reads and resamples audio with it)")

@@ -8,6 +8,8 @@ approved 44.1 kHz DI hash is an exact-match offline exception.
 """
 from __future__ import annotations
 
+from nam2krig.executables import FFMPEG
+
 import hashlib
 import math
 import struct
@@ -144,7 +146,7 @@ def _decode_reference(path: Path, expected_frames: int) -> np.ndarray:
     except AudioValidationError:
         pass
     command = [
-        "ffmpeg", "-v", "error", "-i", str(path), "-af", RESAMPLER,
+        FFMPEG, "-v", "error", "-i", str(path), "-af", RESAMPLER,
         "-ar", str(REFERENCE_RATE_HZ), "-ac", "1", "-f", "f64le", "-",
     ]
     try:

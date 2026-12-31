@@ -1,0 +1,21 @@
+nam2krig   |   https://github.com/ascl00/nam2krig
+
+Extract the entire archive. Keep the _internal folder beside the program.
+On Windows, double-click nam2krig.exe to choose a model, or drag one .nam
+file onto it. The new .krig is saved beside the model. The shortcut refuses
+to overwrite an existing rig.
+
+From a terminal in the extracted folder
+  Windows PowerShell   .\nam2krig.exe "C:\Models\My Amp.nam"
+  macOS / Linux        ./nam2krig "/path/to/My Amp.nam"
+
+Use --help for advanced options, including --nam INPUT --out OUTPUT.
+
+The first conversion needs internet access for the verified TONE3000
+reference audio (Power Thrash - Guitar). Your NAM stays on this computer.
+Later conversions can run offline. Keep the source WAV and converted WAV
+together in the cache. If interrupted, run again.
+
+This package includes the NAM Core renderer and a limited FFmpeg build
+with libsoxr. See licenses/ for notices. Matching third-party sources and
+the build script are provided in the companion sources archive.

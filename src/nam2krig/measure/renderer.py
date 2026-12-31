@@ -8,6 +8,8 @@ processes themselves.
 """
 from __future__ import annotations
 
+from nam2krig.executables import FFMPEG
+
 from ..request import NAM_CORE as DEFAULT_NAM_CORE, ROOT
 
 import hashlib
@@ -27,7 +29,7 @@ def rd(path: Path, rate: int = RATE) -> np.ndarray:
     """Read an audio file as mono float64 at `rate` through ffmpeg."""
     import subprocess as sp
     return np.frombuffer(sp.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-ar", str(rate), "-ac", "1",
+        [FFMPEG, "-v", "error", "-i", str(path), "-ar", str(rate), "-ac", "1",
          "-f", "f64le", "-"]), "<f8")
 
 
@@ -104,7 +106,7 @@ def wav32(path: Path, x: np.ndarray, rate: int) -> None:
 
 def read_wav(path: Path, rate: int) -> np.ndarray:
     return np.frombuffer(subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-ar", str(rate), "-ac", "1",
+        [FFMPEG, "-v", "error", "-i", str(path), "-ar", str(rate), "-ac", "1",
          "-f", "f64le", "-"]), "<f8")
 
 
@@ -236,11 +238,11 @@ def render_work(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
     # *previous* renderer (audio from two cores in one directory). The fresh
     # manifest is published only after every render succeeds.
     (work / "renders.json").unlink(missing_ok=True)
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(di),
+    run([FFMPEG, "-v", "error", "-y", "-i", str(di),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(nam_rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(di_nam)])
     _render_with_core(core, nam, di_nam, nam_48)
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(nam_48),
+    run([FFMPEG, "-v", "error", "-y", "-i", str(nam_48),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(nam_out)])
     # the probe: a -30 dBFS sweep, rendered at the model rate (small-signal gain class check)
@@ -250,7 +252,7 @@ def render_work(nam: Path, di: Path, probe: Path, nam_rate: int, rate: int,
     x = rd(probe)
     rms = math.sqrt(float(np.mean(x ** 2)))
     wav32(probe44, x * 10 ** ((-30.0 - 20 * math.log10(rms)) / 20.0), rate)
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(probe44),
+    run([FFMPEG, "-v", "error", "-y", "-i", str(probe44),
          "-af", "aresample=resampler=soxr:precision=28", "-ar", str(nam_rate),
          "-ac", "1", "-c:a", "pcm_f32le", str(probe_nam)])
     _render_with_core(core, nam, probe_nam, probe_out)

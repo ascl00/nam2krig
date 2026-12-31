@@ -9,7 +9,38 @@ approximation. Listen for differences in gain, pick attack and note decay.
 Rigs leave Distortion Sense at zero to avoid boosting pickup noise. High-gain
 rigs may clean up sooner than the NAM when you turn down the guitar volume.
 
-## Setup
+## Download a portable build
+
+Check [GitHub Releases](https://github.com/ascl00/nam2krig/releases) for
+prebuilt packages. They include Python, the NAM renderer and FFmpeg.
+If no package is available for your platform, use the source setup below.
+
+### Windows (64-bit Intel or AMD)
+
+1. Download `nam2krig-windows-x64.zip` and choose **Extract all**.
+2. Open the extracted `nam2krig` folder. Keep `_internal` beside the executable.
+3. Double-click `nam2krig.exe` and choose a `.nam` file, or drag one model onto
+   the executable. Wait for the conversion to finish.
+4. Import the new `.krig` beside your model into Rig Manager. If a rig with
+   that name already exists, move or rename it first.
+
+### Apple Silicon and Linux x64
+
+Extract `nam2krig-macos-arm64.tar.gz` or `nam2krig-linux-x64.tar.gz`.
+Open a terminal in the extracted `nam2krig` folder and run
+`./nam2krig "/path/to/My Amp.nam"`.
+
+### First run
+
+The first conversion downloads and verifies TONE3000’s reference recording.
+Your model stays on your computer. Later conversions use the cached recording
+and work offline. Portable builds are unsigned, so your operating system may
+show a warning or block execution.
+
+The portable executable also accepts all the [command-line options](#usage)
+below. In PowerShell, use `.\nam2krig.exe` in place of `nam2krig`.
+
+## Setup from source
 
 Install Git, Python 3.10 or later, CMake, a C++ compiler and an `ffmpeg` build
 with soxr support. Make sure `ffmpeg` is on your `PATH`.

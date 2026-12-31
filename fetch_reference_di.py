@@ -112,7 +112,7 @@ def resample(src: pathlib.Path, dst: pathlib.Path, rate: int) -> None:
     temporary = _temporary_path(dst)
     try:
         try:
-            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", SOXR,
+            r = subprocess.run([av.FFMPEG, "-v", "error", "-y", "-i", str(src), "-af", SOXR,
                                 "-ar", str(rate), "-ac", "1", "-c:a", "pcm_f32le", str(temporary)],
                                capture_output=True, text=True)
         except OSError as exc:
