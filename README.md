@@ -17,6 +17,11 @@ If no package is available for your platform, use the source setup below.
 
 ### Windows (64-bit Intel or AMD)
 
+The Windows build is unsigned. When you first open `nam2krig.exe`, Windows
+may ask you to confirm that you want to run a downloaded file. You may also
+see a separate prompt for a cloud security scan. If the scan is unavailable
+and you're unsure about the file, wait and try again later.
+
 1. Download `nam2krig-windows-x64.zip` and choose **Extract all**.
 2. Open the extracted `nam2krig` folder. Keep `_internal` beside the executable.
 3. Double-click `nam2krig.exe` and choose a `.nam` file, or drag one model onto
