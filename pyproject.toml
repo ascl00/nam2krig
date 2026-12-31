@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nam2krig"
-version = "0.1.0"
+version = "0.1.1"
 description = "Convert a Neural Amp Modeler (.nam) model into a Kemper .krig rig."
 readme = "README.md"
 license = { file = "LICENSE" }

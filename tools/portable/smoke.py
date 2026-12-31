@@ -17,7 +17,10 @@ def main():
     assets = folder / "_internal/nam2krig/calibration/assets"
     for source in (ROOT / "src/nam2krig/calibration/assets").iterdir():
         if source.suffix in {".json", ".kpreset", ".wav"}:
-            assert source.read_bytes() == (assets / source.name).read_bytes()
+            # A Windows checkout and its bundle can both contain the same CRLF damage.
+            path = source.relative_to(ROOT).as_posix()
+            original = subprocess.check_output(["git", "show", f"HEAD:{path}"], cwd=ROOT)
+            assert original == (assets / source.name).read_bytes(), f"Changed asset: {path}"
     if os.name == "nt":
         assert list((folder / "_internal").rglob("_tkinter*.pyd")), "Missing Windows file picker"
     with tempfile.TemporaryDirectory(prefix="NAM test ") as tmp:

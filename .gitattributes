@@ -1,0 +1,4 @@
+# Calibration digests cover exact bytes, including JSON line endings.
+src/nam2krig/calibration/assets/*.json text eol=lf
+src/nam2krig/calibration/assets/*.kpreset binary
+src/nam2krig/calibration/assets/*.wav binary
